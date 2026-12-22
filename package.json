@@ -18,6 +18,7 @@
     "build": "electron-vite build",
     "dist": "electron-vite build && electron-builder --win --publish never && node tools/check-installer.mjs",
     "start": "electron-vite preview",
+    "fake-obs": "node tools/fake-obs/main.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "oxlint",
@@ -26,6 +27,7 @@
     "check": "npm run typecheck && npm run lint && npm run format:check && npm test"
   },
   "dependencies": {
+    "obs-websocket-js": "^5.0.8",
     "ws": "^8.23.4"
   },
   "devDependencies": {

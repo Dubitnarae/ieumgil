@@ -1,0 +1,395 @@
+// 가상 OBS: obs-websocket 5 처럼 인증하고, 요청에 답하고, 이벤트를 보낸다. 영상과 소리는 없다.
+// 이음길 시험과 연습에 쓴다. 이 PC 안(127.0.0.1)에서만 접속된다.
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { WebSocketServer, type WebSocket } from 'ws'
+
+export type Scenario =
+  | 'normal'
+  /** 송출 소리가 -100 dB */
+  | 'silent'
+  /** 송출 소리가 0 dB 를 자꾸 넘음 */
+  | 'loud'
+  /** PC 가 버거워 프레임이 빠짐(dropRate 만큼) */
+  | 'drops'
+  /** 송출 중이면 유튜브로 다시 연결하는 중(인터넷 끊김) */
+  | 'reconnecting'
+  /** 화면 미리보기가 늘 같은 그림 */
+  | 'frozen'
+  /** StartStream 에 실패로 답함(Phase 3) */
+  | 'refuse-start'
+export const SCENARIOS: Scenario[] = [
+  'normal',
+  'silent',
+  'loud',
+  'drops',
+  'reconnecting',
+  'frozen',
+  'refuse-start',
+]
+
+export type FakeObs = {
+  port: number
+  url: string
+  /** 받은 요청 종류(읽기만 했는지 시험에서 본다) */
+  requests: string[]
+  scenario: Scenario
+  /** 'drops' 일 때 빠지는 비율(0–1) */
+  dropRate: number
+  readonly streaming: boolean
+  readonly scene: string
+  /** 아래 셋은 OBS 화면에서 사람이 누른 것처럼 */
+  setScene: (name: string) => void
+  startStream: () => void
+  stopStream: () => void
+  /** 갑자기 꺼짐: 연결을 끊고 듣기를 멈춘다 */
+  kill: () => Promise<void>
+  /** 꺼진 뒤 같은 포트로 다시 켠다 */
+  restart: () => Promise<void>
+  close: () => Promise<void>
+}
+
+const RPC = 1
+const METER_MS = 50
+const FPS = 30
+const AUTH_FAILED = 4009
+const NOT_IDENTIFIED = 4007
+/** 이벤트가 속한 구독 비트(obs-websocket 5 의 EventSubscription) */
+const BITS: Record<string, number> = {
+  ExitStarted: 1 << 0,
+  CurrentProgramSceneChanged: 1 << 2,
+  SceneListChanged: 1 << 2,
+  SceneNameChanged: 1 << 2,
+  InputCreated: 1 << 3,
+  InputRemoved: 1 << 3,
+  InputNameChanged: 1 << 3,
+  StreamStateChanged: 1 << 6,
+  InputVolumeMeters: 1 << 16,
+}
+/** Identify 에 구독을 적지 않으면 받는 것: 자주 오는 이벤트(소리 등)를 뺀 전부 */
+const ALL = 0x7ff
+const OUT = 'OBS_WEBSOCKET_OUTPUT_'
+const sha = (text: string) => createHash('sha256').update(text).digest('base64')
+const db = (v: number) => 10 ** (v / 20)
+
+/** 장면마다 다른 160×90 그림 */
+const PICTURES: Record<string, string> = {
+  '대기 화면':
+    '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P/wAARCABaAKADASIAAhEBAxEB/8QAGQABAQEBAQEAAAAAAAAAAAAAAAUGAwQC/8QAKhABAAAFBAIBAgcBAAAAAAAAAAEDBBXRAlJTkRGiBTGxEiEiNDVxc4H/xAAXAQEBAQEAAAAAAAAAAAAAAAAAAQID/8QAFREBAQAAAAAAAAAAAAAAAAAAABH/2gAMAwEAAhEDEQA/AM2A7uIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA+5UrXOmQly4edUfpDy+Hr+L/kJX/ftEC2VfD7QyWyr4faGWhGolZ62VfD7QyWyr4faGWhCFZ62VfD7QyWyr4faGWhCFZ62VfD7QyWyr4faGWhCFZ62VfD7QyWyr4faGWhCFZ62VfD7QyWyr4faGWhCFZifImU+uGibp/DqjDz48wj+Tko/Nfu9H+cPvFOZUAAAAd6Kdpp6rRN1wjHTp8+fH1+jgAuXin2TeoZLxT7JvUMoYtSLl4p9k3qGS8U+yb1DKGFIuXin2TeoZLxT7JvUMoYUi5eKfZN6hkvFPsm9QyhhSLl4p9k3qGS8U+yb1DKGFIuXin2TeoZLxT7JvUMoYUj1/I1Oiqn6dcuGqEIafH6v7i8gIoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD//Z',
+  '본 화면':
+    '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P/wAARCABaAKADASIAAhEBAxEB/8QAGgABAAMBAQEAAAAAAAAAAAAAAAMEBgUCAf/EAC8QAQACAQIBCgYCAwAAAAAAAAABAgMEEQUSITE0NWFzgrGyIiNBUZHBBhQygfD/xAAXAQEBAQEAAAAAAAAAAAAAAAAAAQIE/8QAFREBAQAAAAAAAAAAAAAAAAAAABH/2gAMAwEAAhEDEQA/AM8AjlAAAAAAAAAAAAAAAAAAAAAAAAAABZ0Ojya3NyMfNWP8rT0Vh3MPBNJjr8yLZZ2jnmdvxsUZoafJwXRXrtWlsc79NbT+93E4hw7JobxvPLx26LxG3P8AaSimAAAAAAAAAAAAAA94sc5ctMddom9orG/e8L3Bu1MPm9sg0mm0+PS4YxYq7Vj8zP3lKDKDxlx0zY7Y8lYtS0bTEvYDH63T/wBXV5MO+8Vnmnu6YQOr/IevU8KPWXKaUAAAAAAAAAAAAS6fNOn1GPLXfelonaJ237kQDaYslM2OuTHaLUtG8TD2yvDeIX0WTad7YbT8Vf3He7+HiejzV3jPWs7RvF55O35/TMRbfLWitZtaYiIjeZn6K+TiOjx15VtRjmN9vhnlejh8T4pbWfLxRamGOmJ6bT3kFfiOpjVa3JkrMzTfavP9I/7f/aqDSgAAAAAAAAAAANTwbsvD5vdK8o8G7Lw+b3SvMoAAAAINd1HUeFb0ToNd1HUeFb0BjwGlAAAAAAAAAAang3ZeHze6V5R4N2Xh83uleZQAAAAQa7qOo8K3onQa7qOo8K3oDHgNKAAAA//Z',
+}
+/** 같은 장면도 매번 글자가 달라지게 JPG 주석(COM) 칸에 번호를 넣는다. 실제 카메라 화면처럼 */
+function picture(scene: string, n: number) {
+  const jpg = Buffer.from(PICTURES[scene] ?? PICTURES['대기 화면'], 'base64')
+  const note = Buffer.from(`fake-obs ${n}`)
+  const com = Buffer.concat([Buffer.from([0xff, 0xfe, 0, note.length + 2]), note])
+  return Buffer.concat([jpg.subarray(0, 2), com, jpg.subarray(2)]).toString('base64')
+}
+
+const timecode = (ms: number) => new Date(ms).toISOString().slice(11, 23)
+
+type Client = { ws: WebSocket; identified: boolean; subs: number }
+type Reply = { ok: true; data?: object } | { ok: false; code: number; comment: string }
+const ok = (data?: object): Reply => ({ ok: true, data })
+const no = (code: number, comment: string): Reply => ({ ok: false, code, comment })
+
+/** port 0 이면 빈 포트를 쓴다(테스트용). password 가 빈 글이면 인증 없이 받는다 */
+export async function startFakeObs({ port = 0, password = '' } = {}): Promise<FakeObs> {
+  const scenes = ['대기 화면', '본 화면'].map((name) => ({ name, uuid: randomUUID() }))
+  const inputs = [
+    { name: '송출 소리', uuid: randomUUID(), kind: 'wasapi_input_capture', audio: true },
+    { name: '데스크톱 소리', uuid: randomUUID(), kind: 'wasapi_output_capture', audio: true },
+    { name: '캡처 카드', uuid: randomUUID(), kind: 'dshow_input', audio: false },
+  ]
+  const clients = new Set<Client>()
+  const bootAt = Date.now()
+  let scene = scenes[0]
+  let scenario: Scenario = 'normal'
+  let streaming = false
+  let startedAt = 0
+  let shots = 0
+  let render = { seen: 0, skipped: 0 }
+  let service: unknown = { service: 'YouTube - RTMPS', server: 'auto', key: 'fake-key-0000' }
+  let wss: WebSocketServer | undefined
+
+  const send = (ws: WebSocket, op: number, d: object) => {
+    if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ op, d }))
+  }
+  function emit(eventType: string, eventData?: object) {
+    for (const c of clients)
+      if (c.identified && c.subs & BITS[eventType])
+        send(c.ws, 5, { eventType, eventIntent: BITS[eventType], eventData })
+  }
+  const state = (outputActive: boolean, s: string) =>
+    emit('StreamStateChanged', { outputActive, outputState: OUT + s })
+
+  function levels(input: string): number[][] {
+    if (input === '송출 소리' && scenario === 'silent') return [0, 0].map(() => [0, 0, 0])
+    if (input === '송출 소리' && scenario === 'loud') {
+      const peak = Math.floor(Date.now() / 400) % 2 ? db(-12) : 1
+      return [0, 0].map(() => [db(-8), peak, peak])
+    }
+    return [0, 0].map(() => {
+      const mag = -20 + (Math.random() - 0.5) * 6
+      return [db(mag), db(mag + 8), db(mag + 8)]
+    })
+  }
+  const meters = setInterval(() => {
+    const audio = inputs.filter((i) => i.audio)
+    emit('InputVolumeMeters', {
+      inputs: audio.map((i) => ({
+        inputName: i.name,
+        inputUuid: i.uuid,
+        inputLevelsMul: levels(i.name),
+      })),
+    })
+  }, METER_MS)
+
+  function setScene(name: string) {
+    const next = scenes.find((s) => s.name === name)
+    if (!next || next === scene) return
+    scene = next
+    emit('CurrentProgramSceneChanged', { sceneName: scene.name, sceneUuid: scene.uuid })
+  }
+  function startStream() {
+    if (streaming) return
+    state(false, 'STARTING')
+    streaming = true
+    startedAt = Date.now()
+    state(true, 'STARTED')
+    if (scenario === 'reconnecting') state(true, 'RECONNECTING')
+  }
+  function stopStream() {
+    if (!streaming) return
+    state(true, 'STOPPING')
+    streaming = false
+    state(false, 'STOPPED')
+  }
+  const frames = (from: number) => Math.floor(((Date.now() - from) / 1000) * FPS)
+
+  function answer(type: string, d: Record<string, unknown>): Reply {
+    fake.requests.push(type)
+    const source = scenes.find(
+      (s) => s.uuid === (d.sourceUuid ?? d.sceneUuid) || s.name === (d.sourceName ?? d.sceneName),
+    )
+    switch (type) {
+      case 'GetVersion':
+        return ok({
+          obsVersion: '31.1.0',
+          obsWebSocketVersion: '5.6.0',
+          rpcVersion: RPC,
+          availableRequests: [],
+          supportedImageFormats: ['jpg', 'jpeg', 'png'],
+          platform: 'windows',
+          platformDescription: '가상 OBS',
+        })
+      case 'GetSceneList':
+        // 실제 OBS 처럼 맨 아래 장면부터 준다
+        return ok({
+          currentProgramSceneName: scene.name,
+          currentProgramSceneUuid: scene.uuid,
+          currentPreviewSceneName: null,
+          currentPreviewSceneUuid: null,
+          scenes: scenes
+            .map((s, i) => ({
+              sceneIndex: scenes.length - 1 - i,
+              sceneName: s.name,
+              sceneUuid: s.uuid,
+            }))
+            .reverse(),
+        })
+      case 'GetCurrentProgramScene':
+        return ok({
+          sceneName: scene.name,
+          sceneUuid: scene.uuid,
+          currentProgramSceneName: scene.name,
+          currentProgramSceneUuid: scene.uuid,
+        })
+      case 'GetInputList':
+        return ok({
+          inputs: inputs.map((i) => ({
+            inputName: i.name,
+            inputUuid: i.uuid,
+            inputKind: i.kind,
+            unversionedInputKind: i.kind,
+          })),
+        })
+      case 'GetStreamStatus': {
+        const ms = streaming ? Date.now() - startedAt : 0
+        const total = streaming ? frames(startedAt) : 0
+        return ok({
+          outputActive: streaming,
+          outputReconnecting: streaming && scenario === 'reconnecting',
+          outputTimecode: timecode(ms),
+          outputDuration: ms,
+          outputCongestion: 0,
+          outputBytes: total * 2000,
+          outputSkippedFrames: 0,
+          outputTotalFrames: total,
+        })
+      }
+      case 'GetStats': {
+        const total = frames(bootAt)
+        // 빠진 수는 쌓이기만 한다. 'drops' 인 동안 늘어난 프레임에서만 뺀다
+        if (scenario === 'drops')
+          render.skipped += Math.round((total - render.seen) * fake.dropRate)
+        render = { ...render, seen: total }
+        return ok({
+          cpuUsage: 12,
+          memoryUsage: 300,
+          availableDiskSpace: 100_000,
+          activeFps: FPS,
+          averageFrameRenderTime: 2,
+          renderSkippedFrames: render.skipped,
+          renderTotalFrames: total,
+          outputSkippedFrames: 0,
+          outputTotalFrames: total,
+          webSocketSessionIncomingMessages: 0,
+          webSocketSessionOutgoingMessages: 0,
+        })
+      }
+      case 'GetSourceScreenshot':
+        if (!source) return no(600, 'No source was found by the name or UUID provided.')
+        if (!['jpg', 'jpeg'].includes(String(d.imageFormat)))
+          return no(400, '가상 OBS 는 jpg 만 만듭니다.')
+        if (scenario !== 'frozen') shots++
+        // 실제 OBS 도 'jpg' 를 달라고 하면 image/jpg 라고 적어 준다
+        return ok({
+          imageData: `data:image/${d.imageFormat};base64,${picture(source.name, shots)}`,
+        })
+      // 아래는 쓰기. Phase 1 의 이음길은 보내지 않아야 한다(requests 로 확인)
+      case 'SetCurrentProgramScene':
+        if (!source) return no(600, 'No source was found by the name or UUID provided.')
+        setScene(source.name)
+        return ok()
+      case 'StartStream':
+        // shortcut: 실제 OBS 는 받아 두고 나중에 STOPPED 로 알리기도 한다. Phase 3 에서 필요하면 그 모양도 만든다
+        if (scenario === 'refuse-start') return no(702, '가상 OBS: 송출을 시작하지 못했습니다.')
+        if (streaming) return no(500, 'The stream output is already running.')
+        startStream()
+        return ok()
+      case 'StopStream':
+        if (!streaming) return no(501, 'The stream output is not running.')
+        stopStream()
+        return ok()
+      case 'GetStreamServiceSettings':
+        return ok({ streamServiceType: 'rtmp_common', streamServiceSettings: service })
+      case 'SetStreamServiceSettings':
+        service = d.streamServiceSettings
+        return ok()
+      default:
+        return no(204, 'Your request type is not valid.')
+    }
+  }
+
+  function join(ws: WebSocket) {
+    const c: Client = { ws, identified: false, subs: 0 }
+    clients.add(c)
+    ws.on('close', () => clients.delete(c))
+    ws.on('error', () => {})
+    const salt = randomBytes(32).toString('base64')
+    const challenge = randomBytes(32).toString('base64')
+    send(ws, 0, {
+      obsWebSocketVersion: '5.6.0',
+      rpcVersion: RPC,
+      ...(password ? { authentication: { challenge, salt } } : {}),
+    })
+    ws.on('message', (raw) => {
+      let msg: { op?: unknown; d?: Record<string, unknown> }
+      try {
+        msg = JSON.parse(String(raw))
+      } catch {
+        return ws.close(4002, 'Unable to decode the message.')
+      }
+      const d = msg.d ?? {}
+      if (msg.op === 1) {
+        if (c.identified) return ws.close(4008, 'You are already identified.')
+        if (password && d.authentication !== sha(sha(password + salt) + challenge))
+          return ws.close(AUTH_FAILED, 'Authentication failed.')
+        c.subs = typeof d.eventSubscriptions === 'number' ? d.eventSubscriptions : ALL
+        c.identified = true
+        return send(ws, 2, { negotiatedRpcVersion: RPC })
+      }
+      if (!c.identified) return ws.close(NOT_IDENTIFIED, 'You must identify first.')
+      if (msg.op !== 6) return
+      const r = answer(String(d.requestType), (d.requestData ?? {}) as Record<string, unknown>)
+      send(ws, 7, {
+        requestType: d.requestType,
+        requestId: d.requestId,
+        requestStatus: r.ok
+          ? { result: true, code: 100 }
+          : { result: false, code: r.code, comment: r.comment },
+        ...(r.ok && r.data ? { responseData: r.data } : {}),
+      })
+    })
+  }
+
+  async function listen(at: number) {
+    // 끊긴 바로 뒤에는 Windows 가 포트를 잠깐 붙잡고 있을 수 있어 몇 번 다시 해 본다
+    for (let i = 0; ; i++) {
+      const server = new WebSocketServer({
+        host: '127.0.0.1',
+        port: at,
+        handleProtocols: (p) => (p.has('obswebsocket.json') ? 'obswebsocket.json' : false),
+      })
+      try {
+        await once(server, 'listening')
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EADDRINUSE' || i >= 20) throw e
+        await new Promise((r) => setTimeout(r, 100))
+        continue
+      }
+      server.on('connection', join)
+      wss = server
+      return (server.address() as { port: number }).port
+    }
+  }
+
+  async function kill() {
+    // 실제 OBS 도 죽으면 송출이 끝나고, 다시 켜면 송출하지 않는 상태로 시작한다
+    streaming = false
+    for (const c of clients) c.ws.terminate()
+    clients.clear()
+    const server = wss
+    wss = undefined
+    if (server) await new Promise((done) => server.close(done))
+  }
+
+  const fake: FakeObs = {
+    port: 0,
+    url: '',
+    requests: [],
+    dropRate: 0.03,
+    get scenario() {
+      return scenario
+    },
+    set scenario(next) {
+      const was = scenario
+      scenario = next
+      if (!streaming) return
+      if (next === 'reconnecting' && was !== 'reconnecting') state(true, 'RECONNECTING')
+      if (was === 'reconnecting' && next !== 'reconnecting') state(true, 'RECONNECTED')
+    },
+    get streaming() {
+      return streaming
+    },
+    get scene() {
+      return scene.name
+    },
+    setScene,
+    startStream,
+    stopStream,
+    kill,
+    async restart() {
+      if (!wss) await listen(fake.port)
+    },
+    async close() {
+      clearInterval(meters)
+      await kill()
+    },
+  }
+  fake.port = await listen(port)
+  fake.url = `ws://127.0.0.1:${fake.port}`
+  return fake
+}
