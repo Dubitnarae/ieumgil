@@ -7,7 +7,7 @@ import { Today } from './Today.tsx'
 
 const SHOT_MS = 5000
 /** 위의 큰 칸과 「오늘 방송」 칸에 보이므로 숫자 칸과 버튼 줄에서는 뺀다 */
-const ELSEWHERE = new Set(['scene', 'time', 'today', 'prepare', 'thumbnail', 'cleanup'])
+const ELSEWHERE = new Set(['scene', 'time', 'prepare', 'thumbnail', 'cleanup'])
 
 export function Broadcast({ m }: { m: ModuleView }) {
   const { status, info } = m
