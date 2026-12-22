@@ -267,7 +267,8 @@ test('다른 채널로 바꿔 연결하면 앞 채널에서 만든 키는 쓰지
   expect(await streamKey.view()).toMatchObject({ otherChannel: false, obs: 'ours' })
   yt.consent = 'other'
   await login()
-  expect(await streamKey.view()).toMatchObject({ otherChannel: true })
+  // OBS 에 앞 채널의 키가 들어 있는 것을 맞게 들어 있다고 하면 방송이 앞 채널로 나간다
+  expect(await streamKey.view()).toMatchObject({ otherChannel: true, obs: 'other' })
   expect(streamKey.current()).toBeNull()
   await expect(streamKey.put()).rejects.toThrow('먼저 [전용 스트림 키 만들기]')
   await streamKey.make(false)

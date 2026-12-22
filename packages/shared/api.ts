@@ -66,7 +66,7 @@ export type StreamKeyView = {
   tail: string
   /** 지금 연결한 채널이 아니라 다른 채널에서 만든 키라 쓸 수 없음 */
   otherChannel: boolean
-  /** OBS 에 들어 있는 것. ours: 전용 키 / other: 다른 키 / off: OBS 와 이어져 있지 않아 모름 */
+  /** OBS 에 들어 있는 것. ours: 지금 채널의 전용 키 / other: 다른 키 / off: OBS 와 이어져 있지 않아 모름 */
   obs: 'ours' | 'other' | 'off'
   /** 사람이 쓰던 원래 설정을 보관해 두었는지 */
   original: boolean

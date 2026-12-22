@@ -83,12 +83,13 @@ export function createStreamKey(o: Options) {
     current,
     async view(): Promise<StreamKeyView> {
       const channel = youtube.view().channel
+      const otherChannel = !!kept && !!channel && kept.channelId !== channel.id
       return {
         tail: kept?.key.slice(-4) ?? '',
-        otherChannel: !!kept && !!channel && kept.channelId !== channel.id,
+        otherChannel,
         // 못 읽는 것은 OBS 가 꺼졌거나 답이 없는 상태라 오류로 다루지 않는다
         obs: await read().then(
-          (s) => (isOurs(s) ? 'ours' : 'other'),
+          (s) => (isOurs(s) && !otherChannel ? 'ours' : 'other'),
           () => 'off',
         ),
         original: !!settings.getSecret(ORIGINAL),

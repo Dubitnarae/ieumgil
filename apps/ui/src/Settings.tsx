@@ -10,6 +10,7 @@ import {
   type SettingsView,
 } from '../../../packages/shared/api.ts'
 import { api, toast, useStore } from './store.ts'
+import { Youtube } from './Youtube.tsx'
 
 const CHOICES_MS = 5000
 const key = (r: ObsRef) => r.uuid || r.name
@@ -44,7 +45,14 @@ function Pick(p: {
   )
 }
 
-export function Settings() {
+export const Settings = () => (
+  <>
+    <Obs />
+    <Youtube />
+  </>
+)
+
+function Obs() {
   const [saved, setSaved] = useState<SettingsView | null>(null)
   const [draft, setDraft] = useState<ObsSettings | null>(null)
   const [password, setPassword] = useState('')
