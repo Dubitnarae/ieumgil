@@ -20,7 +20,7 @@ import type { Db } from '../db/db.ts'
 import { Hub } from '../hub/hub.ts'
 import { overall } from '../hub/overall.ts'
 import { NO_LOG, scrub, type Log } from '../log.ts'
-import type { Broadcast } from '../modules/broadcast/broadcast.ts'
+import type { BroadcastModule } from '../modules/broadcast/broadcast.ts'
 import type { Done } from '../modules/broadcast/youtube.ts'
 import type { Settings } from '../settings.ts'
 
@@ -50,7 +50,7 @@ export type Options = {
   modules: Module[]
   settings: Settings
   /** 설정 화면이 쓰는 방송 모듈의 기능(OBS 목록, 유튜브, 전용 스트림 키). 시험에서만 없다 */
-  broadcast?: Broadcast
+  broadcast?: BroadcastModule
 }
 
 /** 밖에서 온 값은 글자만 남긴다 */
@@ -98,7 +98,7 @@ export async function startServer(o: Options) {
   }
   /** 유튜브 연결과 스트림 키는 방송실 PC 의 관리자만 바꾼다. 휴대폰은 암호화되지 않은 Wi-Fi 로 붙고(Phase 6),
    *  로그인 창도 이 PC 의 브라우저에 뜬다 */
-  async function setUp(me: Me, job: (b: Broadcast) => Done | Promise<Done>) {
+  async function setUp(me: Me, job: (b: BroadcastModule) => Done | Promise<Done>) {
     if (me.role !== 'admin') throw new Error(ADMIN_ONLY)
     if (!me.local) throw new Error('유튜브와 스트림 키는 방송실 PC에서만 바꿀 수 있습니다.')
     const { text, note } = await job(onAir())

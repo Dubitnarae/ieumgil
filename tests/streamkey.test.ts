@@ -97,7 +97,7 @@ test('전용 키 만들기: 끝 4자리만 보이고, 겹쳐 눌러도 하나만
     obs: 'other',
     original: false,
   })
-  expect(streamKey.current()).toBeNull()
+  expect(streamKey.streamId()).toBe('')
   const both = await Promise.allSettled([streamKey.make(false), streamKey.make(false)])
   expect(both).toMatchObject([
     { status: 'fulfilled', value: { note: '이음길 전용 스트림 키를 만들었습니다' } },
@@ -111,7 +111,7 @@ test('전용 키 만들기: 끝 4자리만 보이고, 겹쳐 눌러도 하나만
   const view = await streamKey.view()
   expect(view.tail).toBe(key.slice(-4))
   expect(JSON.stringify(view)).not.toContain(key)
-  expect(streamKey.current()).toMatchObject({ id: expect.stringMatching(/^fake-stream-/), key })
+  expect(yt.streams.get(streamKey.streamId())?.cdn.ingestionInfo.streamName).toBe(key)
   // 만들기만 하고 OBS 는 건드리지 않는다
   expect(sets()).toBe(0)
 })
@@ -262,14 +262,14 @@ test('다른 채널로 바꿔 연결하면 앞 채널에서 만든 키는 쓰지
   await streamKey.make(false)
   await streamKey.put()
   broadcast.youtube.disconnect()
-  expect(streamKey.current()).toBeNull()
+  expect(streamKey.streamId()).toBe('')
   // 로그인하지 않았을 뿐이면 다른 채널의 키라고 하지 않는다
   expect(await streamKey.view()).toMatchObject({ otherChannel: false, obs: 'ours' })
   yt.consent = 'other'
   await login()
   // OBS 에 앞 채널의 키가 들어 있는 것을 맞게 들어 있다고 하면 방송이 앞 채널로 나간다
   expect(await streamKey.view()).toMatchObject({ otherChannel: true, obs: 'other' })
-  expect(streamKey.current()).toBeNull()
+  expect(streamKey.streamId()).toBe('')
   await expect(streamKey.put()).rejects.toThrow('먼저 [전용 스트림 키 만들기]')
   await streamKey.make(false)
   expect(made()).toHaveLength(2)
@@ -292,7 +292,7 @@ test('껐다 켜도 전용 키와 원래 설정을 기억한다', async () => {
   })
   const again = broadcast.streamKey
   await vi.waitFor(async () => expect((await again.view()).obs).toBe('ours'), { timeout: 2000 })
-  expect(again.current()?.key).toBe(made()[0])
+  expect(yt.streams.get(again.streamId())?.snippet.title).toBe('이음길 전용')
   await again.restore()
   expect(obs.service.settings.key).toBe(OLD)
 })

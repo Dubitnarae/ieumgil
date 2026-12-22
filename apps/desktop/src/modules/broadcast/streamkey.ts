@@ -69,7 +69,7 @@ export function createStreamKey(o: Options) {
       )
   }
 
-  /** 지금 채널에서 만든 전용 키. 방송을 걸 때와 OBS 에 넣을 때 쓴다 */
+  /** 지금 채널에서 만든 전용 키 */
   const current = () => (kept?.channelId === youtube.view().channel?.id ? kept : null)
   const isOurs = (s: Service) =>
     s.streamServiceType === TYPE &&
@@ -80,7 +80,8 @@ export function createStreamKey(o: Options) {
     keyIn(s) ? ![kept?.key, ...(kept?.old ?? [])].includes(keyIn(s)) : s.streamServiceType !== TYPE
 
   return {
-    current,
+    /** 방송을 걸(bind) 전용 스트림의 ID. 키가 없거나 다른 채널 것이면 빈 글 */
+    streamId: () => current()?.id ?? '',
     async view(): Promise<StreamKeyView> {
       const channel = youtube.view().channel
       const otherChannel = !!kept && !!channel && kept.channelId !== channel.id

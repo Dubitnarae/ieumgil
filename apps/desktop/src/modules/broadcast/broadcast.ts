@@ -67,7 +67,7 @@ const isRunning = (image: string) =>
     ),
   )
 
-export type Broadcast = ReturnType<typeof createBroadcast>
+export type BroadcastModule = ReturnType<typeof createBroadcast>
 
 export function createBroadcast(o: Options) {
   const { settings, log = NO_LOG, now = Date.now } = o
