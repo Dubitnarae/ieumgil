@@ -72,6 +72,47 @@ export type StreamKeyView = {
   original: boolean
 }
 
+export type Privacy = 'public' | 'unlisted' | 'private'
+export const PRIVACIES: Record<Privacy, string> = {
+  private: '비공개',
+  unlisted: '일부 공개',
+  public: '공개',
+}
+/** 예배 종류. 방송을 만들 때 쓰는 값이다 */
+export type ServiceSettings = {
+  id: string
+  /** 방송 제목에 들어가는 이름 */
+  name: string
+  /** 0 일요일 – 6 토요일 */
+  weekday: number
+  /** 한국 시각 'HH:MM' */
+  start: string
+  end: string
+  /** 유튜브 재생목록의 이름 */
+  playlist: string
+  privacy: Privacy
+  /** 유튜브 카테고리 번호. 빈 글이면 유튜브가 정한다 */
+  category: string
+  /** 방송을 만들 때 한 번 넣는 설명 */
+  description: string
+  preacher: string
+}
+/** 가장 최근에 방송한 영상에서 읽은 것 */
+export type LastBroadcast = { title: string; category: string; description: string }
+
+/** [방송 준비]의 단계, 하는 차례대로 */
+export const STEPS = {
+  key: '전용 키 확인',
+  clash: '같은 키의 다른 방송 확인',
+  make: '방송 만들기',
+  bind: '키에 연결',
+  playlist: '재생목록에 넣기',
+  thumbnail: '썸네일 올리기',
+  address: '시청 주소',
+}
+export type StepId = keyof typeof STEPS
+export type StepResult = { state: 'done' | 'skipped' | 'failed'; text: string }
+
 /** 저장한 장면·입력을 OBS 목록에서 찾는다. 이름을 바꿔도 찾게 UUID 먼저, 다시 만든 것도 찾게 다음은 이름 */
 export const findRef = <T extends ObsRef>(list: T[], want: ObsRef | null | undefined) =>
   want
