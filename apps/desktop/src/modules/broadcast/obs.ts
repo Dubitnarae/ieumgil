@@ -171,9 +171,12 @@ export function linkObs(
       hooks.change()
     })
     me.on('StreamStateChanged', (d) => {
-      seen.streaming = d.outputActive === true
+      // 유튜브로 다시 연결하는 동안 OBS 는 outputActive 를 false 로, 다시 시도할 때마다 또 보낸다.
+      // 송출은 이어지는 중이므로(GetStreamStatus 는 true) 송출 중으로 본다. 아니면 5초 세기가 처음으로 돌아간다
+      const reconnecting = d.outputState === 'OBS_WEBSOCKET_OUTPUT_RECONNECTING'
+      seen.streaming = d.outputActive === true || reconnecting
       // RECONNECTED·STARTED·STOPPED 가 오면 풀린다
-      seen.reconnecting = d.outputState === 'OBS_WEBSOCKET_OUTPUT_RECONNECTING'
+      seen.reconnecting = reconnecting
       hooks.change()
     })
     me.on('InputVolumeMeters', (d) =>

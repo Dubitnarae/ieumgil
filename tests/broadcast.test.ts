@@ -159,8 +159,16 @@ test('송출 중에 유튜브로 다시 연결하는 중이 5초 이어지면 �
   fake.scenario = 'reconnecting'
   await up('다시 연결 중')
   expect(status().alerts).toEqual([])
+  // 실제 OBS 는 다시 시도할 때마다 RECONNECTING(outputActive false)을 또 보낸다. 처음부터 다시 세지 않는다
+  fake.scenario = 'reconnecting'
+  await new Promise((r) => setTimeout(r, 100))
+  expect(status().headline).toBe('다시 연결 중')
   clock.t += 5000
-  expect(status()).toMatchObject({ level: 'bad', alerts: [{ id: 'stream-reconnecting' }] })
+  expect(status()).toMatchObject({
+    level: 'bad',
+    headline: '다시 연결 중',
+    alerts: [{ id: 'stream-reconnecting' }],
+  })
   fake.scenario = 'normal'
   await up('송출 중')
   expect(status().alerts).toEqual([])

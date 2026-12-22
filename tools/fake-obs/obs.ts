@@ -12,7 +12,7 @@ export type Scenario =
   | 'loud'
   /** PC 가 버거워 프레임이 빠짐(dropRate 만큼) */
   | 'drops'
-  /** 송출 중이면 유튜브로 다시 연결하는 중(인터넷 끊김) */
+  /** 송출 중이면 유튜브로 다시 연결하는 중(인터넷 끊김). 다시 넣으면 OBS 가 다시 시도할 때처럼 한 번 더 알린다 */
   | 'reconnecting'
   /** 화면 미리보기가 늘 같은 그림 */
   | 'frozen'
@@ -123,8 +123,13 @@ export async function startFakeObs({ port = 0, password = '' } = {}): Promise<Fa
       if (c.identified && c.subs & BITS[eventType])
         send(c.ws, 5, { eventType, eventIntent: BITS[eventType], eventData })
   }
-  const state = (outputActive: boolean, s: string) =>
-    emit('StreamStateChanged', { outputActive, outputState: OUT + s })
+  // 실제 OBS 처럼 STARTED·RECONNECTED 만 outputActive 가 true 다. 다시 연결하는 중(RECONNECTING)과
+  // STOPPING 은 false 다. GetStreamStatus 의 outputActive 는 다시 연결하는 동안에도 true 다
+  const state = (s: string) =>
+    emit('StreamStateChanged', {
+      outputActive: s === 'STARTED' || s === 'RECONNECTED',
+      outputState: OUT + s,
+    })
 
   function levels(input: string): number[][] {
     if (input === '송출 소리' && scenario === 'silent') return [0, 0].map(() => [0, 0, 0])
@@ -156,17 +161,17 @@ export async function startFakeObs({ port = 0, password = '' } = {}): Promise<Fa
   }
   function startStream() {
     if (streaming) return
-    state(false, 'STARTING')
+    state('STARTING')
     streaming = true
     startedAt = Date.now()
-    state(true, 'STARTED')
-    if (scenario === 'reconnecting') state(true, 'RECONNECTING')
+    state('STARTED')
+    if (scenario === 'reconnecting') state('RECONNECTING')
   }
   function stopStream() {
     if (!streaming) return
-    state(true, 'STOPPING')
+    state('STOPPING')
     streaming = false
-    state(false, 'STOPPED')
+    state('STOPPED')
   }
   const frames = (from: number) => Math.floor(((Date.now() - from) / 1000) * FPS)
 
@@ -372,8 +377,8 @@ export async function startFakeObs({ port = 0, password = '' } = {}): Promise<Fa
       const was = scenario
       scenario = next
       if (!streaming) return
-      if (next === 'reconnecting' && was !== 'reconnecting') state(true, 'RECONNECTING')
-      if (was === 'reconnecting' && next !== 'reconnecting') state(true, 'RECONNECTED')
+      if (next === 'reconnecting') state('RECONNECTING')
+      if (was === 'reconnecting' && next !== 'reconnecting') state('RECONNECTED')
     },
     get streaming() {
       return streaming
