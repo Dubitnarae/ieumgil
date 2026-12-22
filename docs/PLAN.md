@@ -441,7 +441,7 @@ Phase 3까지 마치면 주일2부예배에 쓸 수 있는 첫 버전(v0.1.0)입
 - [x] 전체 판정, 방송실 PC 모듈, 상태판 화면(PC와 휴대폰 크기)
 - [x] 앱 내부 서버: 이 PC에서만 열리고 다른 웹사이트의 접속을 막음
 - [x] 사용자 PC에서 `npm install`, `npm run check`, `npm run dev` 확인
-- [ ] git 저장소를 만들고 GitHub에 올리기(공개 범위는 사용자에게 묻기)
+- [x] git 저장소를 만들고 GitHub에 올리기(공개 범위는 사용자에게 묻기)
 
 **완료 기준**: 사용자 PC에서 `npm run check`가 통과하고, `npm run dev`로 상태판이 뜨며 CPU·메모리 숫자가 움직임
 
@@ -451,6 +451,7 @@ Phase 3까지 마치면 주일2부예배에 쓸 수 있는 첫 버전(v0.1.0)입
 - Electron 45는 `npm install` 때 실행 파일을 받지 않고 처음 쓸 때 받는데, electron-vite 6은 그 파일이 없으면 "Electron uninstall"로 멈춤. 그래서 `postinstall`에서 `install-electron`을 돌려, 새 PC에서도 `npm install` 뒤 바로 `npm run dev`가 됨
 - `npm run dev` 때 빨갛게 나오는 "Failed to run dependency scan"은 소리지기와 같은 설정에서 나오는 경고로, 첫 화면이 한 번 새로 고쳐질 뿐이라 그대로 둠
 - `npm audit`가 알리는 경고는 모두 설치 파일을 만드는 도구(electron-builder) 쪽이고 앱에 들어가는 패키지에는 없음. `npm audit fix --force`는 그 도구를 깨뜨릴 수 있어 하지 않음
+- 저장소는 공개(`Dubitnarae/ieumgil`, 기본 브랜치 `main`). 올리기 전에 비공개 프로그램의 이름과 다른 프로그램 약점의 재현 방법을 문서에서 뺌. 앞으로도 공개 문서에는 쓰지 않음
 
 ### Phase 1 — OBS 연결
 
@@ -641,7 +642,7 @@ Phase 3까지 마치면 주일2부예배에 쓸 수 있는 첫 버전(v0.1.0)입
 | ProPresenter 버전과 설치된 PC | 7.9 이상이어야 함 | Phase 4 전 |
 | 빛길 씬을 시간표로 자동 실행해도 되는지 | 안 됨(버튼과 승인으로만) | Phase 10 |
 | 텔레그램 봇 | 이음길 전용 새 봇(보내기만 함). 명령을 받는 다른 프로그램의 봇은 같이 쓰지 않음. 받는 채팅방은 같아도 됨(2026-12-22 정함) | Phase 5 |
-| 저장소 공개 범위 | 다른 교회 프로그램처럼 공개 | Phase 0 |
+| 저장소 공개 범위 | 공개로 정하고 올림(2026-12-22) | Phase 0 |
 
 ## 확인된 것과 아직 모르는 것
 
