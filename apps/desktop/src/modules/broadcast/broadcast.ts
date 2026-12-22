@@ -1,7 +1,8 @@
 // 방송 모듈: OBS 를 읽어 이음 규격의 상태로 내준다. Phase 1 은 OBS 에 아무것도 쓰지 않는다.
 // 유튜브(Phase 2), 시작·종료(Phase 3), 캡처·썸네일(Phase 4)이 이 모듈에 차례로 붙는다.
 import { execFile, spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { once } from 'node:events'
+import { statSync } from 'node:fs'
 import { win32 } from 'node:path'
 import { findRef, type ObsChoices, type ObsRef } from '../../../../../packages/shared/api.ts'
 import type {
@@ -23,6 +24,8 @@ const SOUND_STALE_MS = 1000
 const TICK_MS = 1000
 // 켜기만 하고 송출은 하지 않으므로 시간표가 자동으로 눌러도 된다
 const LAUNCH: ActionInfo = { id: 'obs.launch', label: 'OBS 켜기', auto: true }
+/** 켠 뒤 OBS 가 다 떠서 연결을 받을 때까지 기다려 주는 시간 */
+const LAUNCH_WAIT_MS = 30_000
 
 type Options = {
   settings: Settings
@@ -32,7 +35,7 @@ type Options = {
   retry?: (n: number) => number
   exists?: (file: string) => boolean
   running?: (image: string) => Promise<boolean>
-  launch?: (exe: string, cwd: string) => void
+  launch?: (exe: string, cwd: string) => Promise<void>
 }
 
 const no = (text: string): ActionResult => ({ ok: false, need: 'no', text })
@@ -61,16 +64,20 @@ const isRunning = (image: string) =>
 
 export function createBroadcast(o: Options) {
   const { settings, log = NO_LOG, now = Date.now } = o
-  const exists = o.exists ?? existsSync
+  // 이름이 .exe 로 끝나는 폴더도 있으므로 파일인지까지 본다
+  const exists =
+    o.exists ?? ((file: string) => statSync(file, { throwIfNoEntry: false })?.isFile() === true)
   const running = o.running ?? isRunning
-  // 설치 폴더를 작업 폴더로 해야 OBS 가 자기 파일(언어, 플러그인)을 찾는다. 이음길이 꺼져도 OBS 는 남게 떼어 낸다
+  // 설치 폴더를 작업 폴더로 해야 OBS 가 자기 파일(언어, 플러그인)을 찾는다. 이음길이 꺼져도 OBS 는 남게 떼어 낸다.
+  // 실행이 시작될 때까지 기다려, 못 켰는데(권한, 깨진 파일) 켰다고 답하지 않는다
   const launch =
     o.launch ??
-    ((exe: string, cwd: string) => {
+    (async (exe: string, cwd: string) => {
       const child = spawn(exe, [], { cwd, detached: true, stdio: 'ignore' })
-      child.on('error', (e) => log.add('obs-launch-fail', { error: scrub(e.message) }))
+      await once(child, 'spawn')
       child.unref()
     })
+  let launchedAt = -Infinity
   const watch = new Watch()
   let conf = settings.obs()
   let target = { url: conf.url, password: settings.obsPassword() }
@@ -221,12 +228,27 @@ export function createBroadcast(o: Options) {
     if (action !== LAUNCH.id) return no('모르는 동작입니다.')
     if (link.seen.link === 'on')
       return { ok: true, already: true, text: 'OBS가 이미 켜져 있습니다.' }
+    // OBS 는 다 뜬 뒤에야 연결을 받는다. 기다리다 또 누른 사람에게 엉뚱한 곳을 보라고 하지 않는다
+    if (now() - launchedAt < LAUNCH_WAIT_MS)
+      return { ok: true, already: true, text: 'OBS를 켜는 중입니다. 잠시 기다려 주세요.' }
     const { exe } = conf
     if (!exists(exe)) return no('OBS를 찾지 못했습니다. 설정에서 OBS 위치를 확인해 주세요.')
+    // OBS 는 비정상으로 꺼진 다음 켤 때 안전 모드로 켤지 묻는 창에서 멈춘다. 안전 모드는 WebSocket 을 끈다
     if (await running(win32.basename(exe)))
-      return no('OBS는 켜져 있는데 연결되지 않습니다. OBS의 WebSocket 설정을 확인해 주세요.')
-    launch(exe, win32.dirname(exe))
-    return { ok: true, text: 'OBS를 켰습니다. 연결되면 저절로 이어집니다.' }
+      return no(
+        'OBS는 켜져 있는데 이어지지 않습니다. 안전 모드를 묻는 창이 떠 있으면 [일반 모드로 실행]을 눌러 주세요(안전 모드에서는 이어지지 않습니다). 그런 창이 없으면 OBS의 WebSocket 설정을 확인해 주세요.',
+      )
+    try {
+      await launch(exe, win32.dirname(exe))
+    } catch (e) {
+      log.add('obs-launch-fail', { error: scrub((e as Error)?.message ?? e) })
+      return no('OBS를 켜지 못했습니다. 설정에서 OBS 위치를 확인해 주세요.')
+    }
+    launchedAt = now()
+    return {
+      ok: true,
+      text: 'OBS를 켰습니다. 안전 모드를 묻는 창이 뜨면 [일반 모드로 실행]을 눌러 주세요.',
+    }
   }
 
   const module: Module = {

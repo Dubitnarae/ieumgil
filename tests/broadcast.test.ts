@@ -259,12 +259,15 @@ test('본 화면에서 송출 중 소리가 60초 없으면 위험, 소리가 �
 test('[OBS 켜기]: 이미 붙었으면 이미 됨, 못 켜면 이유를 알리고, 꺼져 있으면 설치 폴더에서 켠다', async () => {
   const exe = 'C:\\가상\\obs-studio\\bin\\64bit\\obs64.exe'
   const launched: string[][] = []
-  const pc = { present: true, running: false }
+  const pc = { present: true, running: false, broken: false }
   save({ exe })
   make({
     exists: (file) => pc.present && file === exe,
     running: async (image) => pc.running && image === 'obs64.exe',
-    launch: (file, cwd) => launched.push([file, cwd]),
+    launch: async (file, cwd) => {
+      if (pc.broken) throw new Error('spawn UNKNOWN')
+      launched.push([file, cwd])
+    },
   })
   const journal: Omit<JournalItem, 'id'>[] = []
   const hub = new Hub({ journal: (i) => journal.push(i), onChange: () => {} })
@@ -283,16 +286,41 @@ test('[OBS 켜기]: 이미 붙었으면 이미 됨, 못 켜면 이유를 알리�
   })
   pc.present = true
   pc.running = true
-  expect(await press()).toMatchObject({ ok: false, text: expect.stringContaining('켜져 있는데') })
+  // 비정상 종료 뒤의 OBS 는 안전 모드를 묻는 창에서 기다리므로 그 창부터 보라고 한다
+  expect(await press()).toMatchObject({
+    ok: false,
+    text: expect.stringMatching(/켜져 있는데.*\[일반 모드로 실행\]/),
+  })
   pc.running = false
+  // 실행하지 못하면(깨진 파일, 권한) 켰다고 하지 않는다
+  pc.broken = true
+  expect(await press()).toEqual({
+    ok: false,
+    need: 'no',
+    text: 'OBS를 켜지 못했습니다. 설정에서 OBS 위치를 확인해 주세요.',
+  })
+  pc.broken = false
   // 켜기만 하고 송출은 하지 않으므로 시간표가 자동으로 눌러도 된다
   expect(await press('auto')).toMatchObject({ ok: true, text: expect.stringContaining('켰습니다') })
   expect(launched).toEqual([[exe, 'C:\\가상\\obs-studio\\bin\\64bit']])
+  // OBS 가 뜨는 동안(30초) 또 누르면 켜는 중이라고만 하고, 지나면 원래 안내로 돌아간다
+  pc.running = true
+  expect(await press()).toEqual({
+    ok: true,
+    already: true,
+    text: 'OBS를 켜는 중입니다. 잠시 기다려 주세요.',
+  })
+  clock.t += 30_000
+  expect(await press()).toMatchObject({ ok: false, text: expect.stringContaining('켜져 있는데') })
+  expect(launched).toHaveLength(1)
   expect(journal.map((j) => [j.who, j.ok])).toEqual([
     ['방송실 PC', true],
     ['방송실 PC', false],
     ['방송실 PC', false],
+    ['방송실 PC', false],
     ['이음길', true],
+    ['방송실 PC', true],
+    ['방송실 PC', false],
   ])
   expect(journal[0].text).toBe('OBS 켜기: OBS가 이미 켜져 있습니다.')
 })
