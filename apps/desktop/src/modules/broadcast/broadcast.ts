@@ -1,5 +1,5 @@
-// 방송 모듈: OBS 를 읽어 이음 규격의 상태로 내준다. Phase 1 은 OBS 에 아무것도 쓰지 않는다.
-// 유튜브(Phase 2), 시작·종료(Phase 3), 캡처·썸네일(Phase 4)이 이 모듈에 차례로 붙는다.
+// 방송 모듈: OBS 와 유튜브를 이음 규격의 상태로 내준다. 하는 일은 저마다 파일이 있고, 여기서는 모으기만 한다.
+// 시작·종료(Phase 3), 캡처·썸네일(Phase 4)이 이 모듈에 차례로 붙는다.
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { statSync } from 'node:fs'
@@ -17,6 +17,8 @@ import { NO_LOG, scrub, type Log } from '../../log.ts'
 import type { Settings } from '../../settings.ts'
 import { toBar, toDb, Watch, type Channel } from './alerts.ts'
 import { linkObs, type ObsState } from './obs.ts'
+import { createStreamKey } from './streamkey.ts'
+import { createYoutube } from './youtube.ts'
 
 /** 소리 값이 이만큼 오지 않으면 소리가 없는 것으로 본다 */
 const SOUND_STALE_MS = 1000
@@ -31,6 +33,8 @@ type Options = {
   settings: Settings
   log?: Log
   now?: () => number
+  /** 브라우저를 여는 법, 가상 유튜브의 주소 */
+  youtube?: Partial<Parameters<typeof createYoutube>[0]>
   /** 아래는 시험용 */
   retry?: (n: number) => number
   askMs?: number
@@ -130,6 +134,13 @@ export function createBroadcast(o: Options) {
     tell()
   })
   const tick = setInterval(() => tell(), TICK_MS)
+  const youtube = createYoutube({ settings, log, now, change: () => tell(), ...o.youtube })
+  // link 는 OBS 설정이 바뀌면 새것이 되므로 부를 때마다 지금 것을 쓴다
+  const streamKey = createStreamKey({
+    settings,
+    youtube,
+    ask: (type, data) => link.ask(type, data),
+  })
 
   function soundMetrics(t: number, main: boolean): Metric[] {
     const input = conf.audioInput
@@ -262,10 +273,13 @@ export function createBroadcast(o: Options) {
       closed = true
       clearInterval(tick)
       link.close()
+      youtube.close()
     },
   }
   return {
     ...module,
+    youtube,
+    streamKey,
     /** 설정 화면에서 고를 장면과 입력. 연결 전이면 null(오류가 아니라 상태라서 기록에 남기지 않는다) */
     choices(): ObsChoices | null {
       const s = link.seen

@@ -211,7 +211,9 @@ test('연결·읽기·장면 바꾸기·꺼졌다 켜기를 다 거쳐도 OBS에
   await fake.kill()
   await fake.restart()
   await up()
-  expect(new Set(fake.requests)).toEqual(READS)
+  // 스트림 키가 든 설정은 전용 키를 다룰 때만 읽는다(tests/streamkey.test.ts)
+  expect(new Set([...fake.requests, 'GetStreamServiceSettings'])).toEqual(READS)
+  expect(fake.requests).not.toContain('GetStreamServiceSettings')
   expect([...READS].every((r) => r.startsWith('Get'))).toBe(true)
 })
 

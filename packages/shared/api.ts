@@ -60,6 +60,18 @@ export type YoutubeView = {
   problem: string
 }
 
+/** 이음길 전용 스트림 키. 키는 끝 4자리만 보낸다 */
+export type StreamKeyView = {
+  /** 끝 4자리. 아직 만들지 않았으면 빈 글 */
+  tail: string
+  /** 지금 연결한 채널이 아니라 다른 채널에서 만든 키라 쓸 수 없음 */
+  otherChannel: boolean
+  /** OBS 에 들어 있는 것. ours: 전용 키 / other: 다른 키 / off: OBS 와 이어져 있지 않아 모름 */
+  obs: 'ours' | 'other' | 'off'
+  /** 사람이 쓰던 원래 설정을 보관해 두었는지 */
+  original: boolean
+}
+
 /** 저장한 장면·입력을 OBS 목록에서 찾는다. 이름을 바꿔도 찾게 UUID 먼저, 다시 만든 것도 찾게 다음은 이름 */
 export const findRef = <T extends ObsRef>(list: T[], want: ObsRef | null | undefined) =>
   want

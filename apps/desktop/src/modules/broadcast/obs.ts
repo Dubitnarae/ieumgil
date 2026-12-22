@@ -1,5 +1,5 @@
 // OBS 와 이어 두기: 인증하고, 끊기면 다시 붙고, 상태를 읽고, 이벤트를 받는다.
-// 이 단계(Phase 1)에서는 OBS 에 아무것도 쓰지 않는다. 모든 요청이 ask() 하나를 지나고 읽기만 허용한다.
+// 모든 요청이 ask() 하나를 지나고, READS 와 WRITES 에 적은 것만 보낸다.
 import OBSWebSocket, {
   EventSubscription,
   type OBSRequestTypes,
@@ -9,8 +9,7 @@ import type { ObsRef } from '../../../../../packages/shared/api.ts'
 import { NO_LOG, scrub, type Log } from '../../log.ts'
 import type { FrameKind } from './alerts.ts'
 
-/** 보내도 되는 요청. Phase 3 에서 쓰기 네 가지(SetCurrentProgramScene, StartStream, StopStream,
- *  SetStreamServiceSettings)를 여기에 더한다. 장면과 소스의 구성을 바꾸는 요청은 넣지 않는다 */
+/** 보내도 되는 읽기 */
 export const READS = new Set<keyof OBSRequestTypes>([
   'GetVersion',
   'GetSceneList',
@@ -18,7 +17,12 @@ export const READS = new Set<keyof OBSRequestTypes>([
   'GetStreamStatus',
   'GetStats',
   'GetSourceScreenshot',
+  // 답에 스트림 키가 들어 있다. 기록과 오류 글에 옮기지 않는다
+  'GetStreamServiceSettings',
 ])
+/** 보내도 되는 쓰기. Phase 3 에서 SetCurrentProgramScene, StartStream, StopStream 을 더한다.
+ *  장면과 소스의 구성을 바꾸는 요청은 넣지 않는다 */
+export const WRITES = new Set<keyof OBSRequestTypes>(['SetStreamServiceSettings'])
 // 소리 값(InputVolumeMeters)은 자주 와서 따로 구독해야 온다
 const SUBSCRIBE = EventSubscription.All | EventSubscription.InputVolumeMeters
 const AUTH_FAILED = 4009
@@ -125,7 +129,8 @@ export function linkObs(
     type: T,
     data?: OBSRequestTypes[T],
   ): Promise<OBSResponseTypes[T]> {
-    if (!READS.has(type)) throw new Error(`OBS에 보내지 않는 요청입니다: ${type}`)
+    if (!READS.has(type) && !WRITES.has(type))
+      throw new Error(`OBS에 보내지 않는 요청입니다: ${type}`)
     if (!obs) throw new Error('OBS와 연결되어 있지 않습니다.')
     return limit(obs.call(type, data), askMs)
   }
@@ -255,6 +260,12 @@ export function linkObs(
 
   return {
     seen,
+    /** 다 붙은 뒤에만 보낸다. OBS 가 거절하면 code 가 든 오류를 던지는데, 그 글은 영어다 */
+    async ask<T extends keyof OBSRequestTypes>(type: T, data?: OBSRequestTypes[T]) {
+      if (seen.link !== 'on')
+        throw new Error('OBS와 연결되어 있지 않습니다. OBS를 켠 뒤 다시 눌러 주세요.')
+      return ask(type, data)
+    },
     close() {
       closed = true
       clearTimeout(wait)

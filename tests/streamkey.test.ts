@@ -1,0 +1,346 @@
+// 이음길 전용 스트림 키를 가상 유튜브와 가상 OBS 에 붙여 확인한다: 만들고, OBS 에 넣고, 사람의 원래 키로 되돌린다.
+// 실제 구글과 OBS 로 나가지 않게 주소를 늘 넣어 준다.
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { openDb, type Db } from '../apps/desktop/src/db/db.ts'
+import { openLog, type Log } from '../apps/desktop/src/log.ts'
+import { createBroadcast } from '../apps/desktop/src/modules/broadcast/broadcast.ts'
+import { linkObs, READS, WRITES } from '../apps/desktop/src/modules/broadcast/obs.ts'
+import { fakeGoogle } from '../apps/desktop/src/modules/broadcast/youtube.ts'
+import { OBS_DEFAULT, openSettings, type Settings } from '../apps/desktop/src/settings.ts'
+import { startFakeObs, type FakeObs } from '../tools/fake-obs/obs.ts'
+import { startFakeYoutube, type FakeYoutube } from '../tools/fake-youtube/youtube.ts'
+import { FAKE_SECRET } from './fake-module.ts'
+
+const KEY = readFileSync(new URL('../tools/fake-youtube/fake-client.json', import.meta.url), 'utf8')
+const PW = 'fake-obs-password'
+/** 가상 OBS 에 처음부터 들어 있는, 사람이 쓰던 키 */
+const OLD = 'fake-old-key-0000'
+let yt: FakeYoutube
+let obs: FakeObs
+let db: Db
+let log: Log
+let settings: Settings
+let broadcast: ReturnType<typeof createBroadcast>
+/** true 면 비밀값을 잠그지 못한다 */
+let broken = false
+
+beforeEach(async () => {
+  broken = false
+  yt = await startFakeYoutube()
+  obs = await startFakeObs({ password: PW })
+  db = openDb(':memory:')
+  settings = openSettings(db, {
+    ...FAKE_SECRET,
+    seal(text) {
+      if (broken) throw new Error('잠금 고장')
+      return FAKE_SECRET.seal(text)
+    },
+  })
+  settings.saveObs({ ...OBS_DEFAULT, url: obs.url, password: PW })
+  log = openLog(mkdtempSync(join(tmpdir(), 'ieumgil-log-')))
+  broadcast = createBroadcast({
+    settings,
+    log,
+    retry: () => 50,
+    youtube: { openUrl: (url) => fetch(url), endpoints: fakeGoogle(yt.url) },
+  })
+})
+afterEach(async () => {
+  broadcast.close()
+  await obs.close()
+  await yt.close()
+  db.close()
+})
+
+async function login() {
+  const { youtube } = broadcast
+  await youtube.login()
+  youtube.confirm(youtube.view().found!.id)
+}
+/** OBS 와 이어지고 유튜브 채널까지 연결된 데서 시작한다 */
+async function ready() {
+  broadcast.youtube.saveKey(KEY)
+  await login()
+  await vi.waitFor(() => expect(broadcast.choices()).not.toBeNull(), { timeout: 2000 })
+  return broadcast.streamKey
+}
+/** OBS 가 꺼지고 이음길도 그것을 안 때까지 */
+async function off() {
+  await obs.kill()
+  await vi.waitFor(() => expect(broadcast.choices()).toBeNull())
+}
+/** 유튜브에 있는 이음길 전용 스트림의 키, 만든 차례대로 */
+const made = () =>
+  [...yt.streams.values()]
+    .filter((s) => s.snippet.title === '이음길 전용')
+    .map((s) => s.cdn.ingestionInfo.streamName)
+const sets = () => obs.requests.filter((r) => r === 'SetStreamServiceSettings').length
+
+test('전용 키 만들기: 끝 4자리만 보이고, 겹쳐 눌러도 하나만 만들며, 이미 있으면 새로 만들지 않는다', async () => {
+  const { streamKey } = broadcast
+  await expect(streamKey.make(false)).rejects.toThrow('유튜브에 로그인해 주세요')
+  await ready()
+  expect(await streamKey.view()).toEqual({
+    tail: '',
+    otherChannel: false,
+    obs: 'other',
+    original: false,
+  })
+  expect(streamKey.current()).toBeNull()
+  const both = await Promise.allSettled([streamKey.make(false), streamKey.make(false)])
+  expect(both).toMatchObject([
+    { status: 'fulfilled', value: { note: '이음길 전용 스트림 키를 만들었습니다' } },
+    { status: 'rejected', reason: { message: expect.stringContaining('하는 중입니다') } },
+  ])
+  const again = await streamKey.make(false)
+  expect(again.text).toContain('이미')
+  expect(again.note).toBeUndefined()
+  const [key, ...more] = made()
+  expect(more).toEqual([])
+  const view = await streamKey.view()
+  expect(view.tail).toBe(key.slice(-4))
+  expect(JSON.stringify(view)).not.toContain(key)
+  expect(streamKey.current()).toMatchObject({ id: expect.stringMatching(/^fake-stream-/), key })
+  // 만들기만 하고 OBS 는 건드리지 않는다
+  expect(sets()).toBe(0)
+})
+
+test('OBS에 넣기: 사람의 원래 설정을 보관한 뒤 넣고, 두 번째는 이미 되어 있다고 하며, 되돌리면 그대로 돌아온다', async () => {
+  const streamKey = await ready()
+  await expect(streamKey.put()).rejects.toThrow('먼저 [전용 스트림 키 만들기]')
+  await expect(streamKey.restore()).rejects.toThrow('되돌릴 원래 키가 없습니다')
+  await streamKey.make(false)
+  const before = obs.service
+  expect(await streamKey.put()).toMatchObject({ note: 'OBS에 이음길 전용 스트림 키를 넣었습니다' })
+  expect(obs.service).toMatchObject({
+    type: 'rtmp_common',
+    settings: {
+      service: 'YouTube - RTMPS',
+      server: 'rtmps://a.rtmps.youtube.com:443/live2',
+      key: made()[0],
+    },
+  })
+  expect(await streamKey.view()).toMatchObject({ obs: 'ours', original: true })
+  const second = await streamKey.put()
+  expect(second.text).toContain('이미')
+  expect(second.note).toBeUndefined()
+  expect(sets()).toBe(1)
+  expect(await streamKey.restore()).toMatchObject({ note: 'OBS를 원래 스트림 키로 되돌렸습니다' })
+  expect(obs.service).toEqual(before)
+  expect(await streamKey.view()).toMatchObject({ obs: 'other', original: true })
+  // 이미 되돌렸으면 다시 넣지 않는다
+  expect((await streamKey.restore()).note).toBeUndefined()
+  expect(sets()).toBe(2)
+})
+
+test('전용 키를 새것으로 바꿔 넣은 뒤 되돌려도 사람의 원래 키로 돌아간다', async () => {
+  const streamKey = await ready()
+  await streamKey.make(false)
+  await streamKey.put()
+  expect(await streamKey.make(true)).toMatchObject({
+    note: '이음길 전용 스트림 키를 새로 만들었습니다',
+  })
+  const [first, second] = made()
+  // OBS 에는 아직 앞의 키가 있다
+  expect(obs.service.settings.key).toBe(first)
+  expect(await streamKey.view()).toMatchObject({ tail: second.slice(-4), obs: 'other' })
+  await streamKey.put()
+  expect(obs.service.settings.key).toBe(second)
+  await streamKey.restore()
+  expect(obs.service.settings.key).toBe(OLD)
+})
+
+test('사람이 OBS 의 키를 바꿨으면 되돌리기가 그것을 덮지 않고, 다음에 넣을 때 그것을 원래 설정으로 보관한다', async () => {
+  const streamKey = await ready()
+  await streamKey.make(false)
+  await streamKey.put()
+  const mine = {
+    type: 'rtmp_custom',
+    settings: { server: 'rtmp://live.example/app', key: 'fake-custom-key', use_auth: false },
+  }
+  obs.setService(mine.type, mine.settings)
+  expect((await streamKey.restore()).text).toContain('그대로 두었습니다')
+  expect(obs.service).toEqual(mine)
+  await streamKey.put()
+  expect(obs.service).toMatchObject({ type: 'rtmp_common', settings: { key: made()[0] } })
+  await streamKey.restore()
+  expect(obs.service).toEqual(mine)
+})
+
+test('사람이 다른 방식(HLS)을 쓰고 있었어도 전용 키는 RTMPS 로 나가고, 되돌리면 HLS 로 나간다', async () => {
+  const streamKey = await ready()
+  const hls = { service: 'YouTube - HLS', server: 'https://a.example/hls', key: 'fake-hls-key' }
+  obs.setService('rtmp_common', hls)
+  expect(obs.protocol).toBe('HLS')
+  await streamKey.make(false)
+  await streamKey.put()
+  expect(obs.protocol).toBe('RTMPS')
+  // 전용 키를 넣은 뒤 사람이 서비스만 바꿔도, 다시 넣으면 바로잡고 원래 설정은 그대로 둔다
+  obs.setService('rtmp_common', { ...hls, key: made()[0] })
+  expect(await streamKey.view()).toMatchObject({ obs: 'other' })
+  await streamKey.put()
+  expect(obs.protocol).toBe('RTMPS')
+  await streamKey.restore()
+  expect(obs.protocol).toBe('HLS')
+  expect(obs.service.settings).toMatchObject(hls)
+})
+
+test('OBS 의 키가 비어 있으면 앞서 보관한 원래 설정을 빈 것으로 덮지 않고, 되돌릴 수 있다', async () => {
+  const streamKey = await ready()
+  await streamKey.make(false)
+  await streamKey.put()
+  const empty = () => obs.setService('rtmp_common', { service: 'YouTube - RTMPS', key: '' })
+  empty()
+  await streamKey.put()
+  empty()
+  await streamKey.restore()
+  expect(obs.service.settings.key).toBe(OLD)
+})
+
+test('송출 중이거나 OBS 가 꺼져 있으면 넣지도 되돌리지도 않는다', async () => {
+  const streamKey = await ready()
+  await streamKey.make(false)
+  obs.startStream()
+  await expect(streamKey.put()).rejects.toThrow('송출 중에는')
+  expect(await streamKey.view()).toMatchObject({ obs: 'other', original: false })
+  obs.stopStream()
+  // 확인한 바로 뒤에 송출이 시작되면 OBS 가 거절하고, 그 이유도 쉬운 말로 알린다
+  const { push } = obs.requests
+  obs.requests.push = (...names) => {
+    if (names[0] === 'SetStreamServiceSettings') obs.startStream()
+    return push.apply(obs.requests, names)
+  }
+  await expect(streamKey.put()).rejects.toThrow('송출 중에는')
+  obs.requests.push = push
+  expect(obs.service.settings.key).toBe(OLD)
+  obs.stopStream()
+  await streamKey.put()
+  obs.startStream()
+  await expect(streamKey.restore()).rejects.toThrow('송출 중에는')
+  expect(obs.service.settings.key).toBe(made()[0])
+  await off()
+  expect(await streamKey.view()).toMatchObject({ obs: 'off', original: true })
+  await expect(streamKey.put()).rejects.toThrow('OBS를 켠 뒤 다시 눌러 주세요')
+})
+
+test('원래 설정을 잠가서 보관하지 못하면 OBS 를 바꾸지 않는다', async () => {
+  const streamKey = await ready()
+  await streamKey.make(false)
+  broken = true
+  await expect(streamKey.put()).rejects.toThrow('잠그지 못했습니다')
+  expect(sets()).toBe(0)
+  expect(obs.service.settings.key).toBe(OLD)
+})
+
+test('넣은 뒤 다시 읽어 키가 다르면 됐다고 하지 않는다', async () => {
+  const streamKey = await ready()
+  await streamKey.make(false)
+  let reads = 0
+  const { push } = obs.requests
+  obs.requests.push = (...names) => {
+    // 넣은 뒤 다시 읽을 때(두 번째 읽기) 다른 키가 들어 있다
+    if (names[0] === 'GetStreamServiceSettings' && ++reads === 2)
+      obs.setService('rtmp_common', { service: 'YouTube - RTMPS', key: 'fake-someone-else' })
+    return push.apply(obs.requests, names)
+  }
+  await expect(streamKey.put()).rejects.toThrow('OBS의 설정 → 방송을 확인')
+})
+
+test('다른 채널로 바꿔 연결하면 앞 채널에서 만든 키는 쓰지 않고, 새로 만들어도 사람의 원래 키를 잃지 않는다', async () => {
+  const streamKey = await ready()
+  await streamKey.make(false)
+  await streamKey.put()
+  broadcast.youtube.disconnect()
+  expect(streamKey.current()).toBeNull()
+  // 로그인하지 않았을 뿐이면 다른 채널의 키라고 하지 않는다
+  expect(await streamKey.view()).toMatchObject({ otherChannel: false, obs: 'ours' })
+  yt.consent = 'other'
+  await login()
+  expect(await streamKey.view()).toMatchObject({ otherChannel: true })
+  expect(streamKey.current()).toBeNull()
+  await expect(streamKey.put()).rejects.toThrow('먼저 [전용 스트림 키 만들기]')
+  await streamKey.make(false)
+  expect(made()).toHaveLength(2)
+  expect(await streamKey.view()).toMatchObject({ otherChannel: false, obs: 'other' })
+  await streamKey.put()
+  expect(obs.service.settings.key).toBe(made()[1])
+  await streamKey.restore()
+  expect(obs.service.settings.key).toBe(OLD)
+})
+
+test('껐다 켜도 전용 키와 원래 설정을 기억한다', async () => {
+  const streamKey = await ready()
+  await streamKey.make(false)
+  await streamKey.put()
+  broadcast.close()
+  broadcast = createBroadcast({
+    settings,
+    retry: () => 50,
+    youtube: { openUrl: (url) => fetch(url), endpoints: fakeGoogle(yt.url) },
+  })
+  const again = broadcast.streamKey
+  await vi.waitFor(async () => expect((await again.view()).obs).toBe('ours'), { timeout: 2000 })
+  expect(again.current()?.key).toBe(made()[0])
+  await again.restore()
+  expect(obs.service.settings.key).toBe(OLD)
+})
+
+test('OBS 에 쓰는 요청은 SetStreamServiceSettings 하나뿐이고, 허용하지 않은 요청은 보내지 않는다', async () => {
+  const streamKey = await ready()
+  await streamKey.make(false)
+  await streamKey.put()
+  await streamKey.make(true)
+  await streamKey.put()
+  await streamKey.restore()
+  const asked = new Set(obs.requests)
+  for (const r of READS) asked.delete(r)
+  expect([...asked]).toEqual(['SetStreamServiceSettings'])
+  expect([...WRITES]).toEqual(['SetStreamServiceSettings'])
+  const none = () => {}
+  const link = linkObs(
+    { url: obs.url, password: PW },
+    { change: none, meters: none, frames: none, shot: none },
+  )
+  try {
+    await vi.waitFor(() => expect(link.seen.link).toBe('on'), { timeout: 2000 })
+    await expect(link.ask('StartStream')).rejects.toThrow('보내지 않는 요청')
+  } finally {
+    link.close()
+  }
+  expect(obs.requests).not.toContain('StartStream')
+})
+
+test('스트림 키는 전용 키도 사람의 키도 저장한 것(잠긴 글)·로그·화면·오류 글에 그대로 나오지 않는다', async () => {
+  const streamKey = await ready()
+  const said: unknown[] = []
+  const tell = async (job: Promise<unknown>) =>
+    said.push(await job.catch((e: Error) => [e.message, e.stack]))
+  await tell(streamKey.make(false))
+  await tell(streamKey.put())
+  await tell(streamKey.view())
+  await tell(streamKey.make(true))
+  await tell(streamKey.restore())
+  obs.startStream()
+  await tell(streamKey.put())
+  yt.failNext('liveStreams.insert', 'drop')
+  await tell(streamKey.make(true))
+  await off()
+  await tell(streamKey.put())
+  await tell(streamKey.view())
+  expect(said).toHaveLength(9)
+  const all = JSON.stringify([
+    db.sql.prepare('SELECT * FROM settings').all(),
+    log.read(),
+    broadcast.status(),
+    said,
+  ])
+  expect(made()).toHaveLength(3)
+  for (const secret of [...yt.secrets, OLD, PW]) expect(all, secret).not.toContain(secret)
+  // 잠긴 글로는 들어 있다(시험이 빈 것을 본 것이 아닌지)
+  expect(settings.getSecret('secret.obs.original')).toMatchObject({
+    streamServiceSettings: { key: OLD },
+  })
+})
