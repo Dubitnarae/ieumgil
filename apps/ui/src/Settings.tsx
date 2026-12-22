@@ -9,6 +9,7 @@ import {
   type ObsSettings,
   type SettingsView,
 } from '../../../packages/shared/api.ts'
+import { Services } from './Services.tsx'
 import { api, toast, useStore } from './store.ts'
 import { Youtube } from './Youtube.tsx'
 
@@ -49,6 +50,7 @@ export const Settings = () => (
   <>
     <Obs />
     <Youtube />
+    <Services />
   </>
 )
 

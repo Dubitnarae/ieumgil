@@ -388,7 +388,7 @@ export function createPrepare(o: Options) {
       if (!run.thumbnail) return skipped('넣어 둔 그림이 없습니다')
       return done((await upload(api, run)) ? '올렸습니다' : '이미 올린 그림입니다')
     },
-    address: async () => done('아래에서 복사할 수 있습니다'),
+    address: async () => done('[주소 복사]로 복사할 수 있습니다'),
   }
 
   async function prepare({ sermon = '', passage = '' }: Params): Promise<ActionResult> {
@@ -490,7 +490,7 @@ export function createPrepare(o: Options) {
         (streaming() ? '송출 중에는 방송 준비를 할 수 없습니다.' : '') ||
         youtube.busy(),
       run: prepare,
-      late: '방송을 준비하는 중입니다. 아래 단계에서 확인해 주세요.',
+      late: '방송을 준비하는 중입니다. 단계가 모두 끝날 때까지 기다려 주세요.',
     },
     thumbnail: {
       label: '썸네일 올리기',
@@ -571,7 +571,7 @@ export function createPrepare(o: Options) {
         alerts.push({
           id: 'prepare-failed',
           level: 'warn',
-          text: `방송 준비가 ${step ? `「${STEPS[step.id]}」에서 ` : ''}멈췄습니다. [방송 준비]를 다시 눌러 주세요.`,
+          text: `방송 준비가 ${step ? `「${STEPS[step.id]}」에서 ` : ''}멈췄습니다. [다시 준비]를 눌러 주세요.`,
           at: r.pressedAt,
         })
       }

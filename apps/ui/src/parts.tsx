@@ -1,8 +1,26 @@
-// 모듈 화면들이 함께 쓰는 부품: 경고, 숫자 칸, 막대, 동작 버튼
-import type { ActionInfo, Alert, Metric } from '../../../packages/shared/module.ts'
+// 모듈 화면들이 함께 쓰는 부품: 경고, 숫자 칸, 막대, 동작 버튼, 되풀이해 읽기
+import { useEffect, useEffectEvent, useState } from 'react'
+import type { ActionInfo, Alert, Metric, Params } from '../../../packages/shared/module.ts'
 import { run } from './store.ts'
 
 export const clock = (at: number) => new Date(at).toLocaleTimeString('sv')
+
+/** 이 화면이 보이는 동안만 ms 마다 부른다. 다른 창에 가렸다가 돌아오면 다음 차례를 기다리지 않고 바로 부른다 */
+export function usePoll(load: () => void, ms: number) {
+  const latest = useEffectEvent(load)
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState === 'visible') latest()
+    }
+    tick()
+    const timer = setInterval(tick, ms)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', tick)
+    }
+  }, [ms])
+}
 
 /** 0–1 막대. 색은 칸에 고정하고 보이는 길이만 바꿔, 커질수록 초록→노랑→빨강이 된다(OBS 막대와 같은 자리).
  *  옆의 숫자 글이 같은 내용을 말하므로 읽어 주는 프로그램에는 숨긴다 */
@@ -35,21 +53,82 @@ export function Metrics({ list }: { list: Metric[] }) {
   )
 }
 
+/** 값을 넣어야 하는 동작의 칸 */
+function Fill({ module, a, close }: { module: string; a: ActionInfo; close: () => void }) {
+  const [values, setValues] = useState<Params>({})
+  return (
+    <form
+      className="form"
+      aria-label={a.label}
+      onSubmit={(e) => {
+        e.preventDefault()
+        void run(module, a.id, values).then((ok) => ok && close())
+      }}
+    >
+      {a.params?.map((p) => {
+        const field = {
+          required: !p.optional,
+          value: values[p.id] ?? '',
+          onChange: (e: { target: { value: string } }) =>
+            setValues({ ...values, [p.id]: e.target.value }),
+        }
+        return (
+          <label key={p.id}>
+            <span>
+              {p.label}
+              {p.optional && ' (비워도 됨)'}
+            </span>
+            {p.type === 'choice' ? (
+              <select {...field}>
+                <option value="">고르지 않음</option>
+                {p.options?.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input {...field} />
+            )}
+          </label>
+        )
+      })}
+      <div className="actions">
+        <button className="primary" disabled={!!a.blocked}>
+          실행
+        </button>
+        <button type="button" onClick={close}>
+          취소
+        </button>
+      </div>
+    </form>
+  )
+}
+
 /** 누르면 서버의 Hub.run 을 지난다. 화면에서 모듈을 직접 부르지 않는다 */
 export function Actions({ module, list }: { module: string; list: ActionInfo[] }) {
+  /** 값을 넣는 칸을 펼친 동작 */
+  const [open, setOpen] = useState('')
   if (!list.length) return null
+  const filling = list.find((a) => a.id === open)
   return (
-    <div className="actions">
-      {list.map((a) => (
-        <button
-          key={a.id}
-          disabled={!!a.blocked}
-          title={a.blocked}
-          onClick={() => run(module, a.id)}
-        >
-          {a.label}
-        </button>
-      ))}
-    </div>
+    <>
+      <div className="actions">
+        {list.map((a) => (
+          <div key={a.id} className="action">
+            <button
+              disabled={!!a.blocked}
+              aria-expanded={a.params && a.id === open}
+              onClick={() => (a.params ? setOpen(a.id) : void run(module, a.id))}
+            >
+              {a.label}
+            </button>
+            {/* 손가락으로 쓰는 화면에는 마우스를 올려 보는 설명이 없다 */}
+            {a.blocked && <small>{a.blocked}</small>}
+          </div>
+        ))}
+      </div>
+      {filling && <Fill key={open} module={module} a={filling} close={() => setOpen('')} />}
+    </>
   )
 }

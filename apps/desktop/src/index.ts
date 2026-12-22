@@ -87,7 +87,12 @@ else {
         if (url.startsWith('https://')) void shell.openExternal(url)
         return { action: 'deny' }
       })
-      void win.loadURL(dev ?? server.url)
+      const home = dev ?? server.url
+      // 창에 떨어뜨린 파일이나 다른 주소가 이음길 화면을 밀어내지 않게 한다
+      win.webContents.on('will-navigate', (e) => {
+        if (URL.parse(e.url)?.origin !== new URL(home).origin) e.preventDefault()
+      })
+      void win.loadURL(home)
     } catch (e) {
       trouble('start-fail', e)
       const busy = (e as NodeJS.ErrnoException).code === 'EADDRINUSE'

@@ -457,7 +457,7 @@ test('재생목록이 없거나 같은 이름이 둘이면 멈추고, 재생목�
   })
   expect([...yt.playlists.keys()]).toEqual(lists)
   expect(broadcast.status().alerts[0].text).toBe(
-    '방송 준비가 「재생목록에 넣기」에서 멈췄습니다. [방송 준비]를 다시 눌러 주세요.',
+    '방송 준비가 「재생목록에 넣기」에서 멈췄습니다. [다시 준비]를 눌러 주세요.',
   )
   const mine = yt.playlists.get(lists.at(-1)!)!
   yt.playlists.set('fake-list-같은-이름', { ...mine, id: 'fake-list-같은-이름' })
@@ -615,7 +615,7 @@ test('오래 걸리면 먼저 답하고 단계는 끝까지 간다. 그동안에
   yt.scenario = 'slow'
   expect(await press()).toEqual({
     ok: true,
-    text: '방송을 준비하는 중입니다. 아래 단계에서 확인해 주세요.',
+    text: '방송을 준비하는 중입니다. 단계가 모두 끝날 때까지 기다려 주세요.',
   })
   expect(today().state).toBe('preparing')
   expect(await press()).toMatchObject({ ok: false, text: expect.stringContaining('하는 중입니다') })
@@ -722,7 +722,7 @@ test('준비할 수 없을 때는 이유가 보이고, OBS 가 꺼져 있어도 
   expect(overall([{ info: broadcast.info, status: broadcast.status() }])).toEqual({
     level: 'warn',
     title: '살펴볼 것이 있습니다',
-    reason: '방송: 방송 준비가 「방송 만들기」에서 멈췄습니다. [방송 준비]를 다시 눌러 주세요.',
+    reason: '방송: 방송 준비가 「방송 만들기」에서 멈췄습니다. [다시 준비]를 눌러 주세요.',
   })
   yt.scenario = 'logged-out'
   expect((await press()).text).toContain('로그인이 풀렸습니다')

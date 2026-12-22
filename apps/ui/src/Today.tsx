@@ -1,0 +1,268 @@
+// 방송 화면의 「오늘 방송」 칸: 설교 제목을 적어 방송을 준비하고, 어디까지 됐는지 보고, 썸네일 그림을 넣는다.
+// 유튜브에 쓰는 일은 모두 방송 모듈의 동작(Hub.run)이고, 여기서는 값을 모아 보내고 결과를 보이기만 한다.
+import { useEffect, useRef, useState } from 'react'
+import {
+  PRIVACIES,
+  RUN_STATES,
+  STEPS,
+  type Privacy,
+  type RunView,
+} from '../../../packages/shared/api.ts'
+import type { ActionInfo } from '../../../packages/shared/module.ts'
+import { makeTitle, TITLE_MAX, titleProblem } from '../../../packages/shared/title.ts'
+import { Actions, usePoll } from './parts.tsx'
+import { api, run as start, toast, useStore } from './store.ts'
+
+const LOAD_MS = 1000
+const STEP_STATES: Record<RunView['steps'][number]['state'], string> = {
+  done: '끝남',
+  skipped: '건너뜀',
+  failed: '실패',
+  doing: '하는 중',
+  left: '남음',
+}
+const WIDTH = 1920
+const HEIGHT = 1080
+/** 서버는 한 번에 1 MB 까지만 받고, 넘으면 연결이 끊긴다 */
+const IMAGE_MAX = 900_000
+
+const longDay = (day: string) =>
+  new Date(`${day}T00:00`).toLocaleDateString('ko-KR', {
+    month: 'long',
+    day: 'numeric',
+    weekday: 'short',
+  })
+const readTime = (at: number) =>
+  new Date(at).toLocaleString('ko-KR', {
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+
+/** 고른 그림을 1920×1080 안에 맞춘 JPG 로 바꾼다. 작은 그림을 키우지는 않는다 */
+async function shrink(file: Blob) {
+  const image = await createImageBitmap(file).catch(() => {
+    throw new Error('그림을 읽지 못했습니다. JPG나 PNG 파일을 골라 주세요.')
+  })
+  const scale = Math.min(1, WIDTH / image.width, HEIGHT / image.height)
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.round(image.width * scale)
+  canvas.height = Math.round(image.height * scale)
+  const g = canvas.getContext('2d')!
+  // JPG 에는 투명한 곳이 없어, 두면 검게 나온다
+  g.fillStyle = '#fff'
+  g.fillRect(0, 0, canvas.width, canvas.height)
+  g.drawImage(image, 0, 0, canvas.width, canvas.height)
+  image.close()
+  for (let quality = 9; quality > 0; quality--) {
+    const url = canvas.toDataURL('image/jpeg', quality / 10)
+    if (url.length <= IMAGE_MAX) return url
+  }
+  throw new Error('그림이 너무 큽니다. 더 작은 그림을 골라 주세요.')
+}
+
+export function Today({ module, actions }: { module: string; actions: ActionInfo[] }) {
+  const [run, setRun] = useState<RunView | null>(null)
+  // 연결이 끊긴 것은 화면 맨 위에 보이므로 여기서는 마지막에 읽은 것을 둔다
+  const load = () => api.today().then(setRun, () => {})
+  usePoll(load, LOAD_MS)
+  return (
+    <section className="card">
+      <h2>오늘 방송</h2>
+      {/* 회차가 바뀌면(자정) 적던 글을 버리고 새 회차로 시작한다 */}
+      {run ? (
+        <Run key={run.key} run={run} load={load} module={module} actions={actions} />
+      ) : (
+        <p className="empty">방송 정보를 읽는 중입니다.</p>
+      )}
+    </section>
+  )
+}
+
+function Run(p: {
+  run: RunView
+  load: () => Promise<void>
+  module: string
+  actions: ActionInfo[]
+}) {
+  const { run, load, module, actions } = p
+  /** 적는 중인 글. 1초마다 새로 읽는 값으로 덮지 않는다 */
+  const [draft, setDraft] = useState<{ sermon?: string; passage?: string }>({})
+  const admin = useStore((s) => s.me?.role === 'admin')
+  const { sermon, passage } = { ...run, ...draft }
+  const title = makeTitle(sermon, run.day, run.service)
+  const problem = titleProblem(title)
+  const blocked = actions.find((a) => a.id === 'prepare')?.blocked
+  const only = (id: string) => actions.filter((a) => a.id === id)
+
+  return (
+    <>
+      <p>
+        <b>
+          {longDay(run.day)} {run.start}
+        </b>{' '}
+        {run.service} · <b className={`run-${run.state}`}>{RUN_STATES[run.state]}</b>
+      </p>
+      <div className="today">
+        <form
+          className="form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void start(module, 'prepare', { sermon, passage }).then(async (ok) => {
+              await load()
+              if (ok) setDraft({})
+            })
+          }}
+        >
+          <label>
+            <span>설교 제목</span>
+            <input
+              required
+              value={sermon}
+              onChange={(e) => setDraft({ ...draft, sermon: e.target.value })}
+            />
+          </label>
+          <label>
+            <span>성경 본문 (비워도 됨)</span>
+            <input
+              value={passage}
+              onChange={(e) => setDraft({ ...draft, passage: e.target.value })}
+            />
+          </label>
+          <div className="preview">
+            <small>
+              유튜브 제목 {title.length}/{TITLE_MAX}
+            </small>
+            <p>{sermon.trim() ? title : '설교 제목을 적으면 여기에 보입니다.'}</p>
+            {problem && <p className="wrong">{problem}</p>}
+          </div>
+          <div className="action">
+            <button className="primary" disabled={!!blocked || !!problem}>
+              {run.state === 'planned' ? '방송 준비' : '다시 준비'}
+            </button>
+            {blocked && <small>{blocked}</small>}
+          </div>
+          {run.broadcast && <Watch {...run.broadcast} />}
+        </form>
+        <div className="form">
+          <ol className="steps">
+            {run.steps.map((s) => (
+              <li key={s.id} className={`s-${s.state}`}>
+                <span>{STEPS[s.id]}</span>
+                <b>{STEP_STATES[s.state]}</b>
+                {s.text && <small>{s.text}</small>}
+              </li>
+            ))}
+          </ol>
+          <Thumbnail run={run} load={load} module={module} actions={only('thumbnail')} />
+        </div>
+      </div>
+      {/* 유튜브에서 지우는 일이라 봉사자에게는 보이지 않는다 */}
+      {admin && <Actions module={module} list={only('cleanup')} />}
+    </>
+  )
+}
+
+/** 공개 범위와 시청 주소 */
+function Watch({ url, privacy, readAt }: NonNullable<RunView['broadcast']>) {
+  const input = useRef<HTMLInputElement>(null)
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url)
+      toast('시청 주소를 복사했습니다.')
+    } catch {
+      // 휴대폰은 http 로 붙어 있어 브라우저가 복사를 막는다
+      input.current?.select()
+      toast('복사하지 못했습니다. 골라 둔 주소를 길게 눌러 복사해 주세요.')
+    }
+  }
+  return (
+    <>
+      {privacy === 'private' && (
+        <p className="alert">비공개 방송입니다. 다른 사람은 볼 수 없습니다.</p>
+      )}
+      <label>
+        <span>시청 주소</span>
+        <input ref={input} readOnly value={url} />
+        <small>
+          공개 범위: {PRIVACIES[privacy as Privacy] ?? '모름'} ({readTime(readAt)}에 유튜브에서
+          읽음)
+        </small>
+      </label>
+      <div className="actions">
+        <button type="button" onClick={() => void copy()}>
+          주소 복사
+        </button>
+      </div>
+    </>
+  )
+}
+
+function Thumbnail(p: {
+  run: RunView
+  load: () => Promise<void>
+  module: string
+  actions: ActionInfo[]
+}) {
+  const { run, load, module, actions } = p
+  const [image, setImage] = useState<string | null>(null)
+  const picker = useRef<HTMLInputElement>(null)
+  // 그림은 크므로 바뀌었을 때만 다시 받는다
+  useEffect(() => {
+    if (run.picture) api.thumbnail().then(setImage, (e: Error) => toast(e.message))
+    else setImage(null)
+  }, [run.picture])
+  const put = async (job: Promise<string>) => {
+    try {
+      toast(await api.setThumbnail(await job))
+      await load()
+    } catch (e) {
+      toast((e as Error).message)
+    }
+  }
+  const choose = (file: File | undefined) => {
+    if (file) void put(shrink(file))
+  }
+  let note = '그림을 여기로 끌어다 놓거나 [그림 고르기]를 눌러 주세요.'
+  if (run.uploaded) note = '유튜브에 올렸습니다.'
+  else if (run.picture)
+    note = run.broadcast
+      ? '아직 유튜브에 올리지 않았습니다.'
+      : '[방송 준비]를 누르면 유튜브에 함께 올라갑니다.'
+  return (
+    <fieldset
+      className="drop"
+      onDrop={(e) => {
+        e.preventDefault()
+        choose(e.dataTransfer.files[0])
+      }}
+    >
+      <legend>썸네일</legend>
+      {image && <img className="shot" src={image} alt="넣어 둔 썸네일" />}
+      <p>{note}</p>
+      <div className="actions">
+        <button type="button" onClick={() => picker.current?.click()}>
+          그림 고르기
+        </button>
+        {run.picture && (
+          <button type="button" onClick={() => void put(Promise.resolve(''))}>
+            그림 빼기
+          </button>
+        )}
+      </div>
+      <input
+        ref={picker}
+        hidden
+        type="file"
+        accept="image/jpeg,image/png"
+        onChange={(e) => {
+          choose(e.target.files?.[0])
+          // 같은 파일을 다시 골라도 알아채게 비운다
+          e.target.value = ''
+        }}
+      />
+      {run.broadcast && run.picture && <Actions module={module} list={actions} />}
+    </fieldset>
+  )
+}
