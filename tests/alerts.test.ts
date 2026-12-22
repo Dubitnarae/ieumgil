@@ -95,15 +95,18 @@ test('최근 1분에 빠진 프레임이 1% 넘으면 주의, 5% 넘으면 위�
 test('인터넷으로 못 보낸 프레임이 가장 많으면 인터넷을 보라고 알린다', () => {
   const w = new Watch()
   w.frames(0, 'stream', 0, 0)
-  w.frames(2000, 'stream', 3, 100)
-  w.frames(2000, 'render', 1, 100)
-  expect(w.check(2000, LIVE)).toMatchObject([
+  // 새 송출 첫 몇 초는 몇 개만 빠져도 비율이 커 보이므로 300프레임(30fps 로 10초)이 모일 때까지 보지 않는다
+  w.frames(2000, 'stream', 3, 60)
+  expect(ids(w, 2000)).toEqual([])
+  w.frames(10_000, 'stream', 9, 300)
+  w.frames(10_000, 'render', 1, 300)
+  expect(w.check(10_000, LIVE)).toMatchObject([
     { id: 'frames', level: 'warn', text: expect.stringContaining('인터넷') },
   ])
   // OBS 를 다시 켜면 수가 0 부터 다시 시작한다
-  w.frames(4000, 'stream', 0, 10)
-  w.frames(6000, 'stream', 0, 70)
-  expect(ids(w, 6000)).toEqual([])
+  w.frames(12_000, 'stream', 0, 10)
+  w.frames(14_000, 'stream', 0, 70)
+  expect(ids(w, 14_000)).toEqual([])
 })
 
 test('본 화면에서 송출 중 소리가 60초 없으면 위험, 소리가 돌아오면 풀린다', () => {

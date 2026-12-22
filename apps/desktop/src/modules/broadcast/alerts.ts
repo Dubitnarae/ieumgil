@@ -5,6 +5,8 @@ import type { Alert } from '../../../../../packages/shared/module.ts'
 const LOST_MS = 5000
 const RECONNECTING_MS = 5000
 const FRAMES_MS = 60_000
+// 이만큼(30fps 로 10초) 모이기 전에는 비율을 내지 않는다. 새 송출 첫 몇 초는 몇 개만 빠져도 비율이 커 보인다
+const FRAMES_MIN = 300
 const FRAMES_WARN = 0.01
 const FRAMES_BAD = 0.05
 const SILENT_DB = -50
@@ -96,7 +98,7 @@ export class Watch {
     for (const [kind, list] of this.#frames) {
       const [, s0, t0] = list[0]
       const [, s1, t1] = list.at(-1)!
-      const ratio = t1 > t0 ? (s1 - s0) / (t1 - t0) : 0
+      const ratio = t1 - t0 >= FRAMES_MIN ? (s1 - s0) / (t1 - t0) : 0
       if (ratio > worst.ratio) worst = { ratio, kind }
     }
     return worst
