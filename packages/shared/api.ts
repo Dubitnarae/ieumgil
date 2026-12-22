@@ -57,7 +57,7 @@ export type Api = {
   /** 화면에서 난 오류를 기록에 남긴다 */
   logError: (text: string) => void
   settings: () => SettingsView
-  /** 검사해서 저장하고 새 설정을 돌려준다. 비밀번호와 OBS 위치는 방송실 PC 에서만 바꾼다 */
+  /** 검사해서 저장하고 새 설정을 돌려준다. OBS 주소·비밀번호·위치는 방송실 PC 에서만 바꾼다 */
   saveObs: (input: ObsInput) => SettingsView
   /** OBS 에서 읽은 장면과 입력. 연결 전이면 null */
   obsChoices: () => ObsChoices | null

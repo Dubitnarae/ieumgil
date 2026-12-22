@@ -9,7 +9,7 @@ import {
   type ObsSettings,
   type SettingsView,
 } from '../../../packages/shared/api.ts'
-import { api, toast } from './store.ts'
+import { api, toast, useStore } from './store.ts'
 
 const CHOICES_MS = 5000
 const key = (r: ObsRef) => r.uuid || r.name
@@ -50,6 +50,8 @@ export function Settings() {
   const [password, setPassword] = useState('')
   const [choices, setChoices] = useState<ObsChoices | null>(null)
   const [why, setWhy] = useState('')
+  // 휴대폰은 암호화되지 않은 Wi-Fi 로 붙는다. 서버가 거절하기 전에 비밀번호가 나가지 않게 칸을 두지 않는다
+  const local = useStore((s) => s.me?.local === true)
   useEffect(() => {
     api.settings().then(setSaved, (e: Error) => toast(e.message))
   }, [])
@@ -99,35 +101,43 @@ export function Settings() {
           void send({ ...obs, ...(password ? { password } : {}) }, '저장했습니다.')
         }}
       >
-        <label>
-          <span>OBS 주소</span>
-          <input
-            value={obs.url}
-            spellCheck={false}
-            onChange={(e) => set({ url: e.target.value })}
-          />
-          <small>OBS가 이 PC에 있으면 그대로 둡니다.</small>
-        </label>
-        <label>
-          <span>비밀번호{saved.obs.passwordSet && ' · 넣어 둠'}</span>
-          <input
-            type="password"
-            autoComplete="off"
-            value={password}
-            placeholder={saved.obs.passwordSet ? '넣어 둠 — 바꿀 때만 적기' : '비밀번호 붙여 넣기'}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-          <small>OBS 메뉴 도구 → WebSocket 서버 설정 → 서버 정보 표시에서 복사합니다.</small>
-        </label>
-        <label>
-          <span>OBS 위치</span>
-          <input
-            value={obs.exe}
-            spellCheck={false}
-            onChange={(e) => set({ exe: e.target.value })}
-          />
-          <small>[OBS 켜기]가 이 파일을 실행합니다.</small>
-        </label>
+        {local ? (
+          <>
+            <label>
+              <span>OBS 주소</span>
+              <input
+                value={obs.url}
+                spellCheck={false}
+                onChange={(e) => set({ url: e.target.value })}
+              />
+              <small>OBS가 이 PC에 있으면 그대로 둡니다.</small>
+            </label>
+            <label>
+              <span>비밀번호{saved.obs.passwordSet && ' · 넣어 둠'}</span>
+              <input
+                type="password"
+                autoComplete="off"
+                value={password}
+                placeholder={
+                  saved.obs.passwordSet ? '넣어 둠 — 바꿀 때만 적기' : '비밀번호 붙여 넣기'
+                }
+                onChange={(e) => setPassword(e.target.value)}
+              />
+              <small>OBS 메뉴 도구 → WebSocket 서버 설정 → 서버 정보 표시에서 복사합니다.</small>
+            </label>
+            <label>
+              <span>OBS 위치</span>
+              <input
+                value={obs.exe}
+                spellCheck={false}
+                onChange={(e) => set({ exe: e.target.value })}
+              />
+              <small>[OBS 켜기]가 이 파일을 실행합니다.</small>
+            </label>
+          </>
+        ) : (
+          <p className="empty">OBS 주소·비밀번호·위치는 방송실 PC에서만 바꿀 수 있습니다.</p>
+        )}
         <fieldset>
           <legend>장면과 소리</legend>
           {choices ? (
@@ -162,7 +172,7 @@ export function Settings() {
           <button className="primary" disabled={!draft && !password}>
             저장
           </button>
-          {saved.obs.passwordSet && (
+          {local && saved.obs.passwordSet && (
             <button
               type="button"
               onClick={() => send({ ...obs, password: '' }, '비밀번호를 지웠습니다.')}

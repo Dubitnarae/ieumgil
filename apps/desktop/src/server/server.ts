@@ -135,9 +135,11 @@ export async function startServer(o: Options) {
     saveObs(me, input) {
       const raw = (input && typeof input === 'object' ? input : {}) as Partial<ObsInput>
       if (me.role !== 'admin') throw new Error('설정은 관리자만 바꿀 수 있습니다.')
-      // 휴대폰은 암호화되지 않은 Wi-Fi 로 붙으므로(Phase 6) 비밀값과 실행할 프로그램은 이 PC 에서만 바꾼다
-      if (!me.local && (raw.password !== undefined || raw.exe !== settings.obs().exe))
-        throw new Error('OBS 비밀번호와 위치는 방송실 PC에서만 바꿀 수 있습니다.')
+      // 휴대폰은 암호화되지 않은 Wi-Fi 로 붙으므로(Phase 6) 비밀값, 실행할 프로그램, 그리고 저장된 비밀번호를
+      // 보낼 곳(주소)은 이 PC 에서만 바꾼다. 주소를 바꿀 수 있으면 비밀번호를 아무 곳에나 보내게 만들 수 있다
+      const was = settings.obs()
+      if (!me.local && (raw.password !== undefined || raw.exe !== was.exe || raw.url !== was.url))
+        throw new Error('OBS 주소·비밀번호·위치는 방송실 PC에서만 바꿀 수 있습니다.')
       const names = settings.saveObs(raw)
       if (names.length)
         journal({

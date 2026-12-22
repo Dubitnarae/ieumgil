@@ -145,15 +145,20 @@ test('OBS 설정을 바꾸면 기록에 남고, 비밀번호는 화면·기록·
   expect(everything).not.toContain(PW)
 })
 
-test('휴대폰처럼 이 PC 가 아니면 비밀번호와 OBS 위치를 못 바꾸고, 보기 역할은 설정을 못 바꾼다', () => {
+test('휴대폰처럼 이 PC 가 아니면 OBS 주소·비밀번호·위치를 못 바꾸고, 보기 역할은 설정을 못 바꾼다', () => {
   const phone: Me = { name: '휴대폰', role: 'admin', local: false }
   const { saveObs } = server.api
   expect(() => saveObs(phone, { ...OBS_DEFAULT, password: PW })).toThrow('방송실 PC에서만')
   expect(() => saveObs(phone, { ...OBS_DEFAULT, exe: 'C:\\다른\\프로그램.exe' })).toThrow(
     '방송실 PC에서만',
   )
-  expect(saveObs(phone, { ...OBS_DEFAULT, url: 'ws://127.0.0.1:4456' })).toMatchObject({
-    obs: { url: 'ws://127.0.0.1:4456', passwordSet: false },
+  // 주소를 바꾸면 저장된 비밀번호가 그 주소로 가므로 주소도 이 PC 에서만 바꾼다
+  expect(() => saveObs(phone, { ...OBS_DEFAULT, url: 'ws://192.168.0.50:4455' })).toThrow(
+    'OBS 주소·비밀번호·위치는 방송실 PC에서만 바꿀 수 있습니다.',
+  )
+  const input = { name: '송출 소리', uuid: '' }
+  expect(saveObs(phone, { ...OBS_DEFAULT, audioInput: input })).toMatchObject({
+    obs: { url: OBS_DEFAULT.url, audioInput: input, passwordSet: false },
   })
   expect(() => saveObs({ ...phone, local: true, role: 'viewer' }, OBS_DEFAULT)).toThrow('관리자만')
 })
