@@ -23,9 +23,12 @@ export function Broadcast({ m }: { m: ModuleView }) {
     }
     load()
     const timer = setInterval(load, SHOT_MS)
+    // 다른 창에 가렸다가 돌아오면 다음 5초를 기다리지 않고 바로 받는다. 옛 장면 그림이 남지 않게
+    document.addEventListener('visibilitychange', load)
     return () => {
       alive = false
       clearInterval(timer)
+      document.removeEventListener('visibilitychange', load)
     }
   }, [info.id])
   const scene = status.metrics.find((x) => x.id === 'scene')
