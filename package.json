@@ -13,6 +13,7 @@
   },
   "repository": "https://github.com/Dubitnarae/ieumgil",
   "scripts": {
+    "postinstall": "install-electron",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "dist": "electron-vite build && electron-builder --win --publish never && node tools/check-installer.mjs",

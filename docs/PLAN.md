@@ -438,10 +438,17 @@ Phase 3까지 마치면 주일2부예배에 쓸 수 있는 첫 버전(v0.1.0)입
 - [x] 허브: 권한, 확인, 자동 금지, 겹쳐 누르기, 시간 초과, 기록
 - [x] 전체 판정, 방송실 PC 모듈, 상태판 화면(PC와 휴대폰 크기)
 - [x] 앱 내부 서버: 이 PC에서만 열리고 다른 웹사이트의 접속을 막음
-- [ ] 사용자 PC에서 `npm install`, `npm run check`, `npm run dev` 확인
+- [x] 사용자 PC에서 `npm install`, `npm run check`, `npm run dev` 확인
 - [ ] git 저장소를 만들고 GitHub에 올리기(공개 범위는 사용자에게 묻기)
 
 **완료 기준**: 사용자 PC에서 `npm run check`가 통과하고, `npm run dev`로 상태판이 뜨며 CPU·메모리 숫자가 움직임
+
+**구현하며 정한 것**
+
+- 2026-12-22 사용자 PC(Windows 11, Node 26.12)에서 `npm run check`(테스트 25개)가 통과하고, `npm run dev`로 상태판이 떠 CPU·메모리 숫자가 2초마다 바뀌는 것을 확인함. 창은 PrintWindow로 찍고, 숫자는 앱 내부 서버(8940)에 읽기만 하는 접속으로 읽음(실제 마우스·키보드는 쓰지 않음)
+- Electron 45는 `npm install` 때 실행 파일을 받지 않고 처음 쓸 때 받는데, electron-vite 6은 그 파일이 없으면 "Electron uninstall"로 멈춤. 그래서 `postinstall`에서 `install-electron`을 돌려, 새 PC에서도 `npm install` 뒤 바로 `npm run dev`가 됨
+- `npm run dev` 때 빨갛게 나오는 "Failed to run dependency scan"은 소리지기와 같은 설정에서 나오는 경고로, 첫 화면이 한 번 새로 고쳐질 뿐이라 그대로 둠
+- `npm audit`가 알리는 경고는 모두 설치 파일을 만드는 도구(electron-builder) 쪽이고 앱에 들어가는 패키지에는 없음. `npm audit fix --force`는 그 도구를 깨뜨릴 수 있어 하지 않음
 
 ### Phase 1 — OBS 연결
 
@@ -636,7 +643,7 @@ Phase 3까지 마치면 주일2부예배에 쓸 수 있는 첫 버전(v0.1.0)입
 
 | 내용 | 어떻게 확인했나 |
 | --- | --- |
-| 골격의 테스트 25개, 화면, 개발 모드 | 작업용 Linux에서 실행. Windows 실행은 사용자 PC에서 확인해야 함 |
+| 골격의 테스트 25개, 화면, 개발 모드 | 작업용 Linux와 사용자 PC(Windows 11, 2026-12-22)에서 실행 |
 | 소리지기·빛길 화면이 이음길 안에서 열림 | 두 프로그램을 실제로 켜고 `WebContentsView`로 열어 봄(소리지기 v0.10.1, 빛길 v0.1.70) |
 | 배경 제거가 Electron 안에서 됨 | 시험용 인물 사진으로 실행 |
 | OBS·ProPresenter·유튜브의 요청 이름 | 각 공식 문서와 규격 파일로 대조. 실제 장비로는 아직 안 해 봄 |
