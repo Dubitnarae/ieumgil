@@ -11,6 +11,7 @@ console.log(`가상 OBS 준비: ${obs.url} · 비밀번호 ${password || '없음
 console.log('이음길 설정 탭의 OBS 주소와 비밀번호에 위 값을 넣으세요.')
 console.log('장면은 「대기 화면」「본 화면」, 소리 입력은 「송출 소리」를 고르면 됩니다.')
 console.log(`명령: start(송출 시작) · stop(송출 끝) · scene 이름 · ${SCENARIOS.join('·')}`)
+console.log('      key 글자(설정 → 방송에서 사람이 스트림 키를 바꿈)')
 console.log('      kill(갑자기 꺼짐) · restart(다시 켜기) · quit(끝내기)')
 
 const lines = createInterface({ input: process.stdin })
@@ -19,6 +20,8 @@ lines.on('line', async (raw) => {
   if (cmd === 'start') obs.startStream()
   else if (cmd === 'stop') obs.stopStream()
   else if (cmd === 'scene') obs.setScene(rest.join(' '))
+  else if (cmd === 'key')
+    obs.setService(obs.service.type, { ...obs.service.settings, key: rest[0] })
   else if (SCENARIOS.includes(cmd as Scenario)) obs.scenario = cmd as Scenario
   else if (cmd === 'kill') await obs.kill()
   else if (cmd === 'restart') await obs.restart()
@@ -27,5 +30,8 @@ lines.on('line', async (raw) => {
     lines.close()
     return
   } else if (cmd) return console.log('모르는 명령입니다.')
-  console.log(`송출 ${obs.streaming ? '중' : '안 함'} · 장면 ${obs.scene} · 상황 ${obs.scenario}`)
+  const last4 = String(obs.service.settings.key ?? '').slice(-4)
+  console.log(
+    `송출 ${obs.streaming ? '중' : '안 함'} · 장면 ${obs.scene} · 상황 ${obs.scenario} · 키 끝 ${last4}`,
+  )
 })

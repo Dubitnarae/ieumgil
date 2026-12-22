@@ -31,6 +31,8 @@ export const SCENARIOS: Scenario[] = [
   'hang',
 ]
 
+export type Service = { type: string; settings: Record<string, unknown> }
+
 export type FakeObs = {
   port: number
   url: string
@@ -43,10 +45,15 @@ export type FakeObs = {
   dropRate: number
   readonly streaming: boolean
   readonly scene: string
-  /** 아래 셋은 OBS 화면에서 사람이 누른 것처럼 */
+  /** 설정 → 방송에 들어 있는 것. 스트림 키는 settings.key */
+  readonly service: Service
+  /** 송출에 실제로 쓰일 방식(RTMPS, HLS …). settings 에 적힌 것과 다를 수 있다 */
+  readonly protocol: string
+  /** 아래 넷은 OBS 화면에서 사람이 누른 것처럼 */
   setScene: (name: string) => void
   startStream: () => void
   stopStream: () => void
+  setService: (type: string, settings: Record<string, unknown>) => void
   /** 갑자기 꺼짐: 연결을 끊고 듣기를 멈춘다 */
   kill: () => Promise<void>
   /** 꺼진 뒤 같은 포트로 다시 켠다 */
@@ -74,6 +81,9 @@ const BITS: Record<string, number> = {
 /** Identify 에 구독을 적지 않으면 받는 것: 자주 오는 이벤트(소리 등)를 뺀 전부 */
 const ALL = 0x7ff
 const OUT = 'OBS_WEBSOCKET_OUTPUT_'
+/** 실제 OBS 의 서비스 목록 가운데 시험에 쓰는 것과 그 방식. 없는 이름은 RTMP 로 본다 */
+const PROTOCOLS: Record<string, string> = { 'YouTube - RTMPS': 'RTMPS', 'YouTube - HLS': 'HLS' }
+const SERVICE_TYPES = ['rtmp_common', 'rtmp_custom', 'whip_custom']
 const sha = (text: string) => createHash('sha256').update(text).digest('base64')
 const db = (v: number) => 10 ** (v / 20)
 
@@ -115,8 +125,29 @@ export async function startFakeObs({ port = 0, password = '' } = {}): Promise<Fa
   let startedAt = 0
   let shots = 0
   let render = { seen: 0, skipped: 0 }
-  let service: unknown = { service: 'YouTube - RTMPS', server: 'auto', key: 'fake-key-0000' }
+  let service: Service = { type: '', settings: {} }
+  let protocol = ''
   let wss: WebSocketServer | undefined
+
+  /** 실제 OBS(rtmp-common.c)는 settings 의 protocol 이 비었을 때만 서비스에서 방식을 정하고, 그런 다음
+   *  settings 의 protocol 을 서비스 것으로 고쳐 적는다. 앞 서비스의 protocol 이 남아 있으면 엉뚱한 방식으로 나간다 */
+  function setService(type: string, settings: Record<string, unknown>) {
+    const common = type === 'rtmp_common'
+    const own = common
+      ? (PROTOCOLS[String(settings.service)] ?? 'RTMP')
+      : String(settings.server ?? '').startsWith('rtmps:')
+        ? 'RTMPS'
+        : 'RTMP'
+    protocol = String((common && settings.protocol) || own)
+    service = { type, settings: { ...settings, ...(common ? { protocol: own } : {}) } }
+  }
+  // 사람이 쓰던 키(지어낸 값)
+  setService('rtmp_common', {
+    service: 'YouTube - RTMPS',
+    server: 'rtmps://a.rtmps.youtube.com:443/live2',
+    key: 'fake-old-key-0000',
+    bwtest: false,
+  })
 
   const send = (ws: WebSocket, op: number, d: object) => {
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ op, d }))
@@ -268,7 +299,9 @@ export async function startFakeObs({ port = 0, password = '' } = {}): Promise<Fa
         return ok({
           imageData: `data:image/${d.imageFormat};base64,${picture(source.name, shots)}`,
         })
-      // 아래는 쓰기. Phase 1 의 이음길은 보내지 않아야 한다(requests 로 확인)
+      case 'GetStreamServiceSettings':
+        return ok({ streamServiceType: service.type, streamServiceSettings: service.settings })
+      // 아래는 쓰기. 이음길은 obs.ts 의 WRITES 에 적은 것만 보내야 한다(requests 로 확인)
       case 'SetCurrentProgramScene':
         if (!source) return no(600, 'No source was found by the name or UUID provided.')
         setScene(source.name)
@@ -283,11 +316,17 @@ export async function startFakeObs({ port = 0, password = '' } = {}): Promise<Fa
         if (!streaming) return no(501, 'The stream output is not running.')
         stopStream()
         return ok()
-      case 'GetStreamServiceSettings':
-        return ok({ streamServiceType: 'rtmp_common', streamServiceSettings: service })
-      case 'SetStreamServiceSettings':
-        service = d.streamServiceSettings
+      case 'SetStreamServiceSettings': {
+        if (streaming) return no(500, 'You cannot change stream service settings while streaming.')
+        const { streamServiceType: type, streamServiceSettings: next } = d
+        if (typeof type !== 'string' || !next || typeof next !== 'object')
+          return no(300, 'Your request is missing a required field.')
+        if (!SERVICE_TYPES.includes(type))
+          return no(700, 'Failed to create the stream service with the requested type.')
+        // 같은 종류면 지금 설정 위에 덮어 합치고(적지 않은 칸은 남는다), 다른 종류면 새로 만든다
+        setService(type, { ...(type === service.type ? service.settings : {}), ...next })
         return ok()
+      }
       default:
         return no(204, 'Your request type is not valid.')
     }
@@ -389,9 +428,16 @@ export async function startFakeObs({ port = 0, password = '' } = {}): Promise<Fa
     get scene() {
       return scene.name
     },
+    get service() {
+      return service
+    },
+    get protocol() {
+      return protocol
+    },
     setScene,
     startStream,
     stopStream,
+    setService,
     kill,
     async restart() {
       if (!wss) await listen(fake.port)

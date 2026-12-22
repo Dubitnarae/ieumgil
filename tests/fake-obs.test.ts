@@ -79,3 +79,39 @@ test('화면 그림은 매번 달라지고, 멈춤 상황에서는 같다', asyn
   const frozen = await shot()
   expect(await shot()).toBe(frozen)
 })
+
+test('스트림 서비스: 같은 종류면 합치고 다르면 바꾸며, 송출 중이면 거절하고, 앞의 방식(protocol)이 남는다', async () => {
+  fake = await startFakeObs()
+  const c = client()
+  await c.connect(fake.url)
+  const set = (type: string, settings: Record<string, string>) =>
+    c.call('SetStreamServiceSettings', {
+      streamServiceType: type,
+      streamServiceSettings: settings,
+    })
+  await set('rtmp_common', { key: 'fake-new-key' })
+  expect(await c.call('GetStreamServiceSettings')).toEqual({
+    streamServiceType: 'rtmp_common',
+    streamServiceSettings: {
+      service: 'YouTube - RTMPS',
+      server: 'rtmps://a.rtmps.youtube.com:443/live2',
+      key: 'fake-new-key',
+      bwtest: false,
+      protocol: 'RTMPS',
+    },
+  })
+  // 서비스만 바꾸고 protocol 을 비우지 않으면, 적힌 것은 새것인데 실제로는 앞의 방식으로 나간다
+  await set('rtmp_common', { service: 'YouTube - HLS' })
+  expect([fake.service.settings.protocol, fake.protocol]).toEqual(['HLS', 'RTMPS'])
+  await set('rtmp_common', { protocol: '' })
+  expect(fake.protocol).toBe('HLS')
+  await set('rtmp_custom', { server: 'rtmp://live.example/app', key: 'fake-custom-key' })
+  expect(fake.service).toEqual({
+    type: 'rtmp_custom',
+    settings: { server: 'rtmp://live.example/app', key: 'fake-custom-key' },
+  })
+  await expect(set('없는 종류', {})).rejects.toMatchObject({ code: 700 })
+  fake.startStream()
+  await expect(set('rtmp_custom', { key: 'x' })).rejects.toMatchObject({ code: 500 })
+  expect(fake.service.settings.key).toBe('fake-custom-key')
+})
