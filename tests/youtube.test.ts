@@ -444,12 +444,16 @@ test('방송 도우미: 만들고, 걸고, 고치고, 지우고, 빈 스트림 I
     boundStreamId: stream.id,
     lifeCycleStatus: 'ready',
   })
+  // 사람이 한도까지 적은 설명도 잘리지 않고 그대로 돌아가야 한다. 이모지는 코드로 세면 두 글자다
+  const long = '\u{1F3B5}'.repeat(5000)
+  fake.studio.describe(made.id, long)
+  const seen = (await api.broadcast(made.id))!
   // 빠진 칸을 지우는 유튜브라도 설명과 카테고리가 남게 모두 보낸다
   fake.updateClears = true
-  await api.editBroadcast(made.id, { ...made, title: '고친 제목' })
+  await api.editBroadcast(made.id, { ...seen, title: '고친 제목' })
   expect(await api.broadcast(made.id)).toMatchObject({
     title: '고친 제목',
-    description: '설명',
+    description: long,
     categoryId: '29',
     privacyStatus: 'private',
   })

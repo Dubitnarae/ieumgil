@@ -464,8 +464,9 @@ export async function startFakeYoutube({ port = 0, now = Date.now } = {}) {
       if (value !== undefined && !(typeof value === 'string' && pattern.test(value)))
         throw new Refuse(400, reason)
     }
-    check(s.title, /^[^<>]{1,100}$/, 'invalidTitle')
-    check(s.description, /^[^<>]{0,5000}$/, 'invalidDescription')
+    // 문서의 한도는 바이트가 아니라 글자 수다. u 를 붙여야 이모지를 둘로 세지 않는다
+    check(s.title, /^[^<>]{1,100}$/u, 'invalidTitle')
+    check(s.description, /^[^<>]{0,5000}$/u, 'invalidDescription')
     check(s.categoryId, /^\d{1,3}$/, 'invalidCategoryId')
     check(s.scheduledStartTime, ISO, 'invalidScheduledStartTime')
     check(status.privacyStatus, /^(public|private|unlisted)$/, 'invalidPrivacyStatus')

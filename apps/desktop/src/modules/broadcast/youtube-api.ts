@@ -131,7 +131,9 @@ function readVideo(x: Json): Video {
   return {
     id: text(x.id),
     title: text(s.title),
-    description: text(s.description, 5000),
+    // 유튜브의 한도(5,000자)보다 넉넉히 둔다. 이모지는 코드로 두 글자가 넘기도 하고, 여기서 잘리면 고쳐 보낼 때
+    // 사람이 쓴 설명이 잘려 나간다
+    description: text(s.description, 50_000),
     categoryId: text(s.categoryId, 10),
   }
 }
