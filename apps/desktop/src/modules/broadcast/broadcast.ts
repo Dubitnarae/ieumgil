@@ -1,0 +1,247 @@
+// 방송 모듈: OBS 를 읽어 이음 규격의 상태로 내준다. Phase 1 은 OBS 에 아무것도 쓰지 않는다.
+// 유튜브(Phase 2), 시작·종료(Phase 3), 캡처·썸네일(Phase 4)이 이 모듈에 차례로 붙는다.
+import { execFile, spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { win32 } from 'node:path'
+import { findRef, type ObsChoices, type ObsRef } from '../../../../../packages/shared/api.ts'
+import type {
+  ActionInfo,
+  ActionResult,
+  Level,
+  Metric,
+  Module,
+  ModuleStatus,
+} from '../../../../../packages/shared/module.ts'
+import { NO_LOG, scrub, type Log } from '../../log.ts'
+import type { Settings } from '../../settings.ts'
+import { toBar, toDb, Watch, type Channel } from './alerts.ts'
+import { linkObs, type ObsState } from './obs.ts'
+
+/** 소리 값이 이만큼 오지 않으면 소리가 없는 것으로 본다 */
+const SOUND_STALE_MS = 1000
+/** 끊김 5초처럼 시간이 지나야 뜨는 경고를 놓치지 않게, 바뀐 것이 없어도 1초마다 상태판을 새로 보낸다 */
+const TICK_MS = 1000
+// 켜기만 하고 송출은 하지 않으므로 시간표가 자동으로 눌러도 된다
+const LAUNCH: ActionInfo = { id: 'obs.launch', label: 'OBS 켜기', auto: true }
+
+type Options = {
+  settings: Settings
+  log?: Log
+  now?: () => number
+  /** 아래는 시험용 */
+  retry?: (n: number) => number
+  exists?: (file: string) => boolean
+  running?: (image: string) => Promise<boolean>
+  launch?: (exe: string, cwd: string) => void
+}
+
+const no = (text: string): ActionResult => ({ ok: false, need: 'no', text })
+const two = (n: number) => String(n).padStart(2, '0')
+const hms = (ms: number) => {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  return `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`
+}
+
+/** 지금 OBS 에 떠 있는 장면이 설정에서 고른 장면인지 */
+function showing(s: ObsState, want: ObsRef | null) {
+  const r = findRef(s.scenes, want)
+  return !!r && !!s.scene && (r.uuid ? r.uuid === s.scene.uuid : r.name === s.scene.name)
+}
+
+/** Windows 작업 관리자에 그 이름의 프로그램이 떠 있는지 */
+const isRunning = (image: string) =>
+  new Promise<boolean>((done) =>
+    execFile(
+      'tasklist',
+      ['/FI', `IMAGENAME eq ${image}`, '/FO', 'CSV', '/NH'],
+      { windowsHide: true, timeout: 5000 },
+      (e, out) => done(!e && out.toLowerCase().includes(`"${image.toLowerCase()}"`)),
+    ),
+  )
+
+export function createBroadcast(o: Options) {
+  const { settings, log = NO_LOG, now = Date.now } = o
+  const exists = o.exists ?? existsSync
+  const running = o.running ?? isRunning
+  // 설치 폴더를 작업 폴더로 해야 OBS 가 자기 파일(언어, 플러그인)을 찾는다. 이음길이 꺼져도 OBS 는 남게 떼어 낸다
+  const launch =
+    o.launch ??
+    ((exe: string, cwd: string) => {
+      const child = spawn(exe, [], { cwd, detached: true, stdio: 'ignore' })
+      child.on('error', (e) => log.add('obs-launch-fail', { error: scrub(e.message) }))
+      child.unref()
+    })
+  const watch = new Watch()
+  let conf = settings.obs()
+  let target = { url: conf.url, password: settings.obsPassword() }
+  let sound: { at: number; channels: Channel[] } | undefined
+  let shot: string | undefined
+  let tell = () => {}
+  let closed = false
+
+  const connect = () =>
+    linkObs(
+      target,
+      {
+        change: () => tell(),
+        meters(inputs) {
+          const input = findRef(inputs, conf.audioInput)
+          if (!input) return
+          const t = now()
+          const channels = input.levels
+            .slice(0, 2)
+            .map(([mag, peak]) => ({ mag: toDb(mag), peak: toDb(peak) }))
+          sound = { at: t, channels }
+          watch.meter(t, channels)
+          tell()
+        },
+        frames: (kind, skipped, total) => watch.frames(now(), kind, skipped, total),
+        shot(image) {
+          // OBS 는 'jpg' 를 달라고 하면 image/jpg 라고 적는데, 바른 이름은 image/jpeg 다
+          shot = image.replace(/^data:image\/jpg;/, 'data:image/jpeg;')
+          watch.shot(now(), shot)
+        },
+      },
+      { log, now, retry: o.retry },
+    )
+  let link = connect()
+  settings.onObs(() => {
+    if (closed) return
+    conf = settings.obs()
+    const next = { url: conf.url, password: settings.obsPassword() }
+    if (next.url !== target.url || next.password !== target.password) {
+      link.close()
+      target = next
+      link = connect()
+    }
+    tell()
+  })
+  const tick = setInterval(() => tell(), TICK_MS)
+
+  function soundMetrics(t: number, main: boolean): Metric[] {
+    const input = conf.audioInput
+    if (!input)
+      return [{ id: 'sound', label: '소리', value: '–', sub: '설정에서 소리 입력을 고르세요' }]
+    const channels = sound && t - sound.at <= SOUND_STALE_MS ? sound.channels : []
+    if (!channels.length)
+      return [
+        {
+          id: 'sound',
+          label: '소리',
+          value: '–',
+          sub: `${input.name}: 소리가 오지 않음`,
+          bar: 0,
+          main,
+        },
+      ]
+    const names = channels.length === 1 ? ['소리'] : ['소리 왼쪽', '소리 오른쪽']
+    return channels.map((c, i) => ({
+      id: `sound${i}`,
+      label: names[i],
+      value: `${Math.round(c.peak)} dB`,
+      sub: input.name,
+      bar: toBar(c.peak),
+      main,
+    }))
+  }
+
+  function status(): ModuleStatus {
+    const t = now()
+    const s = link.seen
+    const connected = s.link === 'on'
+    const waiting = showing(s, conf.waitingScene)
+    // 본 화면을 정하지 않았으면 대기 화면이 아닌 장면을 본 화면으로 본다
+    const main = conf.mainScene ? showing(s, conf.mainScene) : !!s.scene && !waiting
+    const alerts = watch.check(t, {
+      connected,
+      badPassword: s.link === 'password',
+      streaming: s.streaming,
+      reconnecting: s.reconnecting,
+      onMain: main,
+      hasAudio: !!conf.audioInput,
+    })
+    const worst: Level = alerts.some((a) => a.level === 'bad')
+      ? 'bad'
+      : alerts.length
+        ? 'warn'
+        : 'ok'
+    const rest = { alerts, actions: [LAUNCH], metrics: [] }
+    if (s.link === 'password')
+      return {
+        ...rest,
+        level: 'warn',
+        headline: 'OBS 비밀번호 틀림',
+        detail: '설정에서 확인해 주세요',
+      }
+    if (!connected && !s.streaming)
+      return { ...rest, level: 'off', headline: 'OBS 꺼짐', detail: 'OBS를 켜면 저절로 이어집니다' }
+    if (!connected)
+      return {
+        ...rest,
+        level: worst === 'ok' ? 'warn' : worst,
+        headline: 'OBS 연결 끊김',
+        detail: '다시 연결하는 중입니다',
+      }
+    const live = s.streaming
+    const scene = s.scene?.name || '–'
+    const time = live ? hms(s.duration + t - s.durationAt) : '–'
+    return {
+      ...rest,
+      level: worst,
+      headline: !live ? '송출 안 함' : s.reconnecting ? '다시 연결 중' : '송출 중',
+      detail: live ? `${scene} · ${time}` : `지금 장면: ${scene}`,
+      // 방송 중에는 방송 숫자를 첫 화면 큰 칸에 올리고, 평소에는 PC 숫자가 보이게 한다
+      metrics: [
+        {
+          id: 'scene',
+          label: '지금 장면',
+          value: scene,
+          sub: waiting ? '대기 화면' : main ? '본 화면' : '',
+        },
+        { id: 'time', label: '송출 시간', value: time, sub: live ? '' : '송출 안 함', main: live },
+        {
+          id: 'frames',
+          label: '빠진 프레임',
+          value: `${(watch.dropped().ratio * 100).toFixed(1)}%`,
+          sub: '최근 1분',
+          main: live,
+        },
+        ...soundMetrics(t, live),
+      ],
+    }
+  }
+
+  async function run(action: string): Promise<ActionResult> {
+    if (action !== LAUNCH.id) return no('모르는 동작입니다.')
+    if (link.seen.link === 'on')
+      return { ok: true, already: true, text: 'OBS가 이미 켜져 있습니다.' }
+    const { exe } = conf
+    if (!exists(exe)) return no('OBS를 찾지 못했습니다. 설정에서 OBS 위치를 확인해 주세요.')
+    if (await running(win32.basename(exe)))
+      return no('OBS는 켜져 있는데 연결되지 않습니다. OBS의 WebSocket 설정을 확인해 주세요.')
+    launch(exe, win32.dirname(exe))
+    return { ok: true, text: 'OBS를 켰습니다. 연결되면 저절로 이어집니다.' }
+  }
+
+  const module: Module = {
+    info: { id: 'broadcast', name: '방송' },
+    status,
+    onChange: (f) => void (tell = f),
+    run,
+    preview: () => (link.seen.link === 'on' ? shot : undefined),
+    close() {
+      closed = true
+      clearInterval(tick)
+      link.close()
+    },
+  }
+  return {
+    ...module,
+    /** 설정 화면에서 고를 장면과 입력 */
+    choices(): ObsChoices {
+      const s = link.seen
+      if (s.link !== 'on') throw new Error('OBS와 연결된 뒤에 고를 수 있습니다.')
+      return { scenes: s.scenes, inputs: s.inputs }
+    },
+  }
+}

@@ -1,0 +1,261 @@
+// OBS 와 이어 두기: 인증하고, 끊기면 다시 붙고, 상태를 읽고, 이벤트를 받는다.
+// 이 단계(Phase 1)에서는 OBS 에 아무것도 쓰지 않는다. 모든 요청이 ask() 하나를 지나고 읽기만 허용한다.
+import OBSWebSocket, {
+  EventSubscription,
+  type OBSRequestTypes,
+  type OBSResponseTypes,
+} from 'obs-websocket-js/json'
+import type { ObsRef } from '../../../../../packages/shared/api.ts'
+import { NO_LOG, scrub, type Log } from '../../log.ts'
+import type { FrameKind } from './alerts.ts'
+
+/** 보내도 되는 요청. Phase 3 에서 쓰기 네 가지(SetCurrentProgramScene, StartStream, StopStream,
+ *  SetStreamServiceSettings)를 여기에 더한다. 장면과 소스의 구성을 바꾸는 요청은 넣지 않는다 */
+export const READS = new Set<keyof OBSRequestTypes>([
+  'GetVersion',
+  'GetSceneList',
+  'GetInputList',
+  'GetStreamStatus',
+  'GetStats',
+  'GetSourceScreenshot',
+])
+// 소리 값(InputVolumeMeters)은 자주 와서 따로 구독해야 온다
+const SUBSCRIBE = EventSubscription.All | EventSubscription.InputVolumeMeters
+const AUTH_FAILED = 4009
+// 라이브러리는 답을 끝없이 기다린다. 그대로 두면 다시 붙기와 읽기가 멈추므로 시간을 정해 둔다
+const CONNECT_MS = 10_000
+const ASK_MS = 5000
+const STREAM_MS = 2000
+const STATS_MS = 5000
+const SHOT_MS = 5000
+const SHOT = { imageFormat: 'jpg', imageWidth: 320, imageCompressionQuality: 50 }
+
+/** 끊긴 뒤 n 번째(0부터) 다시 붙기 전에 기다릴 시간: 2, 4, 8, 10, 10 … 초. 붙으면 처음으로 */
+export const retryMs = (n: number) => Math.min(2000 * 2 ** n, 10_000)
+
+export type Meter = ObsRef & { levels: number[][] }
+export type ObsState = {
+  /** on: 연결됨 / off: 끊겨서 다시 붙는 중 / password: 비밀번호가 틀려 설정이 바뀔 때까지 멈춤 */
+  link: 'on' | 'off' | 'password'
+  scene?: ObsRef
+  scenes: ObsRef[]
+  inputs: (ObsRef & { kind: string })[]
+  /** 끊긴 뒤에도 마지막으로 알던 값을 둔다 */
+  streaming: boolean
+  /** OBS 가 유튜브로 다시 연결하는 중 */
+  reconnecting: boolean
+  /** 송출 시간(ms)과 그것을 읽은 때 */
+  duration: number
+  durationAt: number
+}
+export type Hooks = {
+  change: () => void
+  /** 50 ms 마다 온다 */
+  meters: (inputs: Meter[]) => void
+  /** OBS 가 쌓아 세는 수 */
+  frames: (kind: FrameKind, skipped: number, total: number) => void
+  /** 지금 본 화면 장면의 작은 그림(data URL) */
+  shot: (image: string) => void
+}
+
+// OBS 에서 온 값은 모양을 확인하고 길이를 자른 뒤에만 쓴다
+const text = (v: unknown, max = 200) => (typeof v === 'string' ? v.slice(0, max) : '')
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
+const list = (v: unknown, max = 500) =>
+  (Array.isArray(v) ? v.slice(0, max) : []) as Record<string, unknown>[]
+const ref = (name: unknown, uuid: unknown): ObsRef => ({ name: text(name), uuid: text(uuid, 64) })
+const why = (e: unknown) => scrub((e as Error)?.message ?? e)
+
+async function limit<T>(job: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<never>((_, fail) => {
+    timer = setTimeout(() => fail(new Error('OBS가 답하지 않습니다.')), ms)
+  })
+  try {
+    return await Promise.race([job, late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** ms 마다 job 을 한다. 앞의 것이 끝나지 않았으면 건너뛴다 */
+function every(ms: number, job: () => Promise<void>, fail: (e: unknown) => void, first = true) {
+  let busy = false
+  const run = () => {
+    if (busy) return
+    busy = true
+    job()
+      .catch(fail)
+      .finally(() => (busy = false))
+  }
+  if (first) run()
+  return setInterval(run, ms)
+}
+
+export function linkObs(
+  target: { url: string; password: string },
+  hooks: Hooks,
+  o: { log?: Log; now?: () => number; retry?: (n: number) => number } = {},
+) {
+  const { log = NO_LOG, now = Date.now, retry = retryMs } = o
+  const seen: ObsState = {
+    link: 'off',
+    scenes: [],
+    inputs: [],
+    streaming: false,
+    reconnecting: false,
+    duration: 0,
+    durationAt: 0,
+  }
+  let obs: OBSWebSocket | undefined
+  let tries = 0
+  let wait: NodeJS.Timeout | undefined
+  let polls: NodeJS.Timeout[] = []
+  let closed = false
+  let said = ''
+  // 같은 상태는 되풀이해 적지 않는다. 꺼진 OBS 에 10초마다 붙어 보는 것까지 적으면 기록이 넘친다
+  const note = (state: string, data: Record<string, unknown> = {}) => {
+    if (state === said) return
+    said = state
+    log.add('obs', { state, ...data })
+  }
+
+  /** OBS 로 가는 모든 요청이 여기를 지난다 */
+  function ask<T extends keyof OBSRequestTypes>(
+    type: T,
+    data?: OBSRequestTypes[T],
+  ): Promise<OBSResponseTypes[T]> {
+    if (!READS.has(type)) throw new Error(`OBS에 보내지 않는 요청입니다: ${type}`)
+    if (!obs) throw new Error('OBS와 연결되어 있지 않습니다.')
+    return limit(obs.call(type, data), ASK_MS)
+  }
+
+  async function lists() {
+    const [s, i] = await Promise.all([ask('GetSceneList'), ask('GetInputList')])
+    // OBS 는 맨 아래 장면부터 준다. OBS 화면처럼 위에서부터 보이게 뒤집는다
+    seen.scenes = list(s.scenes)
+      .map((x) => ref(x.sceneName, x.sceneUuid))
+      .filter((x) => x.name)
+      .reverse()
+    seen.scene = ref(s.currentProgramSceneName, s.currentProgramSceneUuid)
+    seen.inputs = list(i.inputs)
+      .map((x) => ({ ...ref(x.inputName, x.inputUuid), kind: text(x.inputKind, 100) }))
+      .filter((x) => x.name)
+    hooks.change()
+  }
+  async function stream() {
+    const s = await ask('GetStreamStatus')
+    seen.streaming = s.outputActive === true
+    seen.reconnecting = s.outputReconnecting === true
+    seen.duration = num(s.outputDuration)
+    seen.durationAt = now()
+    hooks.frames('stream', num(s.outputSkippedFrames), num(s.outputTotalFrames))
+    hooks.change()
+  }
+  async function stats() {
+    const s = await ask('GetStats')
+    hooks.frames('render', num(s.renderSkippedFrames), num(s.renderTotalFrames))
+    hooks.frames('encode', num(s.outputSkippedFrames), num(s.outputTotalFrames))
+  }
+  async function shot() {
+    const scene = seen.scene
+    if (!scene?.name) return
+    const source = scene.uuid ? { sourceUuid: scene.uuid } : { sourceName: scene.name }
+    const image = text((await ask('GetSourceScreenshot', { ...source, ...SHOT })).imageData, 2e6)
+    if (image.startsWith('data:image/')) hooks.shot(image)
+  }
+
+  function listen(me: OBSWebSocket) {
+    me.on('CurrentProgramSceneChanged', (d) => {
+      seen.scene = ref(d.sceneName, d.sceneUuid)
+      hooks.change()
+    })
+    me.on('StreamStateChanged', (d) => {
+      seen.streaming = d.outputActive === true
+      // RECONNECTED·STARTED·STOPPED 가 오면 풀린다
+      seen.reconnecting = d.outputState === 'OBS_WEBSOCKET_OUTPUT_RECONNECTING'
+      hooks.change()
+    })
+    me.on('InputVolumeMeters', (d) =>
+      hooks.meters(
+        list(d.inputs, 100).map((i) => ({
+          ...ref(i.inputName, i.inputUuid),
+          levels: list(i.inputLevelsMul, 8).map((ch) => list(ch, 3).map(num)),
+        })),
+      ),
+    )
+    const reload = () => void lists().catch((e) => note('lists-fail', { error: why(e) }))
+    for (const e of [
+      'SceneListChanged',
+      'SceneNameChanged',
+      'InputCreated',
+      'InputRemoved',
+      'InputNameChanged',
+    ] as const)
+      me.on(e, reload)
+    me.on('ExitStarted', () => note('exit'))
+  }
+
+  function drop(link: 'off' | 'password') {
+    for (const t of polls) clearInterval(t)
+    polls = []
+    const old = obs
+    obs = undefined
+    // 끊은 연결에서 늦게 오는 이벤트는 받지 않는다
+    old?.removeAllListeners()
+    void old?.disconnect().catch(() => {})
+    Object.assign(seen, { link, scene: undefined, scenes: [], inputs: [], reconnecting: false })
+    hooks.change()
+    if (!closed && link === 'off') wait = setTimeout(attempt, retry(tries++))
+  }
+
+  async function attempt() {
+    const me = new OBSWebSocket()
+    obs = me
+    let open = false
+    const lost = (data: Record<string, unknown>) => {
+      if (!open || obs !== me) return
+      note('lost', data)
+      drop('off')
+    }
+    me.on('ConnectionClosed', (e) => lost({ code: e.code }))
+    try {
+      await limit(
+        me.connect(target.url, target.password || undefined, { eventSubscriptions: SUBSCRIBE }),
+        CONNECT_MS,
+      )
+      open = true
+      listen(me)
+      const v = await ask('GetVersion')
+      await lists()
+      await stream()
+      if (obs !== me) return
+      tries = 0
+      seen.link = 'on'
+      note('connected', { obs: text(v.obsVersion, 40), websocket: text(v.obsWebSocketVersion, 40) })
+      hooks.change()
+      polls = [
+        // 송출 상태를 못 읽으면 OBS 가 멈춘 것으로 보고 다시 붙는다
+        every(STREAM_MS, stream, (e) => lost({ error: why(e) }), false),
+        every(STATS_MS, stats, (e) => note('stats-fail', { error: why(e) })),
+        every(SHOT_MS, shot, (e) => note('shot-fail', { error: why(e) })),
+      ]
+    } catch (e) {
+      if (obs !== me) return
+      const code = (e as { code?: unknown }).code
+      if (code === AUTH_FAILED) note('password')
+      else note('fail', { code, error: why(e) })
+      drop(code === AUTH_FAILED ? 'password' : 'off')
+    }
+  }
+  void attempt()
+
+  return {
+    seen,
+    close() {
+      closed = true
+      clearTimeout(wait)
+      drop('off')
+    },
+  }
+}

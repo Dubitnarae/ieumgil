@@ -33,6 +33,8 @@ export type FakeObs = {
   url: string
   /** 받은 요청 종류(읽기만 했는지 시험에서 본다) */
   requests: string[]
+  /** 접속해 온 수(비밀번호가 틀리면 다시 두드리지 않는지 시험에서 본다) */
+  joins: number
   scenario: Scenario
   /** 'drops' 일 때 빠지는 비율(0–1) */
   dropRate: number
@@ -285,6 +287,7 @@ export async function startFakeObs({ port = 0, password = '' } = {}): Promise<Fa
 
   function join(ws: WebSocket) {
     const c: Client = { ws, identified: false, subs: 0 }
+    fake.joins++
     clients.add(c)
     ws.on('close', () => clients.delete(c))
     ws.on('error', () => {})
@@ -360,6 +363,7 @@ export async function startFakeObs({ port = 0, password = '' } = {}): Promise<Fa
     port: 0,
     url: '',
     requests: [],
+    joins: 0,
     dropRate: 0.03,
     get scenario() {
       return scenario

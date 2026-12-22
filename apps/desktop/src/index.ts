@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { app, BrowserWindow, dialog, safeStorage, shell } from 'electron'
 import { openDb } from './db/db.ts'
 import { openLog, scrub } from './log.ts'
+import { createBroadcast } from './modules/broadcast/broadcast.ts'
 import { createPc } from './modules/pc.ts'
 import { createWaiting, WAITING } from './modules/waiting.ts'
 import { startServer } from './server/server.ts'
@@ -36,15 +37,21 @@ else {
         seal: (text) => safeStorage.encryptString(text).toString('base64'),
         open: (sealed) => safeStorage.decryptString(Buffer.from(sealed, 'base64')),
       })
+      const broadcast = createBroadcast({ settings, log })
       const server = await startServer({
         db,
         log,
         settings,
+        obsChoices: broadcast.choices,
         uiDir: join(import.meta.dirname, '../renderer'),
         port: PORT,
         version: app.getVersion(),
         devOrigin: dev && new URL(dev).origin,
-        modules: [...WAITING.map(createWaiting), createPc({ folder: app.getPath('userData') })],
+        modules: [
+          broadcast,
+          ...WAITING.map(createWaiting),
+          createPc({ folder: app.getPath('userData') }),
+        ],
       })
       app.on('will-quit', () => {
         log.add('quit')

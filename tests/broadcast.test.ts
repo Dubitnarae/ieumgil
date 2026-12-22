@@ -1,0 +1,241 @@
+// 방송 모듈을 가상 OBS 에 붙여 Phase 1 완료 기준을 확인한다.
+// 시간이 지나야 뜨는 경고는 실제로 기다리지 않고 시계(clock)를 돌린다.
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { WebSocket } from 'ws'
+import { openDb, type Db } from '../apps/desktop/src/db/db.ts'
+import { Hub } from '../apps/desktop/src/hub/hub.ts'
+import { openLog } from '../apps/desktop/src/log.ts'
+import { createBroadcast } from '../apps/desktop/src/modules/broadcast/broadcast.ts'
+import { READS, retryMs } from '../apps/desktop/src/modules/broadcast/obs.ts'
+import { startServer } from '../apps/desktop/src/server/server.ts'
+import { OBS_DEFAULT, openSettings, type Settings } from '../apps/desktop/src/settings.ts'
+import type { Board, JournalItem, ObsInput, ServerMessage } from '../packages/shared/api.ts'
+import type { By } from '../packages/shared/module.ts'
+import { startFakeObs, type FakeObs } from '../tools/fake-obs/obs.ts'
+import { FAKE_SECRET } from './fake-module.ts'
+
+const PW = 'pw-가나다-1234'
+let fake: FakeObs
+let db: Db
+let settings: Settings
+let broadcast: ReturnType<typeof createBroadcast>
+const clock = { t: 0 }
+const closers: (() => unknown)[] = []
+
+beforeEach(async () => {
+  clock.t = 1_000_000
+  fake = await startFakeObs({ password: PW })
+  db = openDb(':memory:')
+  settings = openSettings(db, FAKE_SECRET)
+  save({ password: PW })
+})
+afterEach(async () => {
+  for (const close of closers.splice(0).reverse()) await close()
+  await fake.close()
+  db.close()
+})
+
+const save = (patch: Partial<ObsInput>) =>
+  settings.saveObs({ ...OBS_DEFAULT, ...settings.obs(), url: fake.url, ...patch })
+function make(more: Partial<Parameters<typeof createBroadcast>[0]> = {}) {
+  broadcast = createBroadcast({ settings, retry: () => 50, now: () => clock.t, ...more })
+  closers.push(() => broadcast.close())
+  return broadcast
+}
+const status = () => broadcast.status()
+const metric = (id: string) => status().metrics.find((m) => m.id === id)
+const up = (headline = '송출 안 함') =>
+  vi.waitFor(() => expect(status().headline).toBe(headline), { timeout: 2000 })
+
+test('가상 OBS에서 장면을 바꾸면 1초 안에 화면의 상태판에 보인다', async () => {
+  make()
+  const uiDir = mkdtempSync(join(tmpdir(), 'ieumgil-'))
+  writeFileSync(join(uiDir, 'index.html'), '')
+  const server = await startServer({
+    db,
+    settings,
+    uiDir,
+    port: 0,
+    modules: [broadcast],
+    obsChoices: broadcast.choices,
+  })
+  closers.push(() => server.close())
+  const ws = new WebSocket(server.url.replace('http', 'ws'), { origin: server.url })
+  closers.push(() => ws.close())
+  let board: Board | undefined
+  ws.on('message', (raw) => {
+    const m: ServerMessage = JSON.parse(String(raw))
+    if (m.t === 'board') board = m.board
+  })
+  const scene = () => board?.modules[0].status.metrics.find((m) => m.id === 'scene')?.value
+  await vi.waitFor(() => expect(scene()).toBe('대기 화면'), { timeout: 2000 })
+  const start = performance.now()
+  fake.setScene('본 화면')
+  await vi.waitFor(() => expect(scene()).toBe('본 화면'), { timeout: 1000, interval: 10 })
+  expect(performance.now() - start).toBeLessThan(1000)
+})
+
+test('다시 붙는 간격은 2초부터 두 배씩 늘어 10초에서 멈춘다', () => {
+  expect([0, 1, 2, 3, 4, 5, 30].map(retryMs)).toEqual([
+    2000, 4000, 8000, 10000, 10000, 10000, 10000,
+  ])
+  // 그래서 OBS 가 다시 켜진 뒤 길어야 10초 안에 붙어 보고, 이 PC 안의 연결과 첫 읽기는 1초가 안 걸리므로
+  // 기본 간격으로도 15초 안에 다시 붙는다. 아래 시험은 간격만 짧게 바꿔 같은 길을 지난다
+})
+
+test('OBS가 갑자기 꺼지면 꺼짐으로 보이고, 다시 켜면 저절로 다시 붙는다', async () => {
+  make()
+  await up()
+  await fake.kill()
+  await vi.waitFor(() => expect(status()).toMatchObject({ level: 'off', headline: 'OBS 꺼짐' }))
+  expect(() => broadcast.choices()).toThrow('OBS와 연결된 뒤에')
+  await fake.restart()
+  await up()
+  expect(broadcast.choices()).toMatchObject({
+    scenes: [{ name: '대기 화면' }, { name: '본 화면' }],
+    inputs: expect.arrayContaining([
+      { name: '송출 소리', uuid: expect.any(String), kind: 'wasapi_input_capture' },
+    ]),
+  })
+})
+
+test('송출 중에 OBS와 끊기면 5초 뒤 위험, 다시 붙으면 풀린다', async () => {
+  make()
+  await up()
+  fake.startStream()
+  await up('송출 중')
+  expect(metric('time')).toMatchObject({ main: true })
+  await fake.kill()
+  await vi.waitFor(() => expect(status().headline).toBe('OBS 연결 끊김'))
+  expect(status()).toMatchObject({ level: 'warn', alerts: [] })
+  clock.t += 5000
+  expect(status()).toMatchObject({ level: 'bad', alerts: [{ id: 'obs-lost', level: 'bad' }] })
+  await fake.restart()
+  // 실제 OBS 처럼 다시 켜진 OBS 는 송출하지 않는다
+  await up()
+  expect(status().alerts).toEqual([])
+})
+
+test('비밀번호가 틀리면 같은 값으로 다시 두드리지 않고, 설정에서 고치면 바로 붙는다', async () => {
+  const log = openLog(mkdtempSync(join(tmpdir(), 'ieumgil-log-')))
+  save({ password: '틀린-비밀번호' })
+  make({ log })
+  await vi.waitFor(() =>
+    expect(status()).toMatchObject({ level: 'warn', alerts: [{ id: 'obs-password' }] }),
+  )
+  await new Promise((r) => setTimeout(r, 300))
+  expect(fake.joins).toBe(1)
+  save({ password: PW })
+  await up()
+  const written = log.read().join('\n')
+  expect(written).toContain('"state":"password"')
+  expect(written).toContain('"state":"connected"')
+  expect(written).not.toContain(PW)
+  expect(written).not.toContain('틀린-비밀번호')
+})
+
+test('연결·읽기·장면 바꾸기·꺼졌다 켜기를 다 거쳐도 OBS에 읽는 요청만 보낸다', async () => {
+  make()
+  await up()
+  fake.setScene('본 화면')
+  fake.startStream()
+  await up('송출 중')
+  await vi.waitFor(() => expect(broadcast.preview?.()).toMatch(/^data:image\/jpeg;base64,\/9j\//))
+  await fake.kill()
+  await fake.restart()
+  await up()
+  expect(new Set(fake.requests)).toEqual(READS)
+  expect([...READS].every((r) => r.startsWith('Get'))).toBe(true)
+})
+
+test('송출 중에 유튜브로 다시 연결하는 중이 5초 이어지면 위험, 다시 붙으면 풀린다(가상 OBS)', async () => {
+  make()
+  await up()
+  fake.startStream()
+  await up('송출 중')
+  fake.scenario = 'reconnecting'
+  await up('다시 연결 중')
+  expect(status().alerts).toEqual([])
+  clock.t += 5000
+  expect(status()).toMatchObject({ level: 'bad', alerts: [{ id: 'stream-reconnecting' }] })
+  fake.scenario = 'normal'
+  await up('송출 중')
+  expect(status().alerts).toEqual([])
+})
+
+test('본 화면에서 송출 중 소리가 60초 없으면 위험, 소리가 돌아오면 풀린다(가상 OBS)', async () => {
+  make()
+  await up()
+  const { scenes, inputs } = broadcast.choices()
+  const pick = <T extends { name: string }>(list: T[], name: string) =>
+    list.find((x) => x.name === name)
+  save({
+    waitingScene: pick(scenes, '대기 화면'),
+    mainScene: pick(scenes, '본 화면'),
+    audioInput: pick(inputs, '송출 소리'),
+  })
+  await vi.waitFor(() =>
+    expect(metric('sound0')).toMatchObject({ label: '소리 왼쪽', main: false }),
+  )
+  expect(metric('sound0')?.bar).toBeGreaterThan(0)
+  expect(metric('scene')).toMatchObject({ value: '대기 화면', sub: '대기 화면' })
+  fake.startStream()
+  await up('송출 중')
+  // 대기 화면에서는 소리가 없어도 알리지 않는다
+  fake.scenario = 'silent'
+  await vi.waitFor(() => expect(metric('sound0')).toMatchObject({ value: '-100 dB', main: true }))
+  clock.t += 61_000
+  expect(status().alerts).toEqual([])
+  fake.setScene('본 화면')
+  await vi.waitFor(() => expect(metric('scene')).toMatchObject({ sub: '본 화면' }))
+  clock.t += 59_000
+  expect(status().alerts).toEqual([])
+  clock.t += 1000
+  expect(status()).toMatchObject({ level: 'bad', alerts: [{ id: 'silence' }] })
+  fake.scenario = 'normal'
+  await vi.waitFor(() => expect(status().alerts).toEqual([]))
+})
+
+test('[OBS 켜기]: 이미 붙었으면 이미 됨, 못 켜면 이유를 알리고, 꺼져 있으면 설치 폴더에서 켠다', async () => {
+  const exe = 'C:\\가상\\obs-studio\\bin\\64bit\\obs64.exe'
+  const launched: string[][] = []
+  const pc = { present: true, running: false }
+  save({ exe })
+  make({
+    exists: (file) => pc.present && file === exe,
+    running: async (image) => pc.running && image === 'obs64.exe',
+    launch: (file, cwd) => launched.push([file, cwd]),
+  })
+  const journal: Omit<JournalItem, 'id'>[] = []
+  const hub = new Hub({ journal: (i) => journal.push(i), onChange: () => {} })
+  hub.add(broadcast)
+  const by: By = { name: '방송실 PC', role: 'admin', how: 'button' }
+  const press = (how: By['how'] = 'button') =>
+    hub.run('broadcast', 'obs.launch', {}, { ...by, how })
+  await up()
+  expect(await press()).toEqual({ ok: true, already: true, text: 'OBS가 이미 켜져 있습니다.' })
+  await fake.kill()
+  await vi.waitFor(() => expect(status().level).toBe('off'))
+  pc.present = false
+  expect(await press()).toMatchObject({
+    ok: false,
+    text: expect.stringContaining('OBS를 찾지 못했습니다'),
+  })
+  pc.present = true
+  pc.running = true
+  expect(await press()).toMatchObject({ ok: false, text: expect.stringContaining('켜져 있는데') })
+  pc.running = false
+  // 켜기만 하고 송출은 하지 않으므로 시간표가 자동으로 눌러도 된다
+  expect(await press('auto')).toMatchObject({ ok: true, text: expect.stringContaining('켰습니다') })
+  expect(launched).toEqual([[exe, 'C:\\가상\\obs-studio\\bin\\64bit']])
+  expect(journal.map((j) => [j.who, j.ok])).toEqual([
+    ['방송실 PC', true],
+    ['방송실 PC', false],
+    ['방송실 PC', false],
+    ['이음길', true],
+  ])
+  expect(journal[0].text).toBe('OBS 켜기: OBS가 이미 켜져 있습니다.')
+})

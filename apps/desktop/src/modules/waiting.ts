@@ -2,7 +2,6 @@
 import type { Module } from '../../../../packages/shared/module.ts'
 
 export const WAITING = [
-  { id: 'broadcast', name: '방송', detail: 'Phase 1–3에서 연결' },
   { id: 'subtitle', name: '자막', detail: 'Phase 4에서 연결' },
   { id: 'sorijigi', name: '음향 · 소리지기', detail: 'Phase 9에서 연결' },
   { id: 'bitgil', name: '조명 · 빛길', detail: 'Phase 10에서 연결' },
