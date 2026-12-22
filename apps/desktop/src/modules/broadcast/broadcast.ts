@@ -1,5 +1,5 @@
 // 방송 모듈: OBS 와 유튜브를 이음 규격의 상태로 내준다. 하는 일은 저마다 파일이 있고, 여기서는 모으기만 한다.
-// 시작·종료(Phase 3), 캡처·썸네일(Phase 4)이 이 모듈에 차례로 붙는다.
+// 시작·종료(Phase 3), 캡처(Phase 4)가 이 모듈에 차례로 붙는다.
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { statSync } from 'node:fs'
@@ -13,10 +13,12 @@ import type {
   Module,
   ModuleStatus,
 } from '../../../../../packages/shared/module.ts'
+import type { Db } from '../../db/db.ts'
 import { NO_LOG, scrub, type Log } from '../../log.ts'
 import type { Settings } from '../../settings.ts'
 import { toBar, toDb, Watch, type Channel } from './alerts.ts'
 import { linkObs, type ObsState } from './obs.ts'
+import { createPrepare } from './prepare.ts'
 import { createStreamKey } from './streamkey.ts'
 import { createYoutube } from './youtube.ts'
 
@@ -30,7 +32,10 @@ const LAUNCH: ActionInfo = { id: 'obs.launch', label: 'OBS 켜기', auto: true }
 const LAUNCH_WAIT_MS = 30_000
 
 type Options = {
+  db: Db
   settings: Settings
+  /** 넣어 둔 썸네일 그림을 두는 폴더 */
+  folder: string
   log?: Log
   now?: () => number
   /** 브라우저를 여는 법, 가상 유튜브의 주소 */
@@ -38,6 +43,7 @@ type Options = {
   /** 아래는 시험용 */
   retry?: (n: number) => number
   askMs?: number
+  replyMs?: number
   exists?: (file: string) => boolean
   running?: (image: string) => Promise<boolean>
   launch?: (exe: string, cwd: string) => Promise<void>
@@ -70,7 +76,7 @@ const isRunning = (image: string) =>
 export type BroadcastModule = ReturnType<typeof createBroadcast>
 
 export function createBroadcast(o: Options) {
-  const { settings, log = NO_LOG, now = Date.now } = o
+  const { db, settings, folder, log = NO_LOG, now = Date.now } = o
   // 이름이 .exe 로 끝나는 폴더도 있으므로 파일인지까지 본다
   const exists =
     o.exists ?? ((file: string) => statSync(file, { throwIfNoEntry: false })?.isFile() === true)
@@ -143,6 +149,17 @@ export function createBroadcast(o: Options) {
     youtube,
     ask: (type, data) => link.ask(type, data),
   })
+  const prepare = createPrepare({
+    db,
+    folder,
+    youtube,
+    streamId: streamKey.streamId,
+    streaming: () => link.seen.streaming,
+    log,
+    now,
+    change: () => tell(),
+    replyMs: o.replyMs,
+  })
 
   function soundMetrics(t: number, main: boolean): Metric[] {
     const input = conf.audioInput
@@ -178,7 +195,8 @@ export function createBroadcast(o: Options) {
     const waiting = showing(s, conf.waitingScene)
     // 본 화면을 정하지 않았으면 대기 화면이 아닌 장면을 본 화면으로 본다
     const main = conf.mainScene ? showing(s, conf.mainScene) : !!s.scene && !waiting
-    const alerts = watch.check(t, {
+    const today = prepare.status()
+    const seen = watch.check(t, {
       connected,
       badPassword: s.link === 'password',
       streaming: s.streaming,
@@ -186,12 +204,17 @@ export function createBroadcast(o: Options) {
       onMain: main,
       hasAudio: !!conf.audioInput,
     })
+    const alerts = [...seen, ...today.alerts]
     const worst: Level = alerts.some((a) => a.level === 'bad')
       ? 'bad'
       : alerts.length
         ? 'warn'
         : 'ok'
-    const rest = { alerts, actions: [LAUNCH], metrics: [youtube.metric()] }
+    const rest = {
+      alerts,
+      actions: [LAUNCH, ...today.actions],
+      metrics: [today.metric, youtube.metric()],
+    }
     if (s.link === 'password')
       return {
         ...rest,
@@ -201,7 +224,13 @@ export function createBroadcast(o: Options) {
         detail: '설정에서 확인해 주세요',
       }
     if (!connected && !s.streaming)
-      return { ...rest, level: 'off', headline: 'OBS 꺼짐', detail: 'OBS를 켜면 저절로 이어집니다' }
+      return {
+        ...rest,
+        // 꺼진 모듈의 경고는 첫 화면에 오르지 않는다. 방송 준비가 멈춘 것은 OBS 가 꺼져 있어도 알린다
+        level: alerts.length ? worst : 'off',
+        headline: 'OBS 꺼짐',
+        detail: 'OBS를 켜면 저절로 이어집니다',
+      }
     if (!connected)
       return {
         ...rest,
@@ -239,8 +268,7 @@ export function createBroadcast(o: Options) {
     }
   }
 
-  async function run(action: string): Promise<ActionResult> {
-    if (action !== LAUNCH.id) return no('모르는 동작입니다.')
+  async function launchObs(): Promise<ActionResult> {
     if (link.seen.link === 'on')
       return { ok: true, already: true, text: 'OBS가 이미 켜져 있습니다.' }
     // OBS 는 다 뜬 뒤에야 연결을 받는다. 기다리다 또 누른 사람에게 엉뚱한 곳을 보라고 하지 않는다
@@ -270,12 +298,14 @@ export function createBroadcast(o: Options) {
     info: { id: 'broadcast', name: '방송' },
     status,
     onChange: (f) => void (tell = f),
-    run,
+    run: (action, params, by) =>
+      action === LAUNCH.id ? launchObs() : prepare.run(action, params, by),
     preview: () => (link.seen.link === 'on' ? shot : undefined),
     close() {
       closed = true
       clearInterval(tick)
       link.close()
+      prepare.close()
       youtube.close()
     },
   }
@@ -283,6 +313,7 @@ export function createBroadcast(o: Options) {
     ...module,
     youtube,
     streamKey,
+    prepare,
     /** 설정 화면에서 고를 장면과 입력. 연결 전이면 null(오류가 아니라 상태라서 기록에 남기지 않는다) */
     choices(): ObsChoices | null {
       const s = link.seen

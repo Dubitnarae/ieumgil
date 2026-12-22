@@ -112,6 +112,34 @@ export const STEPS = {
 }
 export type StepId = keyof typeof STEPS
 export type StepResult = { state: 'done' | 'skipped' | 'failed'; text: string }
+/** 회차가 어디까지 왔는지 */
+export const RUN_STATES = {
+  planned: '예정',
+  preparing: '준비 중',
+  ready: '준비됨',
+  stopped: '멈춤',
+  live: '송출 중',
+  done: '마침',
+}
+/** 지금 다루는 회차. 오늘이 예배 날이면 오늘 것, 아니면 다음 예배 날 것이다 */
+export type RunView = {
+  /** '2026-12-27 sunday2' */
+  key: string
+  day: string
+  /** 예배 이름과 시작 시각 */
+  service: string
+  start: string
+  state: keyof typeof RUN_STATES
+  sermon: string
+  passage: string
+  steps: { id: StepId; state: StepResult['state'] | 'doing' | 'left'; text: string }[]
+  /** 이음길이 만든 유튜브 방송. privacy 는 readAt 때 유튜브에서 읽은 것이다 */
+  broadcast: { title: string; url: string; privacy: string; readAt: number } | null
+  /** 넣어 둔 썸네일 그림의 지문. 바뀌었을 때만 그림을 다시 받게. 없으면 빈 글 */
+  picture: string
+  /** 그 그림을 유튜브에 올렸는지 */
+  uploaded: boolean
+}
 
 /** 저장한 장면·입력을 OBS 목록에서 찾는다. 이름을 바꿔도 찾게 UUID 먼저, 다시 만든 것도 찾게 다음은 이름 */
 export const findRef = <T extends ObsRef>(list: T[], want: ObsRef | null | undefined) =>
@@ -150,6 +178,17 @@ export type Api = {
   makeStreamKey: (again: boolean) => string
   putStreamKey: () => string
   restoreStreamKey: () => string
+  /** 예배 종류를 읽고 바꾸는 것은 관리자만. 저장하면 새 값을 돌려준다 */
+  service: () => ServiceSettings
+  saveService: (input: ServiceSettings) => ServiceSettings
+  /** 가장 최근에 방송한 영상을 유튜브에서 읽어 온다. 저장은 하지 않는다 */
+  lastBroadcast: () => LastBroadcast
+  today: () => RunView
+  /** 지금 회차에 넣어 둔 썸네일 그림(data URL). 없으면 null */
+  thumbnail: () => string | null
+  /** 썸네일 그림(data URL, jpg·png, 2 MB 까지)을 넣어 둔다. 빈 글이면 뺀다. 보기 역할은 못 한다.
+   *  유튜브에 올리는 것은 방송 모듈의 동작 prepare 와 thumbnail 이다 */
+  setThumbnail: (image: string) => string
 }
 
 /** 서버 → 화면 */

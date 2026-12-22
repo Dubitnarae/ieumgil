@@ -93,11 +93,9 @@ export type Run = {
   at: number
 }
 
-/** 유튜브에 아무것도 만들지 않은 회차의 값 */
-export const nothing = () => ({
-  state: 'planned' as const,
+/** 유튜브에 만든 방송이 없을 때의 값 */
+export const noBroadcast = () => ({
   broadcastId: '',
-  channelId: '',
   madeAt: 0,
   attempt: undefined,
   streamId: '',
@@ -105,14 +103,16 @@ export const nothing = () => ({
   privacy: '' as const,
   seen: undefined,
   uploaded: '',
-  pressedAt: 0,
-  steps: {},
 })
 export const newRun = (service: string, day: string): Run => ({
   key: `${day} ${service}`,
   service,
   day,
-  ...nothing(),
+  state: 'planned',
+  channelId: '',
+  ...noBroadcast(),
+  pressedAt: 0,
+  steps: {},
   sermon: '',
   passage: '',
   preacher: '',
@@ -211,13 +211,10 @@ export function openRuns(db: Db, now: () => number) {
       if (changed.length) keep({ settings: next })
       return changed.map((k) => NAMES[k])
     },
-    /** 찾아 둔 재생목록의 ID. 이름을 바꿨거나 다른 채널이면 빈 글 */
-    playlist: (channelId: string) =>
-      kept.playlist?.name === kept.settings.playlist && kept.playlist.channelId === channelId
-        ? kept.playlist.id
-        : '',
-    setPlaylist: (id: string, channelId: string) =>
-      keep({ playlist: { id, name: kept.settings.playlist, channelId } }),
+    /** 찾아 둔 재생목록의 ID. 이름이나 채널이 다르면 빈 글 */
+    playlist: (name: string, channelId: string) =>
+      kept.playlist?.name === name && kept.playlist.channelId === channelId ? kept.playlist.id : '',
+    setPlaylist: (playlist: NonNullable<Kept['playlist']>) => keep({ playlist }),
 
     all: () => [...runs.values()],
     get: (day: string) => runs.get(`${day} ${kept.settings.id}`),

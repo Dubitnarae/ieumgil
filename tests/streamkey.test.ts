@@ -47,6 +47,8 @@ beforeEach(async () => {
   settings.saveObs({ ...OBS_DEFAULT, url: obs.url, password: PW })
   log = openLog(mkdtempSync(join(tmpdir(), 'ieumgil-log-')))
   broadcast = createBroadcast({
+    db,
+    folder: join(tmpdir(), 'ieumgil-thumbnails'),
     settings,
     log,
     retry: () => 50,
@@ -286,6 +288,8 @@ test('껐다 켜도 전용 키와 원래 설정을 기억한다', async () => {
   await streamKey.put()
   broadcast.close()
   broadcast = createBroadcast({
+    db,
+    folder: join(tmpdir(), 'ieumgil-thumbnails'),
     settings,
     retry: () => 50,
     youtube: { openUrl: (url) => fetch(url), endpoints: fakeGoogle(yt.url) },

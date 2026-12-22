@@ -43,7 +43,9 @@ else {
         open: (sealed) => safeStorage.decryptString(Buffer.from(sealed, 'base64')),
       })
       const broadcast = createBroadcast({
+        db,
         settings,
+        folder: join(app.getPath('userData'), 'thumbnails'),
         log,
         // 가상 유튜브는 사람이 계정을 고른 것처럼 바로 돌려보내므로 브라우저를 열지 않는다
         youtube: fake

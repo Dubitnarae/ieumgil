@@ -1,0 +1,667 @@
+// 방송 준비: 유튜브에 방송을 만들어 전용 키에 걸고, 재생목록에 넣고, 썸네일을 올린다. 썸네일 바꾸기와 지난 회차 정리도 여기서 한다.
+// 유튜브에 쓰는 것은 회차에 ID 를 적어 둔 방송에만 한다. 목록에서 본 다른 방송은 읽기만 한다(절대 규칙 5).
+// 단계가 끝날 때마다 저장하고, 이미 된 일은 유튜브에 물어보고 건너뛴다. 그래서 실패하거나 이음길이 꺼져도 다시 누르면
+// 이어서 하고, 방송은 하나만 생긴다.
+import {
+  PRIVACIES,
+  RUN_STATES,
+  STEPS,
+  type LastBroadcast,
+  type RunView,
+  type ServiceSettings,
+  type StepId,
+  type StepResult,
+} from '../../../../../packages/shared/api.ts'
+import type {
+  ActionInfo,
+  ActionResult,
+  Alert,
+  By,
+  Metric,
+  Param,
+  Params,
+} from '../../../../../packages/shared/module.ts'
+import { makeTitle, titleProblem } from '../../../../../packages/shared/title.ts'
+import type { Db } from '../../db/db.ts'
+import { scrub, type Log } from '../../log.ts'
+import { openPictures } from './pictures.ts'
+import {
+  dayOf,
+  kst,
+  newRun,
+  noBroadcast,
+  openRuns,
+  runDay,
+  type Attempt,
+  type Run,
+} from './runs.ts'
+import { YoutubeError, type Broadcast, type YoutubeApi } from './youtube-api.ts'
+import type { Youtube } from './youtube.ts'
+
+const MIN = 60_000
+/** Hub 는 20초까지만 기다린다. 그 전에 먼저 답하고 일은 끝까지 한다 */
+const REPLY_MS = 15_000
+/** 방금 만든 방송이 유튜브 목록에 나올 때까지 기다려 주는 시간 */
+const SHOW_MS = 30_000
+const ORDER = Object.keys(STEPS) as StepId[]
+/** 송출을 시작하기 전의 상태. 이때만 고치고 지운다 */
+const BEFORE = ['created', 'ready']
+const OVER = ['complete', 'revoked']
+const PARAMS: Param[] = [
+  { id: 'sermon', label: '설교 제목', type: 'text' },
+  // 토요일에 미리 준비할 때는 아직 모를 수 있다
+  { id: 'passage', label: '성경 본문', type: 'text', optional: true },
+]
+
+const NO_KEY = '이음길 전용 스트림 키가 없습니다. 설정 → 유튜브에서 먼저 만들어 주세요.'
+const NOT_YET =
+  '방금 만든 방송이 유튜브 목록에 아직 안 보일 수 있습니다. 30초 뒤에 다시 눌러 주세요.'
+const STARTED = '송출을 시작한 방송이라 제목은 스튜디오에서 바꿔 주세요.'
+const FINISHED =
+  '이 회차의 방송은 이미 끝났습니다. 시험 방송이었으면 스튜디오의 콘텐츠 → 라이브에서 지운 뒤 다시 눌러 주세요.'
+
+const no = (text: string): ActionResult => ({ ok: false, need: 'no', text })
+const done = (text = ''): StepResult => ({ state: 'done', text })
+const skipped = (text: string): StepResult => ({ state: 'skipped', text })
+/** '2026-12-27' → '12/27' */
+const short = (day: string) => day.slice(5).split('-').map(Number).join('/')
+
+/** 이음길이 만든 방송을 읽는다. 유튜브에 없으면 undefined 이고, 끊김처럼 못 읽은 것은 오류다 */
+const find = (api: YoutubeApi, id: string) =>
+  api.broadcast(id).catch((e: YoutubeError) => {
+    if (e.status === 404) return undefined
+    throw e
+  })
+/** 유튜브의 상태를 회차의 상태로 */
+const stateAt = ({ lifeCycleStatus: s }: Broadcast) =>
+  BEFORE.includes(s) ? 'planned' : OVER.includes(s) ? 'done' : 'live'
+
+type Options = {
+  db: Db
+  /** 넣어 둔 썸네일 그림을 두는 폴더 */
+  folder: string
+  youtube: Youtube
+  /** 전용 스트림의 ID. 쓸 수 있는 전용 키가 없으면 빈 글 */
+  streamId: () => string
+  /** OBS 가 송출 중인지 */
+  streaming: () => boolean
+  log: Log
+  now: () => number
+  /** 보이는 것이 바뀌었을 때 */
+  change: () => void
+  replyMs?: number
+}
+/** [방송 준비]를 한 번 누른 일. 로그인이나 설정이 도중에 바뀌어도 처음 값으로 끝까지 한다 */
+type Job = {
+  api: YoutubeApi
+  run: Run
+  service: ServiceSettings
+  /** 전용 스트림의 ID */
+  stream: string
+  title: string
+  /** 유튜브에 있는 예정 방송과 지금 방송 중인 것 */
+  all: Broadcast[]
+  /** 이 회차의 방송 */
+  mine?: Broadcast
+}
+type Action = Pick<ActionInfo, 'label' | 'params'> & {
+  /** 지금 할 수 없는 이유. 할 수 있으면 빈 글 */
+  blocked: () => string
+  confirm?: () => string
+  run: (params: Params) => Promise<ActionResult>
+  /** 오래 걸릴 때 먼저 하는 답 */
+  late: string
+}
+
+export function createPrepare(o: Options) {
+  const { youtube, streamId, streaming, log, now, change, replyMs = REPLY_MS } = o
+  const runs = openRuns(o.db, now)
+  const pictures = openPictures(o.folder)
+  /** 지금 하는 단계. 저장하지 않는다 */
+  let doing: { run: string; step: StepId } | undefined
+  let closed = false
+
+  const channelId = () => youtube.view().channel?.id ?? ''
+  /** 다른 채널에서 만든 방송이 적힌 회차. 지금 채널에서는 그 방송이 없는 것으로 본다 */
+  const foreign = (run: Run) => !!run.channelId && !!channelId() && run.channelId !== channelId()
+  /** 전용 키를 새로 만들어, 방송이 앞의 키에 걸려 있는 회차 */
+  const unbound = (run: Run) => run.state === 'ready' && !!streamId() && run.streamId !== streamId()
+
+  /** 지금 다루는 회차. 아직 아무것도 하지 않았으면 저장하지 않은 새 것이다 */
+  function current(): Run {
+    const service = runs.service()
+    const day = runDay(youtube.clock(), service, (d) => {
+      const run = runs.get(d)
+      // 답을 못 받은 만들기도 방송이 생겼을 수 있다
+      return !!run && !foreign(run) && !!(run.broadcastId || run.attempt)
+    })
+    return runs.get(day) ?? newRun(service.id, day)
+  }
+  function save(run: Run) {
+    // 끄는 중이면 여기서 멈춘다. 다시 켜서 누르면 저장해 둔 데서 이어진다
+    if (closed) throw new Error('이음길을 끄는 중입니다.')
+    runs.put(run)
+    change()
+  }
+  /** 날짜가 지났는데 송출한 적이 없는 방송 */
+  function past() {
+    const day = dayOf(youtube.clock())
+    return runs
+      .all()
+      .filter(
+        (r) =>
+          !!r.broadcastId &&
+          r.day < day &&
+          (r.state === 'planned' || r.state === 'ready') &&
+          !foreign(r),
+      )
+  }
+
+  // ── 방송 준비의 단계 ─────────────────────────────────────
+  /** 예정 시각. 유튜브는 지난 시각을 받지 않으므로, 지났거나 코앞이면(late) 지금부터 2분 뒤로 한다 */
+  function startAt({ run, service }: Job) {
+    const t = youtube.clock()
+    const planned = Date.parse(`${run.day}T${service.start}:00+09:00`)
+    return planned > t + MIN
+      ? { at: planned, late: false }
+      : { at: Math.ceil(t / 1000) * 1000 + 2 * MIN, late: true }
+  }
+
+  /** 같은 키에 걸린 방송이 무엇이고 어떻게 하면 되는지. 이음길은 고치거나 지우지 않는다 */
+  function clashText(found: Broadcast[]) {
+    const each = found.slice(0, 3).map((b) => {
+      const at = Date.parse(b.scheduledStartTime)
+      const when = at ? `${short(dayOf(at))} ${kst(at).slice(11, 16)}` : '시각 모름'
+      const run = runs.all().find((r) => r.broadcastId === b.id)
+      const live = !BEFORE.includes(b.lifeCycleStatus)
+      const what = `「${b.title}」(${when} ${live ? '시작, 지금 방송 중' : '예정'}, ${run ? '이음길이 만든 방송' : '사람이 만든 방송'})`
+      if (live) return `${what}: 스튜디오에서 그 방송을 끝낸 뒤 다시 눌러 주세요.`
+      if (run && past().includes(run)) return `${what}: [지난 회차 정리]를 누르면 지웁니다.`
+      return `${what}: 스튜디오의 콘텐츠 → 라이브에서 지우거나, 설정에서 [새 전용 키로 바꾸기]를 눌러 주세요.`
+    })
+    const more = found.length > 3 ? ` 그 밖에 ${found.length - 3}개가 더 있습니다.` : ''
+    return `같은 키에 다른 방송이 걸려 있습니다. ${each.join(' ')}${more}`
+  }
+
+  /** 유튜브에서 읽은 제목과 공개 범위를 회차에 적는다 */
+  function look(run: Run, b: Broadcast) {
+    run.title = b.title
+    run.seen = { privacy: b.privacyStatus, at: now() }
+  }
+  /** 이 방송을 회차의 것으로 적는다. 여기 적힌 방송만 이음길이 만든 것이다 */
+  function own(run: Run, b: Broadcast, privacy: Run['privacy']) {
+    look(run, b)
+    run.broadcastId = b.id
+    run.madeAt = youtube.clock()
+    run.attempt = undefined
+    run.privacy = privacy
+    save(run)
+  }
+
+  /** 만들기를 불렀는데 답을 못 받았던 방송을 2단계에서 읽은 목록에서 찾는다. 없는 것이 확실하면 undefined */
+  function lost({ run, all }: Job, a: Attempt) {
+    const owned = new Set(runs.all().map((r) => r.broadcastId))
+    const found = all.filter(
+      (b) =>
+        b.title === a.title &&
+        Date.parse(b.scheduledStartTime) === a.start &&
+        // 사람이 미리 만들어 둔 것은 이어받지 않는다. 1분은 유튜브가 시각을 초까지만 적는 것까지 넉넉히 본 것이다
+        Date.parse(b.publishedAt) >= a.at - MIN &&
+        !owned.has(b.id) &&
+        // 답을 못 받은 방송은 아직 키에 걸지 못했다
+        !b.boundStreamId,
+    )
+    if (found.length > 1)
+      throw new Error(
+        '제목과 시각이 같은 방송이 유튜브에 둘 이상 있습니다. 스튜디오의 콘텐츠 → 라이브에서 하나만 남기고 다시 눌러 주세요.',
+      )
+    if (found.length) return found[0]
+    if (youtube.clock() - a.at < SHOW_MS) throw new Error(NOT_YET)
+    run.attempt = undefined
+    save(run)
+    return undefined
+  }
+
+  async function insert(j: Job) {
+    const { api, run, service, title } = j
+    const start = startAt(j).at
+    const { privacy } = service
+    // 부르기 전에 저장한다. 저장하지 못하면 만들지 않는다
+    run.attempt = { at: youtube.clock(), title, start, privacy }
+    save(run)
+    let made: Broadcast
+    try {
+      made = await api.insertBroadcast({
+        title,
+        scheduledStartTime: kst(start),
+        description: service.description,
+        categoryId: service.category,
+        privacyStatus: privacy,
+      })
+    } catch (e) {
+      // 확실히 안 만들어졌을 때만 잊는다. 모르면 두었다가 다음에 누를 때 유튜브에서 먼저 찾는다
+      if (e instanceof YoutubeError && !e.maybe) {
+        run.attempt = undefined
+        save(run)
+      }
+      throw e
+    }
+    own(run, made, privacy)
+    return made
+  }
+
+  /** 만들어 둔 방송을 지금 값에 맞춘다. 송출을 시작하기 전에만 부른다. 한 일을 글로 돌려준다 */
+  async function edit(j: Job, b: Broadcast) {
+    const { api, run, service, title } = j
+    const said: string[] = []
+    const start = startAt(j)
+    if (b.title !== title || (!start.late && Date.parse(b.scheduledStartTime) !== start.at)) {
+      // 사람이 스튜디오에서 적은 설명과 분류가 지워지지 않게 방금 읽은 것을 함께 보낸다
+      await api.editBroadcast(b.id, {
+        title,
+        scheduledStartTime: kst(start.at),
+        description: b.description,
+        categoryId: b.categoryId,
+        scheduledEndTime: b.scheduledEndTime,
+      })
+      run.title = title
+      said.push('제목과 시각을 고쳤습니다')
+    }
+    // 설정을 바꿨을 때만 고친다. 스튜디오에서 사람이 바꾼 공개 범위는 그대로 둔다
+    if (service.privacy !== run.privacy) {
+      if (b.privacyStatus !== service.privacy) {
+        await api.setPrivacy(b.id, service.privacy)
+        run.seen = { privacy: service.privacy, at: now() }
+        said.push(`공개 범위를 「${PRIVACIES[service.privacy]}」로 바꿨습니다`)
+      }
+      run.privacy = service.privacy
+    }
+    return said
+  }
+
+  async function playlistOf({ api, service, run }: Job) {
+    const { items } = await api.playlists()
+    const same = items.filter((p) => p.title === service.playlist)
+    // 재생목록은 만들지 않는다. 채널에 새 목록이 생기는 것은 사람이 정할 일이다
+    if (!same.length)
+      throw new Error(
+        `재생목록 '${service.playlist}'을(를) 찾지 못했습니다. 유튜브에서 만들거나 설정 → 예배 종류에서 이름을 맞춰 주세요.`,
+      )
+    if (same.length > 1)
+      throw new Error(
+        `이름이 '${service.playlist}'인 재생목록이 둘 이상입니다. 유튜브에서 하나만 남기거나 이름을 바꿔 주세요.`,
+      )
+    const [{ id, title: name }] = same
+    runs.setPlaylist({ id, name, channelId: run.channelId })
+    return id
+  }
+
+  /** 넣어 둔 그림을 올린다. 이미 올린 그림이면 false */
+  async function upload(api: YoutubeApi, run: Run) {
+    const { data, type, sha } = pictures.read(run.thumbnail!)
+    if (run.uploaded === sha) return false
+    await api.setThumbnail(run.broadcastId, type, data)
+    run.uploaded = sha
+    save(run)
+    return true
+  }
+
+  const todo: Record<StepId, (j: Job) => Promise<StepResult>> = {
+    async key({ api, stream }) {
+      if (!(await api.stream(stream)))
+        throw new YoutubeError('liveStreams.list', 404, 'liveStreamNotFound')
+      return done()
+    },
+    async clash(j) {
+      const lists = [await j.api.broadcasts('upcoming'), await j.api.broadcasts('active')]
+      if (lists.some((l) => l.more))
+        throw new Error(
+          '예약 방송이 너무 많아 같은 키의 방송이 있는지 다 보지 못했습니다. 스튜디오의 콘텐츠 → 라이브에서 안 쓰는 것을 지워 주세요.',
+        )
+      // 두 목록을 읽는 사이에 켜진 방송은 양쪽에 다 있다
+      j.all = [...new Map(lists.flatMap((l) => l.items).map((b) => [b.id, b])).values()]
+      const found = j.all.filter((b) => b.boundStreamId === j.stream && b.id !== j.run.broadcastId)
+      if (found.length) throw new Error(clashText(found))
+      return done('없습니다')
+    },
+    async make(j) {
+      const { api, run, service } = j
+      const said: string[] = []
+      if (run.broadcastId) {
+        j.mine = await find(api, run.broadcastId)
+        if (!j.mine) {
+          // 방금 만든 것은 아직 안 보일 수 있다. 지워진 줄 알고 또 만들면 방송이 둘이 된다
+          if (youtube.clock() - run.madeAt < SHOW_MS) throw new Error(NOT_YET)
+          log.add('prepare-gone', { run: run.key })
+          Object.assign(run, noBroadcast(), { state: 'planned' })
+          save(run)
+          said.push('유튜브에서 지워진 방송이라 새로 만들었습니다')
+        }
+      } else if (run.attempt) {
+        const { privacy } = run.attempt
+        j.mine = lost(j, run.attempt)
+        if (j.mine) {
+          own(run, j.mine, privacy)
+          said.push('앞서 답을 받지 못한 방송을 찾아 이어받았습니다')
+        }
+      }
+      if (j.mine) {
+        run.state = stateAt(j.mine)
+        look(run, j.mine)
+        if (run.state === 'done') throw new Error(FINISHED)
+        if (run.state === 'live') return skipped(STARTED)
+        said.push(...(await edit(j, j.mine)))
+        if (!said.length) said.push('이미 만들어 두었습니다')
+      } else {
+        j.mine = await insert(j)
+        if (!said.length) said.push('새로 만들었습니다')
+      }
+      if (service.category && j.mine.categoryId !== service.category)
+        said.push('카테고리는 스튜디오에서 확인해 주세요')
+      return done(said.join('. '))
+    },
+    async bind({ api, run, stream, mine }) {
+      if (run.state === 'live') return skipped('송출을 시작한 방송이라 그대로 둡니다')
+      const already = mine!.boundStreamId === stream
+      if (!already) await api.bindBroadcast(run.broadcastId, stream)
+      run.streamId = stream
+      return done(already ? '이미 연결되어 있습니다' : '연결했습니다')
+    },
+    async playlist(j) {
+      const { api, run, service } = j
+      const add = async (id: string) => {
+        if (await api.inPlaylist(id, run.broadcastId)) return done('이미 들어 있습니다')
+        await api.addToPlaylist(id, run.broadcastId)
+        return done(`'${service.playlist}'에 넣었습니다`)
+      }
+      const known = runs.playlist(service.playlist, run.channelId)
+      if (known)
+        try {
+          return await add(known)
+        } catch (e) {
+          // 찾아 둔 재생목록을 지우고 새로 만들었으면 이름으로 다시 찾는다
+          if ((e as YoutubeError).reason !== 'playlistNotFound') throw e
+        }
+      return add(await playlistOf(j))
+    },
+    async thumbnail({ api, run }) {
+      if (!run.thumbnail) return skipped('넣어 둔 그림이 없습니다')
+      return done((await upload(api, run)) ? '올렸습니다' : '이미 올린 그림입니다')
+    },
+    address: async () => done('아래에서 복사할 수 있습니다'),
+  }
+
+  async function prepare({ sermon = '', passage = '' }: Params): Promise<ActionResult> {
+    const service = runs.service()
+    const run = current()
+    const title = makeTitle(sermon, run.day, service.name)
+    const wrong = titleProblem(title)
+    if (wrong) return no(wrong)
+    const j: Job = { api: youtube.api(), run, service, stream: streamId(), title, all: [] }
+    if (foreign(run)) Object.assign(run, noBroadcast(), { state: 'planned' })
+    // 끝까지 가야 준비됨이다. 송출 중과 마침은 유튜브에서 다시 읽을 때까지 그대로 둔다
+    if (run.state === 'ready' || run.state === 'removed') run.state = 'planned'
+    run.channelId = channelId()
+    run.pressedAt = now()
+    run.steps = {}
+    run.sermon = sermon.trim()
+    run.passage = passage.trim()
+    run.preacher = service.preacher
+    let step = ORDER[0]
+    try {
+      for (step of ORDER) {
+        doing = { run: run.key, step }
+        save(run)
+        run.steps[step] = await todo[step](j)
+      }
+      if (run.state === 'planned') run.state = 'ready'
+      save(run)
+    } catch (e) {
+      const why = (e as Error).message
+      log.add('prepare-fail', { run: run.key, step, why: scrub(why) })
+      run.steps[step] = { state: 'failed', text: why }
+      save(run)
+      return no(`「${STEPS[step]}」에서 멈췄습니다. ${why}`)
+    } finally {
+      doing = undefined
+    }
+    log.add('prepare', { run: run.key, state: run.state })
+    if (run.state === 'live')
+      return j.mine!.title === title
+        ? { ok: true, already: true, text: '이미 송출을 시작한 방송입니다.' }
+        : no(STARTED)
+    const only = run.seen?.privacy === 'private' ? ' 비공개라 다른 사람은 볼 수 없습니다.' : ''
+    return { ok: true, text: `방송을 준비했습니다: ${title}.${only}` }
+  }
+
+  // ── 썸네일, 정리 ─────────────────────────────────────────
+  async function thumbnail(): Promise<ActionResult> {
+    return (await upload(youtube.api(), current()))
+      ? { ok: true, text: '썸네일을 올렸습니다.' }
+      : { ok: true, already: true, text: '이미 올린 그림입니다.' }
+  }
+
+  async function cleanup(): Promise<ActionResult> {
+    const api = youtube.api()
+    const removed: string[] = []
+    const kept: string[] = []
+    const report = () => {
+      const some = (list: string[], what: string) =>
+        list.length ? `${what}: ${list.join(', ')}. ` : ''
+      return (
+        some(removed, `지난 방송 ${removed.length}개를 지웠습니다`) +
+        some(kept, `송출한 방송 ${kept.length}개는 그대로 두었습니다`)
+      )
+    }
+    try {
+      for (const run of past()) {
+        const b = await find(api, run.broadcastId)
+        // PC 시계가 크게 틀렸으면 유튜브의 답을 하나 받은 지금에야 날짜를 바로 안다. 앞으로 할 방송은 지우지 않는다
+        if (run.day >= dayOf(youtube.clock())) continue
+        if (b && (!BEFORE.includes(b.lifeCycleStatus) || b.actualStartTime)) {
+          // 다시보기 영상이다. 송출한 회차로 적어 다음부터 묻지 않는다
+          run.state = stateAt(b) === 'live' ? 'live' : 'done'
+          save(run)
+          kept.push(b.title)
+          continue
+        }
+        if (b) await api.deleteBroadcast(b.id)
+        Object.assign(run, noBroadcast(), { state: 'removed' })
+        save(run)
+        if (b) removed.push(`${b.title}(${short(run.day)})`)
+      }
+    } catch (e) {
+      return no(`${report()}${(e as Error).message}`)
+    } finally {
+      log.add('cleanup', { removed: removed.length, kept: kept.length })
+    }
+    return { ok: true, text: report().trim() || '유튜브에서 이미 지워져 있어 할 일이 없었습니다.' }
+  }
+
+  // ── 이음 규격으로 내주기 ─────────────────────────────────
+  // 셋 다 유튜브 채널에 무언가를 만들거나 바꾸므로 사람이 눌러야 한다(auto: false)
+  const actions: Record<string, Action> = {
+    prepare: {
+      label: '방송 준비',
+      params: PARAMS,
+      blocked: () =>
+        youtube.trouble() ||
+        (streamId() ? '' : NO_KEY) ||
+        (streaming() ? '송출 중에는 방송 준비를 할 수 없습니다.' : '') ||
+        youtube.busy(),
+      run: prepare,
+      late: '방송을 준비하는 중입니다. 아래 단계에서 확인해 주세요.',
+    },
+    thumbnail: {
+      label: '썸네일 올리기',
+      blocked() {
+        const run = current()
+        return (
+          youtube.trouble() ||
+          (run.broadcastId && !foreign(run) ? '' : '먼저 [방송 준비]를 눌러 주세요.') ||
+          (run.thumbnail ? '' : '올릴 그림이 없습니다. 먼저 그림을 넣어 주세요.') ||
+          youtube.busy()
+        )
+      },
+      run: thumbnail,
+      late: '썸네일을 올리는 중입니다. 잠시 뒤 유튜브에서 확인해 주세요.',
+    },
+    cleanup: {
+      label: '지난 회차 정리',
+      blocked: () =>
+        (past().length ? '' : '지울 지난 방송이 없습니다.') ||
+        youtube.trouble() ||
+        (streaming() ? '송출 중에는 정리할 수 없습니다. 송출이 끝난 뒤 눌러 주세요.' : '') ||
+        youtube.busy(),
+      confirm: () =>
+        [
+          `지난 예약 방송 ${past().length}개를 유튜브에서 지웁니다. 이음길이 만들고 한 번도 송출하지 않은 것만 지웁니다. 송출한 것은 유튜브에서 다시 확인해 그대로 둡니다.`,
+          ...past().map((r) => `· ${r.title}`),
+        ].join('\n'),
+      run: cleanup,
+      late: '지난 방송을 지우는 중입니다. 잠시 뒤 다시 확인해 주세요.',
+    },
+  }
+
+  async function run(id: string, params: Params, by: By): Promise<ActionResult> {
+    if (!Object.hasOwn(actions, id)) return no('모르는 동작입니다.')
+    const action = actions[id]
+    // 유튜브에서 지우는 일이라 봉사자에게는 맡기지 않는다(PLAN 「휴대폰·태블릿과 권한」)
+    if (id === 'cleanup' && by.role !== 'admin')
+      return no('지난 회차 정리는 관리자만 할 수 있습니다.')
+    const why = action.blocked()
+    if (why) return no(why)
+    const job = youtube.alone(action.label, () => action.run(params))
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<ActionResult>((answer) => {
+      timer = setTimeout(() => answer({ ok: true, text: action.late }), replyMs)
+    })
+    try {
+      return await Promise.race([job, late])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  function stateOf(run: Run): RunView['state'] {
+    if (doing?.run === run.key) return 'preparing'
+    if (foreign(run) || run.state === 'removed') return 'planned'
+    // 누른 뒤 끝까지 가지 못했다. 도중에 이음길이 꺼진 것도 여기 들어온다
+    if (run.state === 'planned') return run.pressedAt ? 'stopped' : 'planned'
+    return unbound(run) ? 'stopped' : run.state
+  }
+  function stepsOf(run: Run): RunView['steps'] {
+    return ORDER.map((id) => {
+      if (doing?.run === run.key && doing.step === id) return { id, state: 'doing', text: '' }
+      if (id === 'bind' && unbound(run))
+        return { id, state: 'failed', text: '전용 키가 바뀌어 다시 연결해야 합니다.' }
+      return { id, ...(run.steps[id] ?? { state: 'left', text: '' }) }
+    })
+  }
+
+  return {
+    /** 방송 모듈의 상태에 더할 것. 1초에 10번까지 불리므로 DB 와 파일을 읽지 않는다 */
+    status(): { alerts: Alert[]; actions: ActionInfo[]; metric: Metric } {
+      const r = current()
+      const state = stateOf(r)
+      const { name, start } = runs.service()
+      const alerts: Alert[] = []
+      if (state === 'stopped') {
+        const step = stepsOf(r).find((s) => s.state === 'failed' || s.state === 'left')
+        alerts.push({
+          id: 'prepare-failed',
+          level: 'warn',
+          text: `방송 준비가 ${step ? `「${STEPS[step.id]}」에서 ` : ''}멈췄습니다. [방송 준비]를 다시 눌러 주세요.`,
+          at: r.pressedAt,
+        })
+      }
+      return {
+        alerts,
+        actions: Object.entries(actions).map(([id, a]) => {
+          const blocked = a.blocked()
+          return {
+            id,
+            label: a.label,
+            auto: false,
+            params: a.params,
+            ...(blocked ? { blocked } : { confirm: a.confirm?.() }),
+          }
+        }),
+        metric: {
+          id: 'today',
+          label: '오늘 방송',
+          value: RUN_STATES[state],
+          sub: `${short(r.day)} ${start} ${name}`,
+        },
+      }
+    },
+    run,
+
+    /** 기록에 적을 회차. 준비를 시작했거나 오늘이 그 예배 날일 때만 적어, 평일에 해 본 것이 다음 주일 요약에 섞이지 않게 한다 */
+    runKey() {
+      const r = current()
+      return r.pressedAt || r.day === dayOf(youtube.clock()) ? r.key : ''
+    },
+    today(): RunView {
+      const saved = current()
+      const r = foreign(saved) ? { ...saved, ...noBroadcast(), steps: {} } : saved
+      const { name, start } = runs.service()
+      return {
+        key: r.key,
+        day: r.day,
+        service: name,
+        start,
+        state: stateOf(saved),
+        sermon: r.sermon,
+        passage: r.passage,
+        steps: stepsOf(r),
+        broadcast: r.broadcastId
+          ? {
+              title: r.title,
+              url: `https://www.youtube.com/watch?v=${r.broadcastId}`,
+              privacy: r.seen?.privacy ?? '',
+              readAt: r.seen?.at ?? 0,
+            }
+          : null,
+        picture: r.thumbnail?.sha ?? '',
+        uploaded: !!r.thumbnail && r.uploaded === r.thumbnail.sha,
+      }
+    },
+
+    picture(): string | null {
+      const { thumbnail: kept } = current()
+      if (!kept) return null
+      const { data, type } = pictures.read(kept)
+      return `data:${type};base64,${data.toString('base64')}`
+    },
+    /** 그림을 지금 회차에 넣어 둔다. 빈 글이면 뺀다. 어느 회차에 넣었는지 돌려준다 */
+    putPicture(raw: unknown) {
+      const r = current()
+      const was = r.thumbnail
+      r.thumbnail = raw === '' ? undefined : pictures.put(r.key, raw)
+      save(r)
+      if (was && was.file !== r.thumbnail?.file) pictures.remove(was)
+      return r.key
+    },
+
+    service: runs.service,
+    saveService(raw: unknown) {
+      const changed = runs.saveService(raw)
+      change()
+      return changed
+    },
+    /** 실제로 가장 늦게 시작한 방송. 목록의 차례는 문서에 없어 스스로 고른다 */
+    async lastBroadcast(): Promise<LastBroadcast> {
+      const api = youtube.api()
+      const { items } = await api.broadcasts('completed')
+      const at = (b: Broadcast) => Date.parse(b.actualStartTime) || 0
+      const [last] = items.filter(at).toSorted((a, b) => at(b) - at(a))
+      const video = last && (await api.video(last.id))
+      if (!video) throw new Error('유튜브에서 지난 방송을 찾지 못했습니다.')
+      return { title: video.title, category: video.categoryId, description: video.description }
+    },
+    close() {
+      closed = true
+    },
+  }
+}

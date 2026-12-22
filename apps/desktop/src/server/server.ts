@@ -80,18 +80,22 @@ export async function startServer(o: Options) {
   const journal = (item: Omit<JournalItem, 'id'>) =>
     broadcast({ t: 'journal', item: db.addJournal(item) })
 
-  /** 설정을 바꾼 기록 */
-  const noteSetting = (me: Me, text: string) =>
+  /** 동작(Hub.run) 말고 사람이 바꾼 것의 기록. service 는 어느 회차의 일인지 */
+  const addNote = (me: Me, text: string, service = '') =>
     journal({
       at: Date.now(),
-      service: '',
+      service,
       kind: 'note',
       module: 'broadcast',
       who: me.name,
       how: '',
-      text: `설정: ${text}`,
+      text,
       ok: true,
     })
+  const noteSetting = (me: Me, text: string) => addNote(me, `설정: ${text}`)
+  function adminOnly(me: Me) {
+    if (me.role !== 'admin') throw new Error(ADMIN_ONLY)
+  }
   function onAir() {
     if (!o.broadcast) throw new Error('방송 모듈이 없습니다.')
     return o.broadcast
@@ -99,7 +103,7 @@ export async function startServer(o: Options) {
   /** 유튜브 연결과 스트림 키는 방송실 PC 의 관리자만 바꾼다. 휴대폰은 암호화되지 않은 Wi-Fi 로 붙고(Phase 6),
    *  로그인 창도 이 PC 의 브라우저에 뜬다 */
   async function setUp(me: Me, job: (b: BroadcastModule) => Done | Promise<Done>) {
-    if (me.role !== 'admin') throw new Error(ADMIN_ONLY)
+    adminOnly(me)
     if (!me.local) throw new Error('유튜브와 스트림 키는 방송실 PC에서만 바꿀 수 있습니다.')
     const { text, note } = await job(onAir())
     if (note) noteSetting(me, note)
@@ -107,7 +111,11 @@ export async function startServer(o: Options) {
   }
 
   let changed = false
-  const hub = new Hub({ journal, onChange: () => void (changed = true) })
+  const hub = new Hub({
+    journal,
+    onChange: () => void (changed = true),
+    service: () => o.broadcast?.prepare.runKey() ?? '',
+  })
   for (const m of o.modules) hub.add(m)
 
   const board = (): Board => {
@@ -163,7 +171,7 @@ export async function startServer(o: Options) {
     settings: () => settings.view(),
     saveObs(me, input) {
       const raw = (input && typeof input === 'object' ? input : {}) as Partial<ObsInput>
-      if (me.role !== 'admin') throw new Error(ADMIN_ONLY)
+      adminOnly(me)
       // 휴대폰은 암호화되지 않은 Wi-Fi 로 붙으므로(Phase 6) 비밀값, 실행할 프로그램, 그리고 저장된 비밀번호를
       // 보낼 곳(주소)은 이 PC 에서만 바꾼다. 주소를 바꿀 수 있으면 비밀번호를 아무 곳에나 보내게 만들 수 있다
       const was = settings.obs()
@@ -185,6 +193,29 @@ export async function startServer(o: Options) {
     makeStreamKey: (me, again) => setUp(me, (b) => b.streamKey.make(again === true)),
     putStreamKey: (me) => setUp(me, (b) => b.streamKey.put()),
     restoreStreamKey: (me) => setUp(me, (b) => b.streamKey.restore()),
+    service(me) {
+      adminOnly(me)
+      return onAir().prepare.service()
+    },
+    saveService(me, input) {
+      adminOnly(me)
+      const { prepare } = onAir()
+      const names = prepare.saveService(input)
+      if (names.length) noteSetting(me, `예배 종류 ${names.join(', ')}을(를) 바꿨습니다`)
+      return prepare.service()
+    },
+    lastBroadcast(me) {
+      adminOnly(me)
+      return onAir().prepare.lastBroadcast()
+    },
+    today: () => onAir().prepare.today(),
+    thumbnail: () => onAir().prepare.picture(),
+    setThumbnail(me, image) {
+      if (me.role === 'viewer') throw new Error('보기만 할 수 있는 역할입니다.')
+      const done = image === '' ? '뺐습니다' : '넣었습니다'
+      addNote(me, `썸네일 그림을 ${done}`, onAir().prepare.putPicture(image))
+      return `썸네일 그림을 ${done}.`
+    },
   }
 
   wss.on('connection', (ws) => {

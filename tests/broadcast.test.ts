@@ -42,7 +42,14 @@ afterEach(async () => {
 const save = (patch: Partial<ObsInput>) =>
   settings.saveObs({ ...OBS_DEFAULT, ...settings.obs(), url: fake.url, ...patch })
 function make(more: Partial<Parameters<typeof createBroadcast>[0]> = {}) {
-  broadcast = createBroadcast({ settings, retry: () => 50, now: () => clock.t, ...more })
+  broadcast = createBroadcast({
+    db,
+    settings,
+    folder: join(tmpdir(), 'ieumgil-thumbnails'),
+    retry: () => 50,
+    now: () => clock.t,
+    ...more,
+  })
   closers.push(() => broadcast.close())
   return broadcast
 }

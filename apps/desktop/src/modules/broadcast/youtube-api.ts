@@ -1,6 +1,7 @@
 // 유튜브 API 부르기: 토큰을 붙이고, 시간을 정해 기다리고, 오류를 쉬운 말로 바꾸고, 답은 모양을 확인한 것만 내준다.
 // 기록에는 요청 이름과 상태, 이유 이름만 남긴다. 주소·머리글·본문에는 토큰과 스트림 키가 들어 있다.
 // 고치고 지우는 도우미는 받은 ID 를 그대로 믿는다. 이음길이 만든 것(DB 에 ID 가 있는 것)인지는 부르는 쪽이 먼저 확인한다.
+import type { Privacy } from '../../../../../packages/shared/api.ts'
 import type { Log } from '../../log.ts'
 
 export const EXPIRED = '유튜브 로그인이 풀렸습니다. 설정에서 다시 로그인해 주세요.'
@@ -43,7 +44,7 @@ const EASY: Record<string, string> = {
   invalidTitle: TITLE,
   invalidDescription: '설명은 5,000자까지이고 < 와 > 는 쓸 수 없습니다.',
   invalidCategoryId:
-    '유튜브가 지난 방송의 카테고리를 받지 않습니다. 카테고리를 비우고 다시 해 주세요.',
+    '유튜브가 이 카테고리를 받지 않습니다. 설정 → 예배 종류에서 카테고리를 비우고 다시 해 주세요.',
   scheduledStartTimeRequired: WHEN,
   invalidScheduledStartTime: WHEN,
   MODIFICATION_NOT_ALLOWED: '지금은 이 방송을 고칠 수 없습니다. 이미 시작했거나 끝난 방송입니다.',
@@ -54,7 +55,7 @@ const EASY: Record<string, string> = {
   liveBroadcastBindingNotAllowed: '이미 시작했거나 끝난 방송에는 스트림 키를 연결할 수 없습니다.',
   liveBroadcastDeletionNotAllowed: '송출 중인 방송은 지울 수 없습니다.',
   playlistNotFound:
-    '유튜브에서 재생목록을 찾지 못했습니다. 예배 설정에서 재생목록을 확인해 주세요.',
+    '유튜브에서 재생목록을 찾지 못했습니다. 설정 → 예배 종류에서 재생목록 이름을 확인해 주세요.',
   playlistItemsNotAccessible:
     '이 재생목록에는 넣을 수 없습니다. 채널 주인의 재생목록인지 확인해 주세요.',
   playlistContainsMaximumNumberOfVideos: '재생목록이 가득 차 더 넣을 수 없습니다.',
@@ -99,7 +100,6 @@ export const word = (v: unknown) => (typeof v === 'string' && /^[A-Za-z_]{1,60}$
 
 /** 끝까지 못 읽었으면 more 가 true 다. 이때는 목록에 없다고 해서 정말 없는 것이 아니다 */
 export type Page<T> = { items: T[]; more: boolean }
-export type Privacy = 'public' | 'unlisted' | 'private'
 export type Stream = { id: string; title: string; key: string }
 export type Playlist = { id: string; title: string }
 export type Video = { id: string; title: string; description: string; categoryId: string }

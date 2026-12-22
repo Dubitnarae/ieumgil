@@ -119,11 +119,10 @@ test('예배 종류는 하나라도 틀리면 쉬운 말로 거절하고 아무�
 
 test('찾아 둔 재생목록은 이름이나 채널이 바뀌면 잊고, 회차는 껐다 켜도 그대로다', () => {
   const { db, runs } = open()
-  runs.setPlaylist('fake-list', 'UC-가상')
-  expect(open(db).runs.playlist('UC-가상')).toBe('fake-list')
-  expect(runs.playlist('UC-다른')).toBe('')
-  runs.saveService({ ...SUNDAY2, playlist: '다른 목록' })
-  expect(runs.playlist('UC-가상')).toBe('')
+  runs.setPlaylist({ id: 'fake-list', name: '2부주일예배', channelId: 'UC-가상' })
+  expect(open(db).runs.playlist('2부주일예배', 'UC-가상')).toBe('fake-list')
+  expect(runs.playlist('2부주일예배', 'UC-다른')).toBe('')
+  expect(runs.playlist('다른 목록', 'UC-가상')).toBe('')
 
   const run = newRun('sunday2', '2026-12-27')
   runs.put(Object.assign(run, { broadcastId: 'fake-1', sermon: '가상 설교', state: 'ready' }))

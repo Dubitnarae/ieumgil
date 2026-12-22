@@ -187,11 +187,12 @@ export function createYoutube(o: Options) {
         // 겹친 요청이 이미 새로 받았으면 그것을 쓴다. 새로 받는 중이면 라이브러리가 하나로 합친다
         if (stale && c.credentials.access_token === stale)
           c.setCredentials({ refresh_token: c.credentials.refresh_token })
-        try {
-          return (await c.getAccessToken()).token ?? ''
-        } catch (e) {
+        const got = await c.getAccessToken().catch((e) => {
           throw tokenError(e)
-        }
+        })
+        // 끈 뒤에는 요청을 더 보내지 않는다. 방송 준비가 도는 중이었으면 여기서 멈추고, 다시 켜서 누르면 이어진다
+        if (closed) throw new Error('이음길을 끄는 중입니다.')
+        return got.token ?? ''
       },
     })
 
@@ -309,6 +310,7 @@ export function createYoutube(o: Options) {
   function stopLogin(why: string) {
     session?.stop.abort(new Error(why))
   }
+  const busy = () => doing && `「${doing}」을(를) 하는 중입니다. 끝난 뒤 다시 눌러 주세요.`
 
   return {
     view: (): YoutubeView => ({
@@ -420,14 +422,18 @@ export function createYoutube(o: Options) {
     },
     /** 유튜브 기준 지금 시각. 마지막 답의 시각으로 PC 시계가 틀린 만큼 고친다 */
     clock: () => now() + skew,
+    /** alone 이 하고 있는 일이 있으면 그것을 알리는 글. 없으면 빈 글 */
+    busy,
     /** 유튜브나 OBS 에 무언가를 만들고 바꾸는 일은 한 번에 하나만. 두 번 눌러도 방송이나 키가 둘 생기지 않게 */
     async alone<T>(name: string, job: () => Promise<T>): Promise<T> {
-      if (doing) throw new Error(`「${doing}」을(를) 하는 중입니다. 끝난 뒤 다시 눌러 주세요.`)
+      if (doing) throw new Error(busy())
       doing = name
+      change()
       try {
         return await job()
       } finally {
         doing = ''
+        change()
       }
     },
 
