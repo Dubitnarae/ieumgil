@@ -1,0 +1,107 @@
+// 설정 읽기·쓰기. db 의 settings 표에 이름과 JSON 으로 둔다.
+// 비밀값은 잠가서(safeStorage) 'secret.' 으로 시작하는 이름에 두고, 화면으로는 넣어 두었는지만 보낸다.
+import type { ObsInput, ObsRef, ObsSettings, SettingsView } from '../../../packages/shared/api.ts'
+import type { Db } from './db/db.ts'
+
+/** 비밀값을 저장할 때 잠그고 쓸 때 푼다(Electron safeStorage) */
+export type Secret = { seal: (text: string) => string; open: (sealed: string) => string }
+
+const OBS = 'obs'
+const OBS_PASSWORD = 'secret.obs.password'
+export const OBS_DEFAULT: ObsSettings = {
+  url: 'ws://127.0.0.1:4455',
+  exe: 'C:\\Program Files\\obs-studio\\bin\\64bit\\obs64.exe',
+  waitingScene: null,
+  mainScene: null,
+  audioInput: null,
+}
+/** 기록에 남길 이름 */
+const NAMES: Record<keyof ObsInput, string> = {
+  url: '주소',
+  password: '비밀번호',
+  exe: '위치',
+  waitingScene: '대기 화면',
+  mainScene: '본 화면',
+  audioInput: '소리 입력',
+}
+
+function url(raw: unknown) {
+  const text = typeof raw === 'string' ? raw.trim() : ''
+  const u = URL.parse(text)
+  // 주소에 아이디·비밀번호를 섞으면 화면과 기록에 그대로 보이므로 받지 않는다
+  if (!u || text.length > 200 || !['ws:', 'wss:'].includes(u.protocol) || u.username || u.password)
+    throw new Error('OBS 주소는 ws://127.0.0.1:4455 처럼 적어 주세요.')
+  return text
+}
+
+/** 드라이브 글자로 시작하는 .exe 만. 네트워크 폴더의 프로그램은 [OBS 켜기]로 실행하지 않는다 */
+function exe(raw: unknown) {
+  const text = typeof raw === 'string' ? raw.trim() : ''
+  if (text.length > 260 || !/^[a-z]:\\[^<>:"|?*\p{Cc}]+\.exe$/iu.test(text))
+    throw new Error(
+      'OBS 위치는 C:\\Program Files\\obs-studio\\bin\\64bit\\obs64.exe 처럼 적어 주세요.',
+    )
+  return text
+}
+
+function ref(raw: unknown): ObsRef | null {
+  if (raw === null || raw === undefined) return null
+  const { name, uuid } = raw as Partial<ObsRef>
+  if (typeof name !== 'string' || !name || name.length > 200)
+    throw new Error('장면과 소리 입력을 다시 골라 주세요.')
+  if (typeof uuid !== 'string' || uuid.length > 64)
+    throw new Error('장면과 소리 입력을 다시 골라 주세요.')
+  return { name, uuid }
+}
+
+function password(raw: unknown) {
+  if (typeof raw !== 'string' || raw.length > 200 || /\p{Cc}/u.test(raw))
+    throw new Error('OBS 비밀번호를 다시 복사해 주세요.')
+  return raw
+}
+
+export type Settings = ReturnType<typeof openSettings>
+
+export function openSettings(db: Db, secret: Secret) {
+  const listeners = new Set<() => void>()
+  const obs = (): ObsSettings => ({ ...OBS_DEFAULT, ...JSON.parse(db.getSetting(OBS) ?? '{}') })
+  /** 다른 PC 나 다른 Windows 계정에서 가져온 DB 처럼 풀 수 없으면 넣지 않은 것으로 본다 */
+  function obsPassword() {
+    const sealed = db.getSetting(OBS_PASSWORD)
+    try {
+      return sealed ? secret.open(sealed) : ''
+    } catch {
+      return ''
+    }
+  }
+  return {
+    obs,
+    obsPassword,
+    view: (): SettingsView => ({ obs: { ...obs(), passwordSet: !!db.getSetting(OBS_PASSWORD) } }),
+    /** 검사한 뒤에 저장하고, 바뀐 것의 이름을 돌려준다. 하나라도 틀리면 아무것도 저장하지 않는다 */
+    saveObs(raw: unknown): string[] {
+      const input = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+      const next: ObsSettings = {
+        url: url(input.url),
+        exe: exe(input.exe),
+        waitingScene: ref(input.waitingScene),
+        mainScene: ref(input.mainScene),
+        audioInput: ref(input.audioInput),
+      }
+      const secretNext = input.password === undefined ? undefined : password(input.password)
+      const before = obs()
+      const changed: (keyof ObsInput)[] = (Object.keys(next) as (keyof ObsSettings)[]).filter(
+        (k) => JSON.stringify(next[k]) !== JSON.stringify(before[k]),
+      )
+      if (secretNext !== undefined && secretNext !== obsPassword()) changed.push('password')
+      if (!changed.length) return []
+      db.setSetting(OBS, JSON.stringify(next))
+      if (secretNext !== undefined)
+        db.setSetting(OBS_PASSWORD, secretNext && secret.seal(secretNext))
+      for (const tell of listeners) tell()
+      return changed.map((k) => NAMES[k])
+    },
+    /** OBS 설정이 바뀌면 부른다 */
+    onObs: (tell: () => void) => void listeners.add(tell),
+  }
+}

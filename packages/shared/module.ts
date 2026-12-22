@@ -25,6 +25,8 @@ export type Metric = {
   level?: Exclude<Level, 'off'>
   /** 첫 화면 위쪽 큰 숫자 칸에 올릴 만한 값 */
   main?: boolean
+  /** 막대로 그릴 값(0–1). 소리 크기처럼 계속 움직이는 값에 쓴다 */
+  bar?: number
 }
 
 /** 지금 이어지고 있는 문제. 풀리면 목록에서 뺀다. id 는 같은 문제면 늘 같아야 한다 */
@@ -84,4 +86,6 @@ export type Module = {
   onChange: (tell: () => void) => void
   run: (action: string, params: Params, by: By) => Promise<ActionResult>
   close: () => void
+  /** 안에 든 모듈만: 작은 화면 미리보기(data URL). 상태판에 넣기엔 커서, 화면이 보고 있을 때만 부른다 */
+  preview?: () => string | undefined
 }

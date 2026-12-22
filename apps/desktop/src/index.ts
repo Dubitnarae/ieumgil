@@ -1,11 +1,12 @@
 import { release } from 'node:os'
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, shell } from 'electron'
+import { app, BrowserWindow, dialog, safeStorage, shell } from 'electron'
 import { openDb } from './db/db.ts'
 import { openLog, scrub } from './log.ts'
 import { createPc } from './modules/pc.ts'
 import { createWaiting, WAITING } from './modules/waiting.ts'
 import { startServer } from './server/server.ts'
+import { openSettings } from './settings.ts'
 
 const PORT = 8940
 
@@ -30,9 +31,15 @@ else {
     try {
       const dev = process.env.ELECTRON_RENDERER_URL
       const db = openDb(join(app.getPath('userData'), 'ieumgil.db'))
+      // Windows 로그인 계정으로 잠그므로 DB 파일만 가져가서는 비밀값을 읽을 수 없다
+      const settings = openSettings(db, {
+        seal: (text) => safeStorage.encryptString(text).toString('base64'),
+        open: (sealed) => safeStorage.decryptString(Buffer.from(sealed, 'base64')),
+      })
       const server = await startServer({
         db,
         log,
+        settings,
         uiDir: join(import.meta.dirname, '../renderer'),
         port: PORT,
         version: app.getVersion(),

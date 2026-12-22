@@ -10,7 +10,10 @@ import {
   type Api,
   type Board,
   type ClientMessage,
+  type JournalItem,
   type Me,
+  type ObsChoices,
+  type ObsInput,
   type ServerMessage,
 } from '../../../../packages/shared/api.ts'
 import type { Module, Params } from '../../../../packages/shared/module.ts'
@@ -18,6 +21,7 @@ import type { Db } from '../db/db.ts'
 import { Hub } from '../hub/hub.ts'
 import { overall } from '../hub/overall.ts'
 import { NO_LOG, scrub, type Log } from '../log.ts'
+import type { Settings } from '../settings.ts'
 
 const FLUSH_MS = 100 // 바뀐 상태를 모아서 보내는 간격
 const JOURNAL_MAX = 500
@@ -41,6 +45,9 @@ export type Options = {
   /** 개발 서버처럼 주소가 다른 화면을 허용할 때 */
   devOrigin?: string
   modules: Module[]
+  settings: Settings
+  /** OBS 에서 읽은 장면과 입력(방송 모듈이 내줌) */
+  obsChoices?: () => ObsChoices
 }
 
 /** 밖에서 온 값은 글자만 남긴다 */
@@ -59,7 +66,7 @@ export function uiFile(uiDir: string, address: string, { join, sep } = nodePath)
 }
 
 export async function startServer(o: Options) {
-  const { db, log = NO_LOG, uiDir, version = '', devOrigin } = o
+  const { db, log = NO_LOG, uiDir, version = '', devOrigin, settings } = o
   const peers = new Set<Peer>()
   const send = (ws: WebSocket, msg: ServerMessage) => {
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg))
@@ -67,12 +74,11 @@ export async function startServer(o: Options) {
   const broadcast = (msg: ServerMessage) => {
     for (const p of peers) send(p.ws, msg)
   }
+  const journal = (item: Omit<JournalItem, 'id'>) =>
+    broadcast({ t: 'journal', item: db.addJournal(item) })
 
   let changed = false
-  const hub = new Hub({
-    journal: (item) => broadcast({ t: 'journal', item: db.addJournal(item) }),
-    onChange: () => void (changed = true),
-  })
+  const hub = new Hub({ journal, onChange: () => void (changed = true) })
   for (const m of o.modules) hub.add(m)
 
   const board = (): Board => {
@@ -125,6 +131,32 @@ export async function startServer(o: Options) {
       ),
     journal: (_me, limit) => db.journal(Math.min(Math.max(Number(limit) || 50, 1), JOURNAL_MAX)),
     logError: (me, text) => log.add('ui-error', { who: me.name, error: scrub(text) }),
+    settings: () => settings.view(),
+    saveObs(me, input) {
+      const raw = (input && typeof input === 'object' ? input : {}) as Partial<ObsInput>
+      if (me.role !== 'admin') throw new Error('설정은 관리자만 바꿀 수 있습니다.')
+      // 휴대폰은 암호화되지 않은 Wi-Fi 로 붙으므로(Phase 6) 비밀값과 실행할 프로그램은 이 PC 에서만 바꾼다
+      if (!me.local && (raw.password !== undefined || raw.exe !== settings.obs().exe))
+        throw new Error('OBS 비밀번호와 위치는 방송실 PC에서만 바꿀 수 있습니다.')
+      const names = settings.saveObs(raw)
+      if (names.length)
+        journal({
+          at: Date.now(),
+          service: '',
+          kind: 'note',
+          module: 'broadcast',
+          who: me.name,
+          how: '',
+          text: `설정: OBS ${names.join(', ')}을(를) 바꿨습니다`,
+          ok: true,
+        })
+      return settings.view()
+    },
+    obsChoices: () => {
+      if (!o.obsChoices) throw new Error('OBS와 연결된 뒤에 고를 수 있습니다.')
+      return o.obsChoices()
+    },
+    preview: (_me, id) => o.modules.find((m) => m.info.id === String(id))?.preview?.() ?? null,
   }
 
   wss.on('connection', (ws) => {
@@ -164,6 +196,8 @@ export async function startServer(o: Options) {
   return {
     url,
     hub,
+    /** 시험용: 휴대폰처럼 다른 사람으로 불러 볼 때 */
+    api,
     close() {
       clearInterval(flush)
       hub.close()

@@ -1,4 +1,5 @@
 // 시험용 모듈. 상태를 마음대로 바꾸고, 받은 동작을 적어 둔다.
+import type { Secret } from '../apps/desktop/src/settings.ts'
 import type {
   ActionInfo,
   ActionResult,
@@ -46,3 +47,9 @@ export const action = (id: string, more: Partial<ActionInfo> = {}): ActionInfo =
   auto: true,
   ...more,
 })
+
+/** 시험용 잠금. 진짜(safeStorage)처럼 잠근 글에 원래 글이 보이지 않는다 */
+export const FAKE_SECRET: Secret = {
+  seal: (text) => `잠김:${Buffer.from(text).toString('hex')}`,
+  open: (sealed) => Buffer.from(sealed.replace(/^잠김:/, ''), 'hex').toString(),
+}

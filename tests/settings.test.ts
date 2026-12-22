@@ -1,0 +1,87 @@
+import { expect, test, vi } from 'vitest'
+import { openDb } from '../apps/desktop/src/db/db.ts'
+import { OBS_DEFAULT, openSettings } from '../apps/desktop/src/settings.ts'
+import { FAKE_SECRET } from './fake-module.ts'
+
+const PW = 'pw-가나다-1234'
+const SCENE = { name: '본 화면', uuid: '0f6a9d3e-1111-4c4c-9a9a-123456789abc' }
+
+function make() {
+  const db = openDb(':memory:')
+  return { db, settings: openSettings(db, FAKE_SECRET) }
+}
+const rows = (db: ReturnType<typeof openDb>) =>
+  JSON.stringify(db.sql.prepare('SELECT * FROM settings').all())
+
+test('처음에는 기본값이고 비밀번호는 넣지 않은 상태다', () => {
+  const { settings } = make()
+  expect(settings.view()).toEqual({ obs: { ...OBS_DEFAULT, passwordSet: false } })
+  expect(settings.obsPassword()).toBe('')
+})
+
+test('비밀번호는 잠가서 두고 화면으로는 넣어 두었는지만 보낸다', () => {
+  const { db, settings } = make()
+  const names = settings.saveObs({ ...OBS_DEFAULT, password: PW, mainScene: SCENE })
+  expect(names).toEqual(['본 화면', '비밀번호'])
+  expect(settings.view()).toEqual({ obs: { ...OBS_DEFAULT, mainScene: SCENE, passwordSet: true } })
+  expect(JSON.stringify(settings.view())).not.toContain(PW)
+  expect(rows(db)).not.toContain(PW)
+  expect(settings.obsPassword()).toBe(PW)
+})
+
+test('비밀번호를 적지 않으면 그대로 두고, 빈 글이면 지운다', () => {
+  const { settings } = make()
+  settings.saveObs({ ...OBS_DEFAULT, password: PW })
+  expect(settings.saveObs({ ...OBS_DEFAULT, url: 'ws://127.0.0.1:4456' })).toEqual(['주소'])
+  expect(settings.obsPassword()).toBe(PW)
+  expect(settings.saveObs({ ...OBS_DEFAULT, url: 'ws://127.0.0.1:4456', password: '' })).toEqual([
+    '비밀번호',
+  ])
+  expect(settings.view().obs.passwordSet).toBe(false)
+})
+
+test('바뀐 것이 있을 때만 알린다', () => {
+  const { settings } = make()
+  const tell = vi.fn()
+  settings.onObs(tell)
+  expect(settings.saveObs({ ...OBS_DEFAULT })).toEqual([])
+  expect(tell).not.toHaveBeenCalled()
+  settings.saveObs({ ...OBS_DEFAULT, audioInput: { name: '송출 소리', uuid: '' } })
+  expect(tell).toHaveBeenCalledOnce()
+})
+
+test('틀린 값은 쉬운 말로 거절하고 아무것도 저장하지 않는다', () => {
+  const { db, settings } = make()
+  const bad: [Record<string, unknown>, string][] = [
+    [{ url: 'http://127.0.0.1:4455' }, 'OBS 주소'],
+    [{ url: `ws://127.0.0.1:4455/${'a'.repeat(200)}` }, 'OBS 주소'],
+    [{ url: 'ws://나:비밀@127.0.0.1:4455' }, 'OBS 주소'],
+    [{ url: 4455 }, 'OBS 주소'],
+    [{ exe: 'obs64.exe' }, 'OBS 위치'],
+    [{ exe: 'C:\\obs\\obs64.bat' }, 'OBS 위치'],
+    [{ exe: '\\\\다른PC\\공유\\obs64.exe' }, 'OBS 위치'],
+    [{ exe: `C:\\${'a'.repeat(260)}.exe` }, 'OBS 위치'],
+    [{ exe: ['C:\\obs64.exe'] }, 'OBS 위치'],
+    [{ mainScene: '본 화면' }, '다시 골라'],
+    [{ mainScene: { name: '', uuid: '' } }, '다시 골라'],
+    [{ audioInput: { name: '송출 소리', uuid: 3 } }, '다시 골라'],
+    [{ password: 1234 }, '비밀번호'],
+    [{ password: '줄\n바꿈' }, '비밀번호'],
+  ]
+  for (const [patch, why] of bad)
+    expect(() => settings.saveObs({ ...OBS_DEFAULT, password: PW, ...patch }), why).toThrow(why)
+  expect(() => settings.saveObs('이상한 값')).toThrow('OBS 주소')
+  expect(rows(db)).toBe('[]')
+})
+
+test('잠근 비밀번호를 풀 수 없으면 넣지 않은 것으로 본다', () => {
+  const db = openDb(':memory:')
+  openSettings(db, FAKE_SECRET).saveObs({ ...OBS_DEFAULT, password: PW })
+  const other = openSettings(db, {
+    ...FAKE_SECRET,
+    open: () => {
+      throw new Error('다른 Windows 계정')
+    },
+  })
+  expect(other.obsPassword()).toBe('')
+})

@@ -25,6 +25,30 @@ export type JournalItem = {
 
 export type Board = { at: number; version: string; overall: Overall; modules: ModuleView[] }
 
+/** OBS 의 장면이나 입력. 사람이 이름을 바꿀 수 있어 UUID 와 함께 둔다(옛 OBS 는 UUID 가 빈 글) */
+export type ObsRef = { name: string; uuid: string }
+export type ObsSettings = {
+  url: string
+  /** OBS 실행 파일. [OBS 켜기]가 쓴다 */
+  exe: string
+  waitingScene: ObsRef | null
+  mainScene: ObsRef | null
+  /** 유튜브로 나가는 소리가 들어오는 입력 */
+  audioInput: ObsRef | null
+}
+/** password 가 없으면 그대로 두고, 빈 글이면 지운다 */
+export type ObsInput = ObsSettings & { password?: string }
+/** 화면으로 보내는 설정. 비밀값은 넣어 두었는지만 알린다 */
+export type SettingsView = { obs: ObsSettings & { passwordSet: boolean } }
+export type ObsChoices = { scenes: ObsRef[]; inputs: (ObsRef & { kind: string })[] }
+
+/** 저장한 장면·입력을 OBS 목록에서 찾는다. 이름을 바꿔도 찾게 UUID 먼저, 다시 만든 것도 찾게 다음은 이름 */
+export const findRef = <T extends ObsRef>(list: T[], want: ObsRef | null | undefined) =>
+  want
+    ? (list.find((r) => !!want.uuid && r.uuid === want.uuid) ??
+      list.find((r) => r.name === want.name))
+    : undefined
+
 /** 화면이 부르는 서버 기능 */
 export type Api = {
   run: (module: string, action: string, params: Params, confirmed: boolean) => ActionResult
@@ -32,6 +56,13 @@ export type Api = {
   journal: (limit: number) => JournalItem[]
   /** 화면에서 난 오류를 기록에 남긴다 */
   logError: (text: string) => void
+  settings: () => SettingsView
+  /** 검사해서 저장하고 새 설정을 돌려준다. 비밀번호와 OBS 위치는 방송실 PC 에서만 바꾼다 */
+  saveObs: (input: ObsInput) => SettingsView
+  /** OBS 에서 읽은 장면과 입력. 연결 전이면 오류 */
+  obsChoices: () => ObsChoices
+  /** 모듈의 작은 화면 미리보기. 없으면 null */
+  preview: (module: string) => string | null
 }
 
 /** 서버 → 화면 */
