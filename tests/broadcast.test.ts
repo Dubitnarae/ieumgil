@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import { openDb, type Db } from '../apps/desktop/src/db/db.ts'
 import { Hub } from '../apps/desktop/src/hub/hub.ts'
+import { overall } from '../apps/desktop/src/hub/overall.ts'
 import { openLog } from '../apps/desktop/src/log.ts'
 import { createBroadcast } from '../apps/desktop/src/modules/broadcast/broadcast.ts'
 import { READS, retryMs } from '../apps/desktop/src/modules/broadcast/obs.ts'
@@ -135,6 +136,54 @@ test('비밀번호가 틀리면 같은 값으로 다시 두드리지 않고, 설
   expect(written).toContain('"state":"connected"')
   expect(written).not.toContain(PW)
   expect(written).not.toContain('틀린-비밀번호')
+})
+
+/** 꺼진 OBS 를 같은 포트에서 다른 비밀번호로 다시 켠 것처럼 */
+async function reopen(password: string) {
+  await fake.close()
+  fake = await startFakeObs({ port: fake.port, password })
+}
+
+test('비밀번호가 틀린 뒤 OBS 쪽을 맞추고 같은 값을 다시 저장하면 한 번 다시 붙어 본다', async () => {
+  save({ password: '틀린-비밀번호' })
+  make()
+  await vi.waitFor(() => expect(status().headline).toBe('OBS 비밀번호 틀림'))
+  await reopen('틀린-비밀번호')
+  await new Promise((r) => setTimeout(r, 300))
+  expect(fake.joins).toBe(0)
+  // 바뀐 것은 없으므로 기록에는 남기지 않는다
+  expect(save({ password: '틀린-비밀번호' })).toEqual([])
+  await up()
+  expect(fake.joins).toBe(1)
+})
+
+test('송출 중에 OBS가 다른 비밀번호로 다시 켜지면 비밀번호 틀림이면서 끊김 위험으로 보인다', async () => {
+  make()
+  await up()
+  fake.startStream()
+  await up('송출 중')
+  await reopen('새-비밀번호')
+  await vi.waitFor(() => expect(status().headline).toBe('OBS 비밀번호 틀림'))
+  clock.t += 5000
+  expect(status()).toMatchObject({
+    level: 'bad',
+    alerts: [{ id: 'obs-password' }, { id: 'obs-lost', level: 'bad' }],
+  })
+  expect(overall([{ info: broadcast.info, status: status() }])).toMatchObject({
+    title: '바로 확인이 필요합니다',
+    reason: expect.stringContaining('OBS와 연결이 끊겼습니다'),
+  })
+})
+
+test('송출 중에 OBS 주소를 틀리게 바꿔도 송출 중이던 것을 기억해 끊김 위험을 띄운다', async () => {
+  make()
+  await up()
+  fake.startStream()
+  await up('송출 중')
+  save({ url: 'ws://127.0.0.1:1' })
+  expect(status()).toMatchObject({ level: 'warn', headline: 'OBS 연결 끊김' })
+  clock.t += 5000
+  expect(status()).toMatchObject({ level: 'bad', alerts: [{ id: 'obs-lost' }] })
 })
 
 test('연결·읽기·장면 바꾸기·꺼졌다 켜기를 다 거쳐도 OBS에 읽는 요청만 보낸다', async () => {

@@ -94,7 +94,11 @@ export function openSettings(db: Db, secret: Secret) {
         (k) => JSON.stringify(next[k]) !== JSON.stringify(before[k]),
       )
       if (secretNext !== undefined && secretNext !== obsPassword()) changed.push('password')
-      if (!changed.length) return []
+      if (!changed.length) {
+        // 같은 비밀번호라도 사람이 적어 저장했으면 알린다. OBS 쪽 비밀번호를 맞춘 뒤 다시 붙어 보게
+        if (secretNext !== undefined) for (const tell of listeners) tell()
+        return []
+      }
       db.setSetting(OBS, JSON.stringify(next))
       if (secretNext !== undefined)
         db.setSetting(OBS_PASSWORD, secretNext && secret.seal(secretNext))

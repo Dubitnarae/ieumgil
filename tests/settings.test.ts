@@ -40,7 +40,7 @@ test('비밀번호를 적지 않으면 그대로 두고, 빈 글이면 지운다
   expect(settings.view().obs.passwordSet).toBe(false)
 })
 
-test('바뀐 것이 있을 때만 알린다', () => {
+test('바뀐 것이 있거나 비밀번호를 적어 저장했을 때만 알린다', () => {
   const { settings } = make()
   const tell = vi.fn()
   settings.onObs(tell)
@@ -48,6 +48,9 @@ test('바뀐 것이 있을 때만 알린다', () => {
   expect(tell).not.toHaveBeenCalled()
   settings.saveObs({ ...OBS_DEFAULT, audioInput: { name: '송출 소리', uuid: '' } })
   expect(tell).toHaveBeenCalledOnce()
+  // 같은 비밀번호라도 적어 저장하면 알린다(틀린 뒤 OBS 쪽을 맞췄을 때 다시 붙어 보게). 바뀐 것은 없다
+  expect(settings.saveObs({ ...settings.obs(), password: '' })).toEqual([])
+  expect(tell).toHaveBeenCalledTimes(2)
 })
 
 test('틀린 값은 쉬운 말로 거절하고 아무것도 저장하지 않는다', () => {

@@ -109,10 +109,15 @@ export function createBroadcast(o: Options) {
     if (closed) return
     conf = settings.obs()
     const next = { url: conf.url, password: settings.obsPassword() }
-    if (next.url !== target.url || next.password !== target.password) {
+    // 비밀번호가 틀려 멈춘 것은 값이 같아도 한 번 더 붙어 본다(OBS 쪽을 고쳤을 수 있다)
+    const stuck = link.seen.link === 'password'
+    if (next.url !== target.url || next.password !== target.password || stuck) {
+      // 송출 중이던 것을 잊으면 새 값으로 붙지 못해도 끊김 경고가 뜨지 않는다
+      const was = link.seen.streaming
       link.close()
       target = next
       link = connect()
+      link.seen.streaming = was
     }
     tell()
   })
@@ -169,7 +174,8 @@ export function createBroadcast(o: Options) {
     if (s.link === 'password')
       return {
         ...rest,
-        level: 'warn',
+        // 송출 중에 끊긴 것(위험)이 함께 있으면 위험으로 보인다
+        level: worst === 'bad' ? 'bad' : 'warn',
         headline: 'OBS 비밀번호 틀림',
         detail: '설정에서 확인해 주세요',
       }
