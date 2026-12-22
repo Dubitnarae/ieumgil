@@ -1,0 +1,16 @@
+# 이음길 (ieumgil)
+
+교회 방송실의 방송·음향·조명 프로그램을 한 화면에서 보고 다루는 Windows 통합 관제 프로그램입니다. 첫 기능은 예배 유튜브 송출 자동화입니다.
+
+지금은 개발 초기입니다. 방송실 PC 상태를 보여 주는 상태판까지 됩니다.
+
+- 세부 계획: [docs/PLAN.md](docs/PLAN.md)
+- 다른 프로그램을 잇는 규격: [docs/MODULES.md](docs/MODULES.md)
+- 처음 한 번 하는 설정: [docs/SETUP.md](docs/SETUP.md)
+- Claude Code 작업 규칙: [CLAUDE.md](CLAUDE.md)
+- 개발: `npm install` 후 `npm run dev`(앱), `npm run check`(검사와 테스트)
+- 개발자: KIM YEONGDO
+
+함께 쓰는 프로그램: [소리지기](https://github.com/Dubitnarae/sorijigi)(음향) · [빛길](https://github.com/Dubitnarae/bitgil)(조명) · [소리길](https://github.com/Dubitnarae/sorigil)(음향 안내)
+
+글꼴은 [Pretendard](https://github.com/orioncactus/pretendard)(SIL Open Font License 1.1)입니다. YouTube, OBS, ProPresenter, Lumantek과 관계없는 개인 프로젝트입니다.

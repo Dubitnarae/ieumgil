@@ -1,0 +1,20 @@
+node_modules/
+dist/
+out/
+vendor/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.log
+logs/
+.env
+.env.*
+
+# 구글에서 받은 열쇠 파일. 저장소는 공개이므로 절대 올리지 않는다
+client_secret*.json
+token*.json
+
+# 설교 캡처와 썸네일 예시(사람 얼굴이 들어 있음), 교회 자료
+자료/
+captures/

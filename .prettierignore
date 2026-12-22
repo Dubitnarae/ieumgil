@@ -1,0 +1,6 @@
+out/
+dist/
+docs/
+자료/
+package-lock.json
+*.md

@@ -1,0 +1,73 @@
+import { release } from 'node:os'
+import { join } from 'node:path'
+import { app, BrowserWindow, dialog, shell } from 'electron'
+import { openDb } from './db/db.ts'
+import { openLog, scrub } from './log.ts'
+import { createPc } from './modules/pc.ts'
+import { createWaiting, WAITING } from './modules/waiting.ts'
+import { startServer } from './server/server.ts'
+
+const PORT = 8940
+
+app.setAppUserModelId('com.dubitnarae.ieumgil')
+// 두 번 켜면 같은 방송을 두 프로그램이 다루게 되므로 하나만 허용한다
+if (!app.requestSingleInstanceLock()) app.quit()
+else {
+  let win: BrowserWindow | undefined
+  app.on('second-instance', () => {
+    if (win?.isMinimized()) win.restore()
+    win?.focus()
+  })
+  app.on('window-all-closed', () => app.quit())
+  const log = openLog(join(app.getPath('userData'), 'logs'))
+  const trouble = (kind: string, e: unknown) =>
+    log.add(kind, { error: scrub((e as Error)?.stack ?? e) })
+  // 적기만 하고, 죽을지 말지는 원래대로 둔다
+  process.on('uncaughtExceptionMonitor', (e) => trouble('crash', e))
+  process.on('unhandledRejection', (e) => trouble('crash', e))
+  app.whenReady().then(async () => {
+    log.add('start', { version: app.getVersion(), windows: release() })
+    try {
+      const dev = process.env.ELECTRON_RENDERER_URL
+      const db = openDb(join(app.getPath('userData'), 'ieumgil.db'))
+      const server = await startServer({
+        db,
+        log,
+        uiDir: join(import.meta.dirname, '../renderer'),
+        port: PORT,
+        version: app.getVersion(),
+        devOrigin: dev && new URL(dev).origin,
+        modules: [...WAITING.map(createWaiting), createPc({ folder: app.getPath('userData') })],
+      })
+      app.on('will-quit', () => {
+        log.add('quit')
+        server.close()
+        db.close()
+      })
+      win = new BrowserWindow({
+        width: 1360,
+        height: 860,
+        title: '이음길',
+        backgroundColor: '#111111',
+        autoHideMenuBar: true,
+        // 맞춤법 사전을 인터넷에서 받아 오지 않게 한다. 제목 칸에 빨간 줄도 생기지 않는다
+        webPreferences: { sandbox: true, spellcheck: false },
+      })
+      win.webContents.on('render-process-gone', (_e, d) => log.add('window-gone', { ...d }))
+      win.on('unresponsive', () => log.add('window-stuck'))
+      win.webContents.setWindowOpenHandler(({ url }) => {
+        if (url.startsWith('https://')) void shell.openExternal(url)
+        return { action: 'deny' }
+      })
+      void win.loadURL(dev ?? server.url)
+    } catch (e) {
+      trouble('start-fail', e)
+      const busy = (e as NodeJS.ErrnoException).code === 'EADDRINUSE'
+      dialog.showErrorBox(
+        '이음길을 열지 못했습니다',
+        busy ? `다른 프로그램이 ${PORT}번 포트를 쓰고 있습니다.` : String(e),
+      )
+      app.quit()
+    }
+  })
+}

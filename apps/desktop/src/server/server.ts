@@ -1,0 +1,176 @@
+// 앱 내부 서버: 화면 파일을 내주고, 상태판을 WebSocket 으로 보낸다.
+// 방송실 PC 창은 이 PC 에서만 닿는 문(127.0.0.1)으로만 들어온다. 휴대폰용 문은 Phase 6 에서 따로 연다.
+import { once } from 'node:events'
+import { readFile } from 'node:fs/promises'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import nodePath, { extname } from 'node:path'
+import { WebSocketServer, type WebSocket } from 'ws'
+import {
+  PC_NAME,
+  type Api,
+  type Board,
+  type ClientMessage,
+  type Me,
+  type ServerMessage,
+} from '../../../../packages/shared/api.ts'
+import type { Module, Params } from '../../../../packages/shared/module.ts'
+import type { Db } from '../db/db.ts'
+import { Hub } from '../hub/hub.ts'
+import { overall } from '../hub/overall.ts'
+import { NO_LOG, scrub, type Log } from '../log.ts'
+
+const FLUSH_MS = 100 // 바뀐 상태를 모아서 보내는 간격
+const JOURNAL_MAX = 500
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.woff2': 'font/woff2',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+}
+
+type Peer = { ws: WebSocket; me: Me }
+
+export type Options = {
+  db: Db
+  log?: Log
+  uiDir: string
+  port: number
+  version?: string
+  /** 개발 서버처럼 주소가 다른 화면을 허용할 때 */
+  devOrigin?: string
+  modules: Module[]
+}
+
+/** 밖에서 온 값은 글자만 남긴다 */
+const cleanParams = (raw: unknown): Params =>
+  Object.fromEntries(
+    Object.entries(raw && typeof raw === 'object' ? raw : {})
+      .slice(0, 20)
+      .map(([k, v]) => [k, String(v ?? '').slice(0, 500)]),
+  )
+
+/** 주소가 가리키는 화면 파일. Windows 에서는 주소에 역슬래시를 섞어 화면 폴더 밖을 가리킬 수 있어 끝에서 한 번 더 확인한다 */
+export function uiFile(uiDir: string, address: string, { join, sep } = nodePath) {
+  const path = decodeURIComponent(new URL(address, 'http://x').pathname)
+  const file = join(uiDir, path.endsWith('/') ? 'index.html' : path)
+  return file.startsWith(join(uiDir, sep)) ? file : undefined
+}
+
+export async function startServer(o: Options) {
+  const { db, log = NO_LOG, uiDir, version = '', devOrigin } = o
+  const peers = new Set<Peer>()
+  const send = (ws: WebSocket, msg: ServerMessage) => {
+    if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg))
+  }
+  const broadcast = (msg: ServerMessage) => {
+    for (const p of peers) send(p.ws, msg)
+  }
+
+  let changed = false
+  const hub = new Hub({
+    journal: (item) => broadcast({ t: 'journal', item: db.addJournal(item) }),
+    onChange: () => void (changed = true),
+  })
+  for (const m of o.modules) hub.add(m)
+
+  const board = (): Board => {
+    const modules = hub.views()
+    return { at: Date.now(), version, overall: overall(modules), modules }
+  }
+
+  const files = async (req: IncomingMessage, res: ServerResponse) => {
+    try {
+      const file = uiFile(uiDir, req.url!)
+      if (!file) throw new Error('화면 폴더 밖')
+      const body = await readFile(file)
+      res.writeHead(200, {
+        'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
+        'content-security-policy':
+          "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'",
+      })
+      res.end(body)
+    } catch {
+      res.writeHead(404).end()
+    }
+  }
+  const http = createServer(files)
+  http.listen(o.port, '127.0.0.1')
+  await once(http, 'listening')
+  const url = `http://127.0.0.1:${(http.address() as { port: number }).port}`
+
+  // 다른 웹사이트가 이 PC 의 서버에 몰래 붙지 못하게 출처를 확인한다. 출처를 적지 않은 것도 받지 않는다
+  const wss = new WebSocketServer({
+    server: http,
+    maxPayload: 1 << 20,
+    verifyClient: ({ origin }: { origin?: string }) =>
+      !!origin && (origin === url || origin === devOrigin),
+  })
+
+  /** 화면이 부를 수 있는 기능. 인자는 밖에서 온 값이므로 그대로 믿지 않는다 */
+  const api: {
+    [K in keyof Api]: (
+      me: Me,
+      ...args: Parameters<Api[K]>
+    ) => ReturnType<Api[K]> | Promise<ReturnType<Api[K]>>
+  } = {
+    run: (me, module, action, params, confirmed) =>
+      hub.run(
+        String(module),
+        String(action),
+        cleanParams(params),
+        { name: me.name, role: me.role, how: 'button' },
+        confirmed === true,
+      ),
+    journal: (_me, limit) => db.journal(Math.min(Math.max(Number(limit) || 50, 1), JOURNAL_MAX)),
+    logError: (me, text) => log.add('ui-error', { who: me.name, error: scrub(text) }),
+  }
+
+  wss.on('connection', (ws) => {
+    const peer: Peer = { ws, me: { name: PC_NAME, role: 'admin', local: true } }
+    peers.add(peer)
+    ws.on('close', () => peers.delete(peer))
+    ws.on('error', () => {})
+    ws.on('message', async (raw) => {
+      let msg: ClientMessage
+      try {
+        msg = JSON.parse(String(raw))
+      } catch {
+        return
+      }
+      if (typeof msg?.id !== 'number') return
+      try {
+        if (!Array.isArray(msg.args) || !Object.hasOwn(api, msg.name))
+          throw new Error('모르는 요청입니다.')
+        const call = api[msg.name] as (me: Me, ...args: unknown[]) => unknown
+        send(ws, { t: 'reply', id: msg.id, value: await call(peer.me, ...msg.args) })
+      } catch (e) {
+        const error = (e as Error).message
+        log.add('error', { name: String(msg.name).slice(0, 40), error: scrub(error) })
+        send(ws, { t: 'reply', id: msg.id, error })
+      }
+    })
+    send(ws, { t: 'me', me: peer.me })
+    send(ws, { t: 'board', board: board() })
+  })
+
+  const flush = setInterval(() => {
+    if (!changed) return
+    changed = false
+    broadcast({ t: 'board', board: board() })
+  }, FLUSH_MS)
+
+  return {
+    url,
+    hub,
+    close() {
+      clearInterval(flush)
+      hub.close()
+      for (const ws of wss.clients) ws.terminate()
+      wss.close()
+      http.close()
+      http.closeAllConnections()
+    },
+  }
+}

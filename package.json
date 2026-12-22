@@ -1,0 +1,69 @@
+{
+  "name": "ieumgil",
+  "productName": "이음길",
+  "version": "0.0.1",
+  "description": "교회 방송실의 방송·음향·조명 프로그램을 한 화면에서 보고 다루는 통합 관제",
+  "author": "KIM YEONGDO",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "out/main/index.js",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "repository": "https://github.com/Dubitnarae/ieumgil",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "dist": "electron-vite build && electron-builder --win --publish never && node tools/check-installer.mjs",
+    "start": "electron-vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "oxlint",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm test"
+  },
+  "dependencies": {
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^6.2.1",
+    "electron": "^45.2.3",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "oxlint": "^1.94.0",
+    "prettier": "^3.10.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.6",
+    "vitest": "^5.1.0"
+  },
+  "build": {
+    "appId": "com.dubitnarae.ieumgil",
+    "artifactName": "ieumgil-setup-${version}.${ext}",
+    "files": [
+      "out/**",
+      "package.json"
+    ],
+    "npmRebuild": false,
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "이음길"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "Dubitnarae",
+      "repo": "ieumgil"
+    }
+  }
+}

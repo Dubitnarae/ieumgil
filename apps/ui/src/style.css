@@ -1,0 +1,378 @@
+/* 색과 배치는 관제실 대시보드를 따른다: 큰 판정 → 숫자 칸 → 장치 타일 → 자세히 */
+@font-face {
+  font-family: 'Pretendard';
+  src: url('./fonts/PretendardVariable.woff2') format('woff2-variations');
+  font-weight: 45 920;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+  --bg: #111;
+  --surface: #191919;
+  --surface2: #222;
+  --line: #2a2a2a;
+  --text: #efefef;
+  --text2: #a3a3a3;
+  --accent: #338ced;
+  --good: #0aac23;
+  --warn: #fbb315;
+  --bad: #dc3c3d;
+  font:
+    15px/1.5 'Pretendard',
+    'Noto Sans KR',
+    'Malgun Gothic',
+    sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body,
+h1,
+h2,
+p,
+dl,
+dd,
+ul {
+  margin: 0;
+  padding: 0;
+}
+
+/* 어두운 방송실에서 손가락으로도 누를 수 있는 크기 */
+button {
+  font: inherit;
+  color: inherit;
+  min-height: 44px;
+  padding: 0 16px;
+  background: var(--surface2);
+  border: 1px solid #3a3a3a;
+  border-radius: 8px;
+  cursor: pointer;
+}
+button:hover {
+  border-color: #666;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 12px;
+  padding: 12px 20px;
+  background: rgb(17 17 17 / 95%);
+  border-bottom: 1px solid var(--line);
+}
+header strong {
+  font-size: 19px;
+}
+.dim {
+  color: var(--text2);
+}
+.clock {
+  margin-left: auto;
+  color: var(--text2);
+  font-variant-numeric: tabular-nums;
+}
+.clock b {
+  color: var(--text);
+  font-size: 18px;
+}
+
+main {
+  display: grid;
+  gap: 14px;
+  padding: 16px 20px;
+}
+
+/* 지금 상태판 */
+.hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 24px;
+  padding: 22px 24px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: linear-gradient(120deg, rgb(10 172 35 / 16%), var(--surface) 55%);
+}
+.hero.st-warn {
+  background: linear-gradient(120deg, rgb(251 179 21 / 18%), var(--surface) 55%);
+  border-color: rgb(251 179 21 / 45%);
+}
+.hero.st-bad {
+  background: linear-gradient(120deg, rgb(220 60 61 / 30%), var(--surface) 60%);
+  border-color: var(--bad);
+}
+.hero-main {
+  display: flex;
+  flex: 1 1 320px;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+.hero-icon {
+  font-size: 44px;
+  line-height: 1;
+}
+.hero h1 {
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.hero p {
+  color: var(--text2);
+}
+.kpis {
+  display: grid;
+  flex: 2 1 480px;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+}
+.kpi {
+  padding: 10px 14px;
+  background: rgb(0 0 0 / 25%);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.kpi dt,
+.metrics dt {
+  color: var(--text2);
+  font-size: 13px;
+}
+.kpi dd {
+  font-size: 26px;
+  font-weight: 750;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+small {
+  color: var(--text2);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+/* 프로그램·장비 타일 */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+}
+.tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 12px 14px;
+  text-align: left;
+  background: var(--surface);
+  border-color: var(--line);
+  border-top: 3px solid #444;
+  border-radius: 12px;
+}
+.tile .name {
+  color: var(--text2);
+  font-size: 13px;
+}
+.tile b {
+  font-size: 18px;
+}
+.tile[aria-pressed='true'] {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.dot {
+  position: absolute;
+  top: 14px;
+  right: 12px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #555;
+}
+.t-ok {
+  border-top-color: var(--good);
+}
+.t-ok .dot {
+  background: var(--good);
+}
+.t-warn {
+  border-top-color: var(--warn);
+  background: #241f10;
+}
+.t-warn .dot {
+  background: var(--warn);
+}
+.t-bad {
+  border-top-color: var(--bad);
+  background: #2c1414;
+}
+.t-bad .dot {
+  background: var(--bad);
+  box-shadow: 0 0 0 4px rgb(220 60 61 / 25%);
+}
+.t-off b {
+  color: var(--text2);
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.tabs button {
+  border: 0;
+  border-radius: 8px 8px 0 0;
+  background: transparent;
+  color: var(--text2);
+  font-weight: 600;
+}
+.tabs button[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.card {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.card h2 {
+  font-size: 16px;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+.metrics > div {
+  padding: 10px 12px;
+  background: var(--surface2);
+  border-radius: 8px;
+}
+.metrics dd {
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.empty {
+  color: var(--text2);
+}
+.alert {
+  padding: 10px 14px;
+  border: 1px solid var(--warn);
+  border-radius: 10px;
+  background: #241f10;
+}
+.alert.a-bad {
+  border-color: var(--bad);
+  background: #3a1414;
+}
+body > #root > .alert {
+  margin: 12px 20px 0;
+}
+
+.journal {
+  display: grid;
+  gap: 2px;
+  list-style: none;
+}
+.journal li {
+  display: grid;
+  grid-template-columns: 80px 140px 1fr auto;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--surface2);
+}
+.journal time {
+  color: var(--text2);
+  font-variant-numeric: tabular-nums;
+}
+.journal .failed .text {
+  color: #ff8a8a;
+}
+
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgb(0 0 0 / 60%);
+}
+.dialog {
+  display: grid;
+  gap: 20px;
+  width: min(460px, 100%);
+  padding: 24px;
+  background: var(--surface);
+  border: 1px solid #333;
+  border-radius: 14px;
+  font-size: 17px;
+}
+.toast {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  z-index: 30;
+  max-width: 90vw;
+  padding: 10px 16px;
+  transform: translateX(-50%);
+  background: #000;
+  border: 1px solid #444;
+  border-radius: 10px;
+}
+footer {
+  padding: 4px 20px 20px;
+  color: var(--text2);
+  font-size: 13px;
+}
+
+@media (max-width: 700px) {
+  main {
+    gap: 10px;
+    padding: 12px;
+  }
+  .hero {
+    padding: 16px;
+  }
+  .hero h1 {
+    font-size: 21px;
+  }
+  .tiles {
+    grid-template-columns: 1fr 1fr;
+  }
+  .journal li {
+    grid-template-columns: 72px 1fr;
+  }
+}
