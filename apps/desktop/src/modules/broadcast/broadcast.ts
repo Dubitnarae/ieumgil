@@ -34,7 +34,7 @@ type Options = {
   log?: Log
   now?: () => number
   /** 브라우저를 여는 법, 가상 유튜브의 주소 */
-  youtube?: Partial<Parameters<typeof createYoutube>[0]>
+  youtube?: Pick<Parameters<typeof createYoutube>[0], 'openUrl' | 'endpoints'>
   /** 아래는 시험용 */
   retry?: (n: number) => number
   askMs?: number
