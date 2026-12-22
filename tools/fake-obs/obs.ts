@@ -18,6 +18,8 @@ export type Scenario =
   | 'frozen'
   /** StartStream 에 실패로 답함(Phase 3) */
   | 'refuse-start'
+  /** 얼어붙음: 연결과 이벤트는 그대로인데 요청에 답하지 않음 */
+  | 'hang'
 export const SCENARIOS: Scenario[] = [
   'normal',
   'silent',
@@ -26,6 +28,7 @@ export const SCENARIOS: Scenario[] = [
   'reconnecting',
   'frozen',
   'refuse-start',
+  'hang',
 ]
 
 export type FakeObs = {
@@ -320,7 +323,7 @@ export async function startFakeObs({ port = 0, password = '' } = {}): Promise<Fa
         return send(ws, 2, { negotiatedRpcVersion: RPC })
       }
       if (!c.identified) return ws.close(NOT_IDENTIFIED, 'You must identify first.')
-      if (msg.op !== 6) return
+      if (msg.op !== 6 || scenario === 'hang') return
       const r = answer(String(d.requestType), (d.requestData ?? {}) as Record<string, unknown>)
       send(ws, 7, {
         requestType: d.requestType,

@@ -120,6 +120,21 @@ test('송출 중에 OBS와 끊기면 5초 뒤 위험, 다시 붙으면 풀린다
   expect(status().alerts).toEqual([])
 })
 
+test('송출 중에 OBS가 얼어붙어 답하지 않으면 끊긴 것으로 보고, 다시 답하면 붙는다', async () => {
+  // 라이브러리는 답을 끝없이 기다리므로 이음길이 정한 시간(여기서는 0.2초)이 지나면 실패로 본다
+  make({ askMs: 200 })
+  await up()
+  fake.startStream()
+  await up('송출 중')
+  fake.scenario = 'hang'
+  await vi.waitFor(() => expect(status().headline).toBe('OBS 연결 끊김'), { timeout: 4000 })
+  clock.t += 5000
+  expect(status()).toMatchObject({ level: 'bad', alerts: [{ id: 'obs-lost' }] })
+  fake.scenario = 'normal'
+  await up('송출 중')
+  expect(status().alerts).toEqual([])
+})
+
 test('비밀번호가 틀리면 같은 값으로 다시 두드리지 않고, 설정에서 고치면 바로 붙는다', async () => {
   const log = openLog(mkdtempSync(join(tmpdir(), 'ieumgil-log-')))
   save({ password: '틀린-비밀번호' })

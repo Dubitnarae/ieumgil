@@ -33,6 +33,7 @@ type Options = {
   now?: () => number
   /** 아래는 시험용 */
   retry?: (n: number) => number
+  askMs?: number
   exists?: (file: string) => boolean
   running?: (image: string) => Promise<boolean>
   launch?: (exe: string, cwd: string) => Promise<void>
@@ -109,7 +110,7 @@ export function createBroadcast(o: Options) {
           watch.shot(now(), shot)
         },
       },
-      { log, now, retry: o.retry },
+      { log, now, retry: o.retry, askMs: o.askMs },
     )
   let link = connect()
   settings.onObs(() => {

@@ -468,7 +468,7 @@ Phase 3까지 마치면 주일2부예배에 쓸 수 있는 첫 버전(v0.1.0)입
 **구현하며 정한 것**
 
 - 2026-12-22 가상 OBS로 완료 기준을 자동 테스트로 확인함(전체 57개, `npm run check` 통과). 실제 OBS로는 아직 안 해 봄
-- 가상 OBS: `npm run fake-obs -- 4455 비밀번호 normal`. 켜 둔 채 `start`·`stop`·`scene 본 화면`·상황 이름(`silent`, `loud`, `drops`, `reconnecting`, `frozen`, `refuse-start`, `normal`)·`kill`·`restart`를 치면 OBS에서 사람이 한 것처럼 바뀜. 장면은 「대기 화면」「본 화면」, 소리 입력은 「송출 소리」
+- 가상 OBS: `npm run fake-obs -- 4455 비밀번호 normal`. 켜 둔 채 `start`·`stop`·`scene 본 화면`·상황 이름(`silent`, `loud`, `drops`, `reconnecting`, `frozen`, `refuse-start`, `hang`(얼어붙어 요청에 답하지 않음), `normal`)·`kill`·`restart`를 치면 OBS에서 사람이 한 것처럼 바뀜. 장면은 「대기 화면」「본 화면」, 소리 입력은 「송출 소리」
 - 라이브러리는 `obs-websocket-js/json`으로 불러옴. 그냥 불러오면 Node에서는 msgpack 방식이 골라져 가상 OBS와 기록으로 보기 어려움
 - 다시 붙는 간격은 2·4·8·10·10…초이고 붙으면 처음으로. 라이브러리는 답을 끝없이 기다리므로 연결은 10초, 요청은 5초 안에 답이 없으면 실패로 봄. 송출 상태(2초마다)를 못 읽으면 OBS가 멈춘 것으로 보고 다시 붙음
 - OBS는 유튜브로 다시 연결하는 동안 `StreamStateChanged`를 outputActive false(`RECONNECTING`)로 보내고, 다시 시도할 때마다 또 보냄(`GetStreamStatus`는 그동안 true). 그대로 믿으면 "다시 연결 중" 5초 세기가 시도마다 처음으로 돌아가므로 `RECONNECTING`이면 송출 중으로 봄. 가상 OBS도 실제처럼 보내고, `reconnecting`을 한 번 더 치면 다시 시도처럼 한 번 더 보냄(OBS 소스 obs-websocket·libobs로 확인)

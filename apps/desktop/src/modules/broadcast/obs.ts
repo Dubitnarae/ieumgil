@@ -95,9 +95,9 @@ function every(ms: number, job: () => Promise<void>, fail: (e: unknown) => void,
 export function linkObs(
   target: { url: string; password: string },
   hooks: Hooks,
-  o: { log?: Log; now?: () => number; retry?: (n: number) => number } = {},
+  o: { log?: Log; now?: () => number; retry?: (n: number) => number; askMs?: number } = {},
 ) {
-  const { log = NO_LOG, now = Date.now, retry = retryMs } = o
+  const { log = NO_LOG, now = Date.now, retry = retryMs, askMs = ASK_MS } = o
   const seen: ObsState = {
     link: 'off',
     scenes: [],
@@ -127,7 +127,7 @@ export function linkObs(
   ): Promise<OBSResponseTypes[T]> {
     if (!READS.has(type)) throw new Error(`OBS에 보내지 않는 요청입니다: ${type}`)
     if (!obs) throw new Error('OBS와 연결되어 있지 않습니다.')
-    return limit(obs.call(type, data), ASK_MS)
+    return limit(obs.call(type, data), askMs)
   }
 
   async function lists() {
