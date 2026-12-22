@@ -328,7 +328,8 @@ export function createPrepare(o: Options) {
       const { api, run, service } = j
       const said: string[] = []
       if (run.broadcastId) {
-        j.mine = await find(api, run.broadcastId)
+        // 방금 읽은 목록에 없을 때만 따로 묻는다. 둘 다에 없어야 지워진 것이다
+        j.mine = j.all.find((b) => b.id === run.broadcastId) ?? (await find(api, run.broadcastId))
         if (!j.mine) {
           // 방금 만든 것은 아직 안 보일 수 있다. 지워진 줄 알고 또 만들면 방송이 둘이 된다
           if (youtube.clock() - run.madeAt < SHOW_MS) throw new Error(NOT_YET)

@@ -236,9 +236,9 @@ export function youtubeApi({ base, token, askMs, log, date, lost }: Options) {
       throw e
     }
   }
-  /** ID 로 하나 찾기. 없으면 undefined */
+  /** ID 로 하나 찾기. 없으면 undefined. 다른 것이 섞여 오면 버린다: 받은 ID 로 고치고 지우므로 사람의 것이 바뀔 수 있다 */
   async function one<T>(name: string, part: string, id: string, read: (x: Json) => T) {
-    const [found] = list((await ask(name, { part, id })).items)
+    const found = list((await ask(name, { part, id })).items).find((x) => x.id === id)
     return found && read(found)
   }
   async function pages<T>(name: string, query: Query, read: (x: Json) => T): Promise<Page<T>> {

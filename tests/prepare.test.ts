@@ -481,14 +481,17 @@ test('유튜브에서 지워진 방송은 새로 만들고, 읽지 못한 것을
   await press()
   const { id } = one()
   clock.t += MIN
-  for (const how of ['error', 'drop'] as const) {
-    // 앞의 둘은 같은 키 확인, 세 번째가 이 방송 읽기다
-    yt.failNext('liveBroadcasts.list', how, 2)
-    expect(await press()).toMatchObject({ ok: false, text: expect.stringContaining('잠깐 답하지') })
-  }
+  // 앞의 둘은 같은 키 확인, 세 번째가 이 방송 읽기다. 목록에서 봤으면 ID 로 못 찾아도 지워진 것이 아니다
+  yt.failNext('liveBroadcasts.list', { status: 404, reason: 'liveBroadcastNotFound' }, 2)
+  expect(await press()).toMatchObject({ ok: true })
   expect(one().id).toBe(id)
   yt.studio.remove(id)
   yt.items.clear()
+  for (const how of ['error', 'drop'] as const) {
+    yt.failNext('liveBroadcasts.list', how, 2)
+    expect(await press()).toMatchObject({ ok: false, text: expect.stringContaining('잠깐 답하지') })
+    expect(made()).toEqual([])
+  }
   expect(await press()).toMatchObject({ ok: true })
   expect(step('make').text).toBe('유튜브에서 지워진 방송이라 새로 만들었습니다')
   expect(one().id).not.toBe(id)

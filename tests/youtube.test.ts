@@ -12,7 +12,7 @@ import {
   fakeGoogle,
   type Youtube,
 } from '../apps/desktop/src/modules/broadcast/youtube.ts'
-import { YoutubeError } from '../apps/desktop/src/modules/broadcast/youtube-api.ts'
+import { YoutubeError, youtubeApi } from '../apps/desktop/src/modules/broadcast/youtube-api.ts'
 import { openSettings, type Settings } from '../apps/desktop/src/settings.ts'
 import { startFakeYoutube, type Consent, type FakeYoutube } from '../tools/fake-youtube/youtube.ts'
 import { FAKE_SECRET } from './fake-module.ts'
@@ -577,4 +577,21 @@ test('열쇠와 토큰은 저장한 것(잠긴 글)·로그·화면 어디에도
   // 잠긴 글로는 들어 있다(시험이 빈 것을 본 것이 아닌지)
   expect(settings.getSecret('secret.google')).toMatchObject({ secret: 'fake-client-secret' })
   expect(log.read().join()).toContain('invalid_client')
+})
+
+test('ID 로 물었는데 다른 것이 오면 쓰지 않는다. 그 ID 로 고치거나 지우면 사람의 방송이 바뀐다', async () => {
+  const api = youtubeApi({
+    base: fake.url,
+    token: async () => 'fake-token',
+    askMs: 1000,
+    log,
+    date: () => {},
+    lost: () => {},
+  })
+  const answer = vi.spyOn(globalThis, 'fetch')
+  closers.push(() => answer.mockRestore())
+  const both = () => Response.json({ items: [{ id: 'theirs' }, { id: 'mine' }] })
+  answer.mockImplementation(async () => both())
+  expect((await api.broadcast('mine'))?.id).toBe('mine')
+  expect(await api.broadcast('gone')).toBeUndefined()
 })
