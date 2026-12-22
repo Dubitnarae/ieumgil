@@ -145,9 +145,9 @@ test('-1 dB 를 넘는 순간이 10초 안에 5번이면 주의, 60초 동안 �
   const w = new Watch()
   const loud = [{ mag: -8, peak: 0 }]
   const calm = [{ mag: -20, peak: -12 }]
-  // 넘은 채로 이어지는 것은 한 번으로 센다
-  for (let t = 0; t < 3000; t += 50) w.meter(t, loud)
-  expect(ids(w, 3000)).toEqual([])
+  // 1초 안에서는 넘은 채로 이어져도 한 번으로 센다(50 ms 마다 오는 값을 하나씩 세지 않는다)
+  for (let t = 0; t < 1000; t += 50) w.meter(t, loud)
+  expect(ids(w, 1000)).toEqual([])
   for (const t of [3000, 5000, 7000]) {
     w.meter(t, calm)
     w.meter(t + 100, loud)
@@ -174,6 +174,21 @@ test('-1 dB 를 넘는 순간이 10초 안에 5번이면 주의, 60초 동안 �
     idle.meter(t + 1, loud)
   }
   expect(ids(idle, 5000, { streaming: false })).toEqual([])
+})
+
+test('-1 dB 위에 붙어 있으면 1초마다 한 번 더 세어 4초에 주의, 붙어 있는 동안은 풀리지 않는다', () => {
+  const w = new Watch()
+  const pinned = [{ mag: -6, peak: -0.5 }]
+  let t = 0
+  const hold = (until: number) => {
+    for (; t <= until; t += 50) w.meter(t, pinned)
+  }
+  hold(3950)
+  expect(ids(w, 3950)).toEqual([])
+  hold(4000)
+  expect(w.check(4000, LIVE)).toMatchObject([{ id: 'loud', level: 'warn', at: 0 }])
+  hold(70_000)
+  expect(ids(w, 70_000)).toEqual(['loud:warn'])
 })
 
 test('본 화면에서 송출 중 그림이 120초 같으면 주의, 바뀌면 풀리고, 그림을 못 받는 동안은 보지 않는다', () => {

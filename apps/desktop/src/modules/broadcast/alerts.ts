@@ -14,6 +14,7 @@ const SILENT_MS = 60_000
 const LOUD_DB = -1
 const LOUD_TIMES = 5
 const LOUD_IN_MS = 10_000
+const LOUD_AGAIN_MS = 1000
 const LOUD_CLEAR_MS = 60_000
 const FROZEN_MS = 120_000
 
@@ -64,8 +65,9 @@ export class Watch {
   meter(now: number, channels: Channel[]) {
     if (channels.some((c) => c.mag >= SILENT_DB)) this.#lastSound = now
     const over = channels.some((c) => c.peak >= LOUD_DB)
-    // 넘은 채로 이어지는 것은 한 번으로, 올라가는 순간만 센다
-    if (over && !this.#over) {
+    // 50 ms 마다 오는 값을 하나씩 세지 않게 올라가는 순간을 센다. 넘은 채로 붙어 있는 것이 가장 심하므로
+    // 그때는 1초마다 한 번 더 센다
+    if (over && (!this.#over || now - this.#lastEdge >= LOUD_AGAIN_MS)) {
       this.#edges = [...this.#edges.filter((t) => t >= now - LOUD_IN_MS), now]
       this.#lastEdge = now
       if (this.#loudAt === undefined && this.#edges.length >= LOUD_TIMES)
