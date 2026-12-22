@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react'
 import type { JournalItem, ModuleView, Overall } from '../../../packages/shared/api.ts'
 import { HOWS, type Level } from '../../../packages/shared/module.ts'
-import { run, useStore } from './store.ts'
+import { Broadcast } from './Broadcast.tsx'
+import { Actions, Alerts, Bar, clock, Metrics } from './parts.tsx'
+import { Settings } from './Settings.tsx'
+import { useStore } from './store.ts'
 
 const ICONS: Record<Overall['level'], string> = { ok: '✅', warn: '⚠️', bad: '⛔' }
 const LABELS: Record<Level, string> = { ok: '정상', warn: '주의', bad: '위험', off: '연결 안 됨' }
 const JOURNAL = 'journal'
-
-const clock = (at: number) => new Date(at).toLocaleTimeString('sv')
+const SETTINGS = 'settings'
 
 function Clock() {
   const [now, setNow] = useState(() => Date.now())
@@ -34,8 +36,9 @@ function Hero({ overall, modules }: { overall: Overall; modules: ModuleView[] })
     )
     .slice(0, 4)
   return (
-    <section className={`hero st-${overall.level}`} aria-live="polite">
-      <div className="hero-main">
+    <section className={`hero st-${overall.level}`}>
+      {/* 숫자 칸은 송출 중 1초에 10번 바뀌므로, 읽어 주는 프로그램에는 판정만 알린다 */}
+      <div className="hero-main" aria-live="polite">
         <div className="hero-icon" aria-hidden>
           {ICONS[overall.level]}
         </div>
@@ -49,6 +52,7 @@ function Hero({ overall, modules }: { overall: Overall; modules: ModuleView[] })
           <div key={k.key} className="kpi">
             <dt>{k.label}</dt>
             <dd>{k.value}</dd>
+            {k.bar !== undefined && <Bar value={k.bar} />}
             <small>{k.sub}</small>
           </div>
         ))}
@@ -77,36 +81,9 @@ function ModulePanel({ m }: { m: ModuleView }) {
       <h2>
         {info.name} {info.version && <small>v{info.version}</small>}
       </h2>
-      {status.alerts.map((a) => (
-        <p key={a.id} className={`alert a-${a.level}`} role="alert">
-          {a.text} <small>{clock(a.at)}부터</small>
-        </p>
-      ))}
-      {status.metrics.length > 0 && (
-        <dl className="metrics">
-          {status.metrics.map((x) => (
-            <div key={x.id}>
-              <dt>{x.label}</dt>
-              <dd>{x.value}</dd>
-              <small>{x.sub}</small>
-            </div>
-          ))}
-        </dl>
-      )}
-      {status.actions.length > 0 && (
-        <div className="actions">
-          {status.actions.map((a) => (
-            <button
-              key={a.id}
-              disabled={!!a.blocked}
-              title={a.blocked}
-              onClick={() => run(info.id, a.id)}
-            >
-              {a.label}
-            </button>
-          ))}
-        </div>
-      )}
+      <Alerts list={status.alerts} />
+      <Metrics list={status.metrics} />
+      <Actions module={info.id} list={status.actions} />
       {!status.alerts.length && !status.metrics.length && !status.actions.length && (
         <p className="empty">
           {status.headline}. {status.detail}
@@ -190,14 +167,20 @@ export function App() {
             ))}
           </nav>
           <div className="tabs">
-            <button aria-pressed={tab !== JOURNAL} onClick={() => setTab(picked?.info.id ?? 'pc')}>
+            <button aria-pressed={!!picked} onClick={() => setTab(picked?.info.id ?? 'pc')}>
               자세히
             </button>
             <button aria-pressed={tab === JOURNAL} onClick={() => setTab(JOURNAL)}>
               기록
             </button>
+            <button aria-pressed={tab === SETTINGS} onClick={() => setTab(SETTINGS)}>
+              설정
+            </button>
           </div>
-          {picked && <ModulePanel m={picked} />}
+          {/* 전용 화면이 필요한 모듈만 따로 두고, 나머지는 공통 화면으로 본다 */}
+          {picked?.info.id === 'broadcast' && <Broadcast m={picked} />}
+          {picked && picked.info.id !== 'broadcast' && <ModulePanel m={picked} />}
+          {tab === SETTINGS && <Settings />}
           {tab === JOURNAL && (
             <Journal
               items={journal}
