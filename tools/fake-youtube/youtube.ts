@@ -192,7 +192,7 @@ export async function startFakeYoutube({ port = 0, now = Date.now } = {}) {
   let clash: string | undefined
   let count = 0
   const next = () => String(++count).padStart(4, '0')
-  const fails = new Map<Op, Fail>()
+  const fails = new Map<Op, { how: Fail; skip: number }>()
   const codes = new Map<string, Grant & { challenge: string; redirect: string; keep: boolean }>()
   const refresh = new Map<string, Grant>()
   const access = new Map<string, Grant & { until: number }>()
@@ -311,6 +311,11 @@ export async function startFakeYoutube({ port = 0, now = Date.now } = {}) {
     describe(id: string, description: string) {
       const b = broadcasts.get(id)
       if (b) b.snippet.description = description
+    },
+    /** 공개 범위를 바꾼다 */
+    share(id: string, privacy: string) {
+      const b = broadcasts.get(id)
+      if (b) b.status.privacyStatus = privacy
     },
     remove: (id: string) => broadcasts.delete(id),
     /** 방송이 켜지거나 끝난 것처럼 */
@@ -527,7 +532,9 @@ export async function startFakeYoutube({ port = 0, now = Date.now } = {}) {
     },
     'liveBroadcasts.list'(q) {
       const by = only(q.params, ['broadcastStatus', 'id', 'mine'])
-      const all = ofChannel(broadcasts, q.me)
+      const late = (b: Broadcast) =>
+        b.by === 'api' && now() < Date.parse(b.snippet.publishedAt) + fake.lagMs
+      const all = ofChannel(broadcasts, q.me).filter((b) => !late(b))
       if (by === 'id') return list(q, 'liveBroadcast', byId(all, q.params.get('id')), false)
       const want = STATES[by === 'mine' ? 'all' : (q.params.get('broadcastStatus') ?? '')]
       if (!want) throw new Refuse(400, 'invalidParameter')
@@ -573,7 +580,9 @@ export async function startFakeYoutube({ port = 0, now = Date.now } = {}) {
         throw new Refuse(403, 'selfDeclaredMadeForKidsModificationNotAllowed')
       checkBroadcast(snippet, status, false)
       // 지금 문서는 빠진 칸이 그대로 남는다고 한다. 예전 문서처럼 지우는 쪽도 켜 볼 수 있다
-      const cleared = fake.updateClears ? { description: '', categoryId: '24' } : {}
+      const cleared = fake.updateClears
+        ? { description: '', categoryId: '24', scheduledEndTime: undefined }
+        : {}
       if (parts.includes('snippet')) {
         Object.assign(b.snippet, cleared, snippet)
         b.snippet.scheduledStartTime = utc(Date.parse(b.snippet.scheduledStartTime))
@@ -704,8 +713,9 @@ export async function startFakeYoutube({ port = 0, now = Date.now } = {}) {
     const op = ROUTES[`${req.method} ${url.pathname}` as keyof typeof ROUTES] as Op | undefined
     if (!op) return void res.writeHead(404).end()
     requests.push(op)
-    const fail = fails.get(op)
-    fails.delete(op)
+    const planned = fails.get(op)
+    const fail = planned && planned.skip-- <= 0 ? planned.how : undefined
+    if (fail) fails.delete(op)
     let status = 200
     let answer: unknown
     try {
@@ -758,14 +768,16 @@ export async function startFakeYoutube({ port = 0, now = Date.now } = {}) {
     slowMs: 3000,
     /** liveBroadcasts.update 에서 빠진 칸을 지운다(예전 문서의 동작). 처음 값은 그대로 두기 */
     updateClears: false,
+    /** API 로 만든 방송이 이만큼 지나야 목록에 나온다. 문서에는 바로 나온다는 말이 없어, 늦는 쪽도 켜 볼 수 있게 둔다 */
+    lagMs: 0,
     get scenario() {
       return scenario
     },
     set scenario(to: Scenario) {
       setScenario(to)
     },
-    /** 다음에 오는 그 요청 하나만 실패시킨다 */
-    failNext: (op: Op, how: Fail) => void fails.set(op, how),
+    /** 다음에 오는 그 요청 하나만 실패시킨다. skip 을 적으면 그만큼은 그냥 지나간 다음 것 */
+    failNext: (op: Op, how: Fail, skip = 0) => void fails.set(op, { how, skip }),
     /** 나눠 준 access token 을 지금 모두 만료시킨다. 다시 받기는 된다 */
     expireTokens: () => access.clear(),
     async close() {
