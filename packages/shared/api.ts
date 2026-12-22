@@ -42,6 +42,24 @@ export type ObsInput = ObsSettings & { password?: string }
 export type SettingsView = { obs: ObsSettings & { passwordSet: boolean } }
 export type ObsChoices = { scenes: ObsRef[]; inputs: (ObsRef & { kind: string })[] }
 
+/** picture 는 data URL. 못 받았으면 빈 글 */
+export type YoutubeChannel = { id: string; name: string; picture: string }
+export type YoutubeView = {
+  /** 구글에서 받은 열쇠 파일을 넣어 두었는지 */
+  keySet: boolean
+  /** none: 로그인하지 않음 / checking: 확인하는 중 / expired: 로그인이 풀림 /
+   *  other: 로그인한 계정의 채널이 처음 확인한 채널이 아님 / offline: 인터넷이 안 되어 확인하지 못함 */
+  state: 'none' | 'checking' | 'ok' | 'expired' | 'other' | 'offline'
+  /** 사람이 맞다고 확인한 채널 */
+  channel: YoutubeChannel | null
+  /** 브라우저에서 로그인하기를 기다리는 중 */
+  waiting: boolean
+  /** 로그인했지만 아직 [이 채널이 맞음]을 누르지 않은 채널 */
+  found: YoutubeChannel | null
+  /** 마지막 로그인이 안 된 이유. 없으면 빈 글 */
+  problem: string
+}
+
 /** 저장한 장면·입력을 OBS 목록에서 찾는다. 이름을 바꿔도 찾게 UUID 먼저, 다시 만든 것도 찾게 다음은 이름 */
 export const findRef = <T extends ObsRef>(list: T[], want: ObsRef | null | undefined) =>
   want

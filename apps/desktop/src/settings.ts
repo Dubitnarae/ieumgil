@@ -8,6 +8,8 @@ export type Secret = { seal: (text: string) => string; open: (sealed: string) =>
 
 const OBS = 'obs'
 const OBS_PASSWORD = 'secret.obs.password'
+/** 잠가서 두는 값의 이름. 이 이름으로 읽고 쓰는 것만 비밀값이다 */
+export type SecretName = `secret.${string}`
 export const OBS_DEFAULT: ObsSettings = {
   url: 'ws://127.0.0.1:4455',
   exe: 'C:\\Program Files\\obs-studio\\bin\\64bit\\obs64.exe',
@@ -65,18 +67,38 @@ export type Settings = ReturnType<typeof openSettings>
 export function openSettings(db: Db, secret: Secret) {
   const listeners = new Set<() => void>()
   const obs = (): ObsSettings => ({ ...OBS_DEFAULT, ...JSON.parse(db.getSetting(OBS) ?? '{}') })
-  /** 다른 PC 나 다른 Windows 계정에서 가져온 DB 처럼 풀 수 없으면 넣지 않은 것으로 본다 */
-  function obsPassword() {
-    const sealed = db.getSetting(OBS_PASSWORD)
+  /** 잠가 둔 글. 다른 PC 나 다른 Windows 계정에서 가져온 DB 처럼 풀 수 없으면 넣지 않은 것으로 본다 */
+  function unseal(name: SecretName) {
+    const sealed = db.getSetting(name)
     try {
       return sealed ? secret.open(sealed) : ''
     } catch {
       return ''
     }
   }
+  /** 잠근 글. 빈 글은 지운다는 뜻이라 그대로 둔다 */
+  function seal(text: string, what = '비밀값을') {
+    try {
+      return text && secret.seal(text)
+    } catch {
+      throw new Error(`${what} 잠그지 못했습니다. 이음길을 다시 켜 주세요.`)
+    }
+  }
+  const obsPassword = () => unseal(OBS_PASSWORD)
   return {
     obs,
     obsPassword,
+    /** 잠가 둔 값. 없거나 읽을 수 없으면 null */
+    getSecret<T>(name: SecretName): T | null {
+      try {
+        return JSON.parse(unseal(name) || 'null')
+      } catch {
+        return null
+      }
+    },
+    /** 잠가서 저장한다. null 이면 지운다. 잠그지 못하면 저장하지 않고 오류를 낸다 */
+    setSecret: (name: SecretName, value: object | null) =>
+      db.setSetting(name, seal(value ? JSON.stringify(value) : '')),
     view: (): SettingsView => ({ obs: { ...obs(), passwordSet: !!db.getSetting(OBS_PASSWORD) } }),
     /** 검사한 뒤에 저장하고, 바뀐 것의 이름을 돌려준다. 하나라도 틀리면 아무것도 저장하지 않는다 */
     saveObs(raw: unknown): string[] {
@@ -100,13 +122,7 @@ export function openSettings(db: Db, secret: Secret) {
         return []
       }
       // 잠그다 실패하면 주소만 저장되고 비밀번호는 옛것으로 남지 않게, 저장하기 전에 먼저 잠근다
-      let sealed = ''
-      if (secretNext)
-        try {
-          sealed = secret.seal(secretNext)
-        } catch {
-          throw new Error('비밀번호를 잠그지 못했습니다. 이음길을 다시 켜 주세요.')
-        }
+      const sealed = seal(secretNext ?? '', '비밀번호를')
       db.setSetting(OBS, JSON.stringify(next))
       if (secretNext !== undefined) db.setSetting(OBS_PASSWORD, sealed)
       for (const tell of listeners) tell()

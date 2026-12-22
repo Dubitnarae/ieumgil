@@ -94,6 +94,18 @@ test('비밀번호를 잠그지 못하면 아무것도 저장하지 않고 알�
   expect(tell).not.toHaveBeenCalled()
 })
 
+test('다른 비밀값도 잠가서 두고, null 이면 지우며, 깨진 값은 없는 것으로 본다', () => {
+  const { db, settings } = make()
+  expect(settings.getSecret('secret.youtube')).toBeNull()
+  settings.setSecret('secret.youtube', { refresh: 'fake-refresh-1' })
+  expect(settings.getSecret('secret.youtube')).toEqual({ refresh: 'fake-refresh-1' })
+  expect(rows(db)).not.toContain('fake-refresh-1')
+  settings.setSecret('secret.youtube', null)
+  expect(settings.getSecret('secret.youtube')).toBeNull()
+  db.setSetting('secret.youtube', FAKE_SECRET.seal('{깨짐'))
+  expect(settings.getSecret('secret.youtube')).toBeNull()
+})
+
 test('잠근 비밀번호를 풀 수 없으면 넣지 않은 것으로 본다', () => {
   const db = openDb(':memory:')
   openSettings(db, FAKE_SECRET).saveObs({ ...OBS_DEFAULT, password: PW })
