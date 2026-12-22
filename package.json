@@ -9,7 +9,7 @@
   "type": "module",
   "main": "out/main/index.js",
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=22.18.0"
   },
   "repository": "https://github.com/Dubitnarae/ieumgil",
   "scripts": {
