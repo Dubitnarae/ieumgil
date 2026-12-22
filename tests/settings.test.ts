@@ -77,6 +77,23 @@ test('틀린 값은 쉬운 말로 거절하고 아무것도 저장하지 않는�
   expect(rows(db)).toBe('[]')
 })
 
+test('비밀번호를 잠그지 못하면 아무것도 저장하지 않고 알리지도 않는다', () => {
+  const db = openDb(':memory:')
+  const settings = openSettings(db, {
+    ...FAKE_SECRET,
+    seal: () => {
+      throw new Error('Encryption is not available.')
+    },
+  })
+  const tell = vi.fn()
+  settings.onObs(tell)
+  expect(() =>
+    settings.saveObs({ ...OBS_DEFAULT, url: 'ws://127.0.0.1:4456', password: PW }),
+  ).toThrow('비밀번호를 잠그지 못했습니다. 이음길을 다시 켜 주세요.')
+  expect(rows(db)).toBe('[]')
+  expect(tell).not.toHaveBeenCalled()
+})
+
 test('잠근 비밀번호를 풀 수 없으면 넣지 않은 것으로 본다', () => {
   const db = openDb(':memory:')
   openSettings(db, FAKE_SECRET).saveObs({ ...OBS_DEFAULT, password: PW })

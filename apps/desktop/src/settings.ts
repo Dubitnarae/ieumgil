@@ -99,9 +99,16 @@ export function openSettings(db: Db, secret: Secret) {
         if (secretNext !== undefined) for (const tell of listeners) tell()
         return []
       }
+      // 잠그다 실패하면 주소만 저장되고 비밀번호는 옛것으로 남지 않게, 저장하기 전에 먼저 잠근다
+      let sealed = ''
+      if (secretNext)
+        try {
+          sealed = secret.seal(secretNext)
+        } catch {
+          throw new Error('비밀번호를 잠그지 못했습니다. 이음길을 다시 켜 주세요.')
+        }
       db.setSetting(OBS, JSON.stringify(next))
-      if (secretNext !== undefined)
-        db.setSetting(OBS_PASSWORD, secretNext && secret.seal(secretNext))
+      if (secretNext !== undefined) db.setSetting(OBS_PASSWORD, sealed)
       for (const tell of listeners) tell()
       return changed.map((k) => NAMES[k])
     },
