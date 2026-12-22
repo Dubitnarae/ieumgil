@@ -93,6 +93,22 @@ export type Api = {
   obsChoices: () => ObsChoices | null
   /** 모듈의 작은 화면 미리보기. 없으면 null */
   preview: (module: string) => string | null
+  youtube: () => YoutubeView
+  /** OBS 에 무엇이 들어 있는지까지 읽어 온다 */
+  streamKey: () => StreamKeyView
+  /** 아래는 모두 방송실 PC 의 관리자만. 화면에 띄울 글을 돌려준다.
+   *  구글에서 받은 열쇠 파일(JSON)의 내용을 넣는다 */
+  saveGoogleKey: (file: string) => string
+  /** 브라우저를 열고, 로그인이 끝날 때까지(길면 5분) 기다렸다가 답한다 */
+  youtubeLogin: () => string
+  youtubeCancel: () => string
+  /** 화면에서 본 채널이 맞다고 함 */
+  youtubeConfirm: (channelId: string) => string
+  youtubeDisconnect: () => string
+  /** again 이 true 면 이미 있어도 새로 만들어 바꾼다 */
+  makeStreamKey: (again: boolean) => string
+  putStreamKey: () => string
+  restoreStreamKey: () => string
 }
 
 /** 서버 → 화면 */

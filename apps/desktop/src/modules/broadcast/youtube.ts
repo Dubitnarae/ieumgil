@@ -7,6 +7,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { CodeChallengeMethod, OAuth2Client } from 'google-auth-library'
 import type { YoutubeChannel, YoutubeView } from '../../../../../packages/shared/api.ts'
+import type { Metric } from '../../../../../packages/shared/module.ts'
 import { NO_LOG, type Log } from '../../log.ts'
 import type { Settings } from '../../settings.ts'
 import { EXPIRED, NO_CHANNEL, rec, text, word, youtubeApi, YoutubeError } from './youtube-api.ts'
@@ -53,6 +54,16 @@ const TROUBLES: Partial<Record<State, string>> = {
   expired: EXPIRED,
   other:
     '로그인한 계정의 채널이 처음 확인한 채널과 다릅니다. 설정에서 채널 주인 계정으로 다시 로그인해 주세요.',
+}
+
+/** 방송 숫자 칸에 보일 글과 그 아래 할 일. 할 일이 없으면 채널 이름을 적는다 */
+const SHOWN: Record<State, [value: string, todo?: string]> = {
+  none: ['로그인 필요', '설정 → 유튜브'],
+  checking: ['확인하는 중'],
+  ok: ['로그인됨'],
+  expired: ['로그인 풀림', '설정에서 다시 로그인해 주세요'],
+  other: ['다른 채널', '설정에서 다시 로그인해 주세요'],
+  offline: ['확인 못 함', '인터넷 연결을 확인해 주세요'],
 }
 
 /** 구글에서 받은 데스크톱 앱 열쇠 파일. 파일에 적힌 주소(auth_uri, token_uri)는 쓰지 않는다 */
@@ -309,6 +320,11 @@ export function createYoutube(o: Options) {
       problem,
     }),
 
+    metric(): Metric {
+      const [value, todo] = SHOWN[state]
+      return { id: 'youtube', label: '유튜브', value, sub: todo ?? saved?.channel.name }
+    },
+
     saveKey(raw: unknown): Done {
       const next = readKey(raw)
       if (next.id === key?.id && next.secret === key.secret)
@@ -362,7 +378,12 @@ export function createYoutube(o: Options) {
         change()
       }
     },
-    cancel: () => stopLogin('로그인을 그만두었습니다.'),
+    /** 기다리던 login() 은 이 글로 끝난다 */
+    cancel(): Done {
+      const text = '로그인을 그만두었습니다.'
+      stopLogin(text)
+      return { text }
+    },
 
     /** 사람이 화면에서 보고 맞다고 한 채널 */
     confirm(channelId: unknown): Done {

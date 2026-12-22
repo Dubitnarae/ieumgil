@@ -1,4 +1,5 @@
 // 이음길 전용 스트림 키를 가상 유튜브와 가상 OBS 에 붙여 확인한다: 만들고, OBS 에 넣고, 사람의 원래 키로 되돌린다.
+// 설정 화면이 부르는 서버 기능(누가 부를 수 있는지, 비밀값이 새지 않는지)도 여기서 본다.
 // 실제 구글과 OBS 로 나가지 않게 주소를 늘 넣어 준다.
 import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -9,10 +10,13 @@ import { openLog, type Log } from '../apps/desktop/src/log.ts'
 import { createBroadcast } from '../apps/desktop/src/modules/broadcast/broadcast.ts'
 import { linkObs, READS, WRITES } from '../apps/desktop/src/modules/broadcast/obs.ts'
 import { fakeGoogle } from '../apps/desktop/src/modules/broadcast/youtube.ts'
+import { startServer } from '../apps/desktop/src/server/server.ts'
 import { OBS_DEFAULT, openSettings, type Settings } from '../apps/desktop/src/settings.ts'
+import type { Me } from '../packages/shared/api.ts'
 import { startFakeObs, type FakeObs } from '../tools/fake-obs/obs.ts'
 import { startFakeYoutube, type FakeYoutube } from '../tools/fake-youtube/youtube.ts'
 import { FAKE_SECRET } from './fake-module.ts'
+import { joinServer } from './join.ts'
 
 const KEY = readFileSync(new URL('../tools/fake-youtube/fake-client.json', import.meta.url), 'utf8')
 const PW = 'fake-obs-password'
@@ -24,6 +28,7 @@ let db: Db
 let log: Log
 let settings: Settings
 let broadcast: ReturnType<typeof createBroadcast>
+let server: Awaited<ReturnType<typeof startServer>> | undefined
 /** true 면 비밀값을 잠그지 못한다 */
 let broken = false
 
@@ -49,6 +54,8 @@ beforeEach(async () => {
   })
 })
 afterEach(async () => {
+  server?.close()
+  server = undefined
   broadcast.close()
   await obs.close()
   await yt.close()
@@ -60,11 +67,12 @@ async function login() {
   await youtube.login()
   youtube.confirm(youtube.view().found!.id)
 }
+const obsUp = () => vi.waitFor(() => expect(broadcast.choices()).not.toBeNull(), { timeout: 2000 })
 /** OBS 와 이어지고 유튜브 채널까지 연결된 데서 시작한다 */
 async function ready() {
   broadcast.youtube.saveKey(KEY)
   await login()
-  await vi.waitFor(() => expect(broadcast.choices()).not.toBeNull(), { timeout: 2000 })
+  await obsUp()
   return broadcast.streamKey
 }
 /** OBS 가 꺼지고 이음길도 그것을 안 때까지 */
@@ -343,4 +351,127 @@ test('스트림 키는 전용 키도 사람의 키도 저장한 것(잠긴 글)�
   expect(settings.getSecret('secret.obs.original')).toMatchObject({
     streamServiceSettings: { key: OLD },
   })
+})
+
+const serve = async () =>
+  (server = await startServer({
+    db,
+    log,
+    settings,
+    uiDir: mkdtempSync(join(tmpdir(), 'ieumgil-')),
+    port: 0,
+    modules: [broadcast],
+    broadcast,
+  }))
+
+test('설정 화면의 서버 기능: 방송실 PC 에서 처음부터 끝까지 하면 바꾼 것이 기록에 남고, 화면으로 가는 글 어디에도 비밀값이 없다', async () => {
+  const { url } = await serve()
+  await obsUp()
+  const { call, seen } = await joinServer(url)
+  const ask = async (name: string, ...args: unknown[]) => {
+    const { value, error } = await call(name, ...args)
+    return error ?? value
+  }
+  expect(await ask('youtubeLogin')).toContain('열쇠 파일(JSON)')
+  // 깨진 파일의 내용을 오류 글에 옮기지 않는다
+  expect(await ask('saveGoogleKey', KEY.slice(0, -5))).toContain('읽지 못했습니다')
+  expect(await ask('saveGoogleKey', KEY)).toContain('[구글로 로그인]')
+  expect(await ask('youtubeLogin')).toContain('확인해 주세요')
+  const { found } = await ask('youtube')
+  expect(found.name).toBe('가상 교회 채널')
+  expect(await ask('youtubeConfirm', '다른-채널')).toContain('다시 로그인')
+  expect(await ask('youtubeConfirm', found.id)).toBe('유튜브 채널을 연결했습니다.')
+  expect(await ask('putStreamKey')).toContain('먼저 [전용 스트림 키 만들기]')
+  expect(await ask('makeStreamKey', false)).toContain('만들었습니다')
+  // 새로 바꾸는 것은 true 라고 분명히 적었을 때만
+  expect(await ask('makeStreamKey', 'yes')).toContain('이미')
+  expect(await ask('putStreamKey')).toBe('OBS에 이음길 전용 키를 넣었습니다.')
+  expect(await ask('putStreamKey')).toContain('이미')
+  expect(await ask('streamKey')).toEqual({
+    tail: made()[0].slice(-4),
+    otherChannel: false,
+    obs: 'ours',
+    original: true,
+  })
+  expect(await ask('makeStreamKey', true)).toContain('만들었습니다')
+  obs.startStream()
+  expect(await ask('restoreStreamKey')).toContain('송출 중에는')
+  obs.stopStream()
+  expect(await ask('restoreStreamKey')).toContain('되돌렸습니다')
+  yt.scenario = 'logged-out'
+  expect(await ask('makeStreamKey', true)).toContain('로그인이 풀렸습니다')
+  yt.scenario = 'normal'
+  yt.consent = 'other'
+  expect(await ask('youtubeLogin')).toContain('처음 확인한 채널과 다릅니다')
+  expect(await ask('youtubeDisconnect')).toBe('유튜브 연결을 끊었습니다.')
+  expect(await ask('youtube')).toMatchObject({ keySet: true, state: 'none', channel: null })
+
+  await vi.waitFor(() =>
+    expect(seen.journal.map((j) => j.text)).toEqual([
+      '설정: 유튜브 열쇠 파일을 넣었습니다',
+      '설정: 유튜브 채널 「가상 교회 채널」을 연결했습니다',
+      '설정: 이음길 전용 스트림 키를 만들었습니다',
+      '설정: OBS에 이음길 전용 스트림 키를 넣었습니다',
+      '설정: 이음길 전용 스트림 키를 새로 만들었습니다',
+      '설정: OBS를 원래 스트림 키로 되돌렸습니다',
+      '설정: 유튜브 연결을 끊었습니다',
+    ]),
+  )
+  expect(seen.journal[0]).toMatchObject({ kind: 'note', module: 'broadcast', who: '방송실 PC' })
+  const everything = [
+    ...seen.raw,
+    ...log.read(),
+    JSON.stringify(db.journal(100)),
+    JSON.stringify(db.sql.prepare('SELECT * FROM settings').all()),
+  ].join('\n')
+  const secrets = [...yt.secrets, OLD, PW, 'fake-client-secret', 'fake-client-id']
+  expect(secrets.length).toBeGreaterThan(8)
+  for (const secret of secrets) expect(everything, secret).not.toContain(secret)
+})
+
+test('휴대폰과 관리자가 아닌 사람은 상태만 보고, 바꾸는 기능은 하나도 부르지 못한다', async () => {
+  const { api } = await serve()
+  const streamKey = await ready()
+  await streamKey.make(false)
+  await streamKey.put()
+  const before = [yt.requests.length, obs.requests.length, db.journal(100).length]
+  const phone: Me = { name: '휴대폰', role: 'admin', local: false }
+  const volunteer: Me = { name: '봉사자', role: 'volunteer', local: true }
+  const jobs: [string, (me: Me) => unknown][] = [
+    ['saveGoogleKey', (me) => api.saveGoogleKey(me, KEY)],
+    ['youtubeLogin', (me) => api.youtubeLogin(me)],
+    ['youtubeCancel', (me) => api.youtubeCancel(me)],
+    ['youtubeConfirm', (me) => api.youtubeConfirm(me, 'UCfake-church-channel-00')],
+    ['youtubeDisconnect', (me) => api.youtubeDisconnect(me)],
+    ['makeStreamKey', (me) => api.makeStreamKey(me, true)],
+    ['putStreamKey', (me) => api.putStreamKey(me)],
+    ['restoreStreamKey', (me) => api.restoreStreamKey(me)],
+  ]
+  for (const [name, job] of jobs) {
+    await expect(job(phone), name).rejects.toThrow('방송실 PC에서만 바꿀 수 있습니다')
+    await expect(job(volunteer), name).rejects.toThrow('관리자만 바꿀 수 있습니다')
+  }
+  expect(yt.requests).toHaveLength(before[0])
+  expect(obs.requests.filter((r) => r.startsWith('Set'))).toHaveLength(1)
+  expect(db.journal(100)).toHaveLength(before[2])
+  expect(api.youtube(phone)).toMatchObject({ state: 'ok', channel: { name: '가상 교회 채널' } })
+  expect(await api.streamKey(phone)).toMatchObject({ obs: 'ours', original: true })
+})
+
+test('유튜브 로그인 상태는 OBS 가 꺼져 있어도 방송의 숫자 칸에 보인다', async () => {
+  const shown = () => broadcast.status().metrics.find((m) => m.id === 'youtube')
+  expect(shown()).toEqual({
+    id: 'youtube',
+    label: '유튜브',
+    value: '로그인 필요',
+    sub: '설정 → 유튜브',
+  })
+  await ready()
+  expect(shown()).toMatchObject({ value: '로그인됨', sub: '가상 교회 채널' })
+  expect(broadcast.status().headline).toBe('송출 안 함')
+  await off()
+  expect(shown()).toMatchObject({ value: '로그인됨' })
+  yt.scenario = 'logged-out'
+  await expect(broadcast.youtube.api().playlists()).rejects.toThrow('로그인이 풀렸습니다')
+  expect(shown()).toMatchObject({ value: '로그인 풀림', sub: '설정에서 다시 로그인해 주세요' })
 })

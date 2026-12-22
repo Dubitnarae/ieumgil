@@ -4,6 +4,7 @@ import { app, BrowserWindow, dialog, safeStorage, shell } from 'electron'
 import { openDb } from './db/db.ts'
 import { openLog, scrub } from './log.ts'
 import { createBroadcast } from './modules/broadcast/broadcast.ts'
+import { fakeGoogle } from './modules/broadcast/youtube.ts'
 import { createPc } from './modules/pc.ts'
 import { createWaiting, WAITING } from './modules/waiting.ts'
 import { startServer } from './server/server.ts'
@@ -12,6 +13,10 @@ import { openSettings } from './settings.ts'
 const PORT = 8940
 
 app.setAppUserModelId('com.dubitnarae.ieumgil')
+// 가상 유튜브(npm run fake-youtube)의 주소. 개발 모드에서만 보고, 설치한 앱에서는 무시한다
+const fake = app.isPackaged ? undefined : process.env.IEUMGIL_FAKE_YOUTUBE
+// 가상으로 시험한 열쇠·채널·기록이 진짜 자료에 섞이지 않게 저장하는 곳을 나눈다
+if (fake) app.setPath('userData', `${app.getPath('userData')}-fake`)
 // 두 번 켜면 같은 방송을 두 프로그램이 다루게 되므로 하나만 허용한다
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
@@ -37,12 +42,19 @@ else {
         seal: (text) => safeStorage.encryptString(text).toString('base64'),
         open: (sealed) => safeStorage.decryptString(Buffer.from(sealed, 'base64')),
       })
-      const broadcast = createBroadcast({ settings, log })
+      const broadcast = createBroadcast({
+        settings,
+        log,
+        // 가상 유튜브는 사람이 계정을 고른 것처럼 바로 돌려보내므로 브라우저를 열지 않는다
+        youtube: fake
+          ? { endpoints: fakeGoogle(fake), openUrl: (url) => fetch(url) }
+          : { openUrl: (url) => shell.openExternal(url) },
+      })
       const server = await startServer({
         db,
         log,
         settings,
-        obsChoices: broadcast.choices,
+        broadcast,
         uiDir: join(import.meta.dirname, '../renderer'),
         port: PORT,
         version: app.getVersion(),

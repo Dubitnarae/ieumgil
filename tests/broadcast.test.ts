@@ -61,7 +61,7 @@ test('가상 OBS에서 장면을 바꾸면 1초 안에 화면의 상태판에 �
     uiDir,
     port: 0,
     modules: [broadcast],
-    obsChoices: broadcast.choices,
+    broadcast,
   })
   closers.push(() => server.close())
   const ws = new WebSocket(server.url.replace('http', 'ws'), { origin: server.url })

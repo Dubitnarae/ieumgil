@@ -12,7 +12,6 @@ import {
   type ClientMessage,
   type JournalItem,
   type Me,
-  type ObsChoices,
   type ObsInput,
   type ServerMessage,
 } from '../../../../packages/shared/api.ts'
@@ -21,6 +20,8 @@ import type { Db } from '../db/db.ts'
 import { Hub } from '../hub/hub.ts'
 import { overall } from '../hub/overall.ts'
 import { NO_LOG, scrub, type Log } from '../log.ts'
+import type { Broadcast } from '../modules/broadcast/broadcast.ts'
+import type { Done } from '../modules/broadcast/youtube.ts'
 import type { Settings } from '../settings.ts'
 
 const FLUSH_MS = 100 // 바뀐 상태를 모아서 보내는 간격
@@ -34,6 +35,8 @@ const TYPES: Record<string, string> = {
   '.png': 'image/png',
 }
 
+const ADMIN_ONLY = '설정은 관리자만 바꿀 수 있습니다.'
+
 type Peer = { ws: WebSocket; me: Me }
 
 export type Options = {
@@ -46,8 +49,8 @@ export type Options = {
   devOrigin?: string
   modules: Module[]
   settings: Settings
-  /** OBS 에서 읽은 장면과 입력(방송 모듈이 내줌). 연결 전이면 null */
-  obsChoices?: () => ObsChoices | null
+  /** 설정 화면이 쓰는 방송 모듈의 기능(OBS 목록, 유튜브, 전용 스트림 키). 시험에서만 없다 */
+  broadcast?: Broadcast
 }
 
 /** 밖에서 온 값은 글자만 남긴다 */
@@ -76,6 +79,32 @@ export async function startServer(o: Options) {
   }
   const journal = (item: Omit<JournalItem, 'id'>) =>
     broadcast({ t: 'journal', item: db.addJournal(item) })
+
+  /** 설정을 바꾼 기록 */
+  const noteSetting = (me: Me, text: string) =>
+    journal({
+      at: Date.now(),
+      service: '',
+      kind: 'note',
+      module: 'broadcast',
+      who: me.name,
+      how: '',
+      text: `설정: ${text}`,
+      ok: true,
+    })
+  function onAir() {
+    if (!o.broadcast) throw new Error('방송 모듈이 없습니다.')
+    return o.broadcast
+  }
+  /** 유튜브 연결과 스트림 키는 방송실 PC 의 관리자만 바꾼다. 휴대폰은 암호화되지 않은 Wi-Fi 로 붙고(Phase 6),
+   *  로그인 창도 이 PC 의 브라우저에 뜬다 */
+  async function setUp(me: Me, job: (b: Broadcast) => Done | Promise<Done>) {
+    if (me.role !== 'admin') throw new Error(ADMIN_ONLY)
+    if (!me.local) throw new Error('유튜브와 스트림 키는 방송실 PC에서만 바꿀 수 있습니다.')
+    const { text, note } = await job(onAir())
+    if (note) noteSetting(me, note)
+    return text
+  }
 
   let changed = false
   const hub = new Hub({ journal, onChange: () => void (changed = true) })
@@ -134,28 +163,28 @@ export async function startServer(o: Options) {
     settings: () => settings.view(),
     saveObs(me, input) {
       const raw = (input && typeof input === 'object' ? input : {}) as Partial<ObsInput>
-      if (me.role !== 'admin') throw new Error('설정은 관리자만 바꿀 수 있습니다.')
+      if (me.role !== 'admin') throw new Error(ADMIN_ONLY)
       // 휴대폰은 암호화되지 않은 Wi-Fi 로 붙으므로(Phase 6) 비밀값, 실행할 프로그램, 그리고 저장된 비밀번호를
       // 보낼 곳(주소)은 이 PC 에서만 바꾼다. 주소를 바꿀 수 있으면 비밀번호를 아무 곳에나 보내게 만들 수 있다
       const was = settings.obs()
       if (!me.local && (raw.password !== undefined || raw.exe !== was.exe || raw.url !== was.url))
         throw new Error('OBS 주소·비밀번호·위치는 방송실 PC에서만 바꿀 수 있습니다.')
       const names = settings.saveObs(raw)
-      if (names.length)
-        journal({
-          at: Date.now(),
-          service: '',
-          kind: 'note',
-          module: 'broadcast',
-          who: me.name,
-          how: '',
-          text: `설정: OBS ${names.join(', ')}을(를) 바꿨습니다`,
-          ok: true,
-        })
+      if (names.length) noteSetting(me, `OBS ${names.join(', ')}을(를) 바꿨습니다`)
       return settings.view()
     },
-    obsChoices: () => o.obsChoices?.() ?? null,
+    obsChoices: () => o.broadcast?.choices() ?? null,
     preview: (_me, id) => o.modules.find((m) => m.info.id === String(id))?.preview?.() ?? null,
+    youtube: () => onAir().youtube.view(),
+    streamKey: () => onAir().streamKey.view(),
+    saveGoogleKey: (me, file) => setUp(me, (b) => b.youtube.saveKey(file)),
+    youtubeLogin: (me) => setUp(me, (b) => b.youtube.login()),
+    youtubeCancel: (me) => setUp(me, (b) => b.youtube.cancel()),
+    youtubeConfirm: (me, id) => setUp(me, (b) => b.youtube.confirm(id)),
+    youtubeDisconnect: (me) => setUp(me, (b) => b.youtube.disconnect()),
+    makeStreamKey: (me, again) => setUp(me, (b) => b.streamKey.make(again === true)),
+    putStreamKey: (me) => setUp(me, (b) => b.streamKey.put()),
+    restoreStreamKey: (me) => setUp(me, (b) => b.streamKey.restore()),
   }
 
   wss.on('connection', (ws) => {

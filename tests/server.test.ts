@@ -1,4 +1,3 @@
-import { once } from 'node:events'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, win32 } from 'node:path'
@@ -8,8 +7,9 @@ import { openDb, type Db } from '../apps/desktop/src/db/db.ts'
 import { openLog, type Log } from '../apps/desktop/src/log.ts'
 import { startServer, uiFile } from '../apps/desktop/src/server/server.ts'
 import { OBS_DEFAULT, openSettings } from '../apps/desktop/src/settings.ts'
-import type { Board, JournalItem, Me, ServerMessage } from '../packages/shared/api.ts'
+import type { Me } from '../packages/shared/api.ts'
 import { action, FAKE_SECRET, fakeModule } from './fake-module.ts'
+import { joinServer } from './join.ts'
 
 let db: Db
 let log: Log
@@ -36,32 +36,7 @@ afterEach(() => {
   db.close()
 })
 
-async function join1() {
-  const ws = new WebSocket(server.url.replace('http', 'ws'), { origin: server.url })
-  const seen = {
-    me: null as Me | null,
-    board: null as Board | null,
-    journal: [] as JournalItem[],
-    raw: [] as string[],
-  }
-  const waiting = new Map<number, (m: { value?: any; error?: string }) => void>()
-  let id = 0
-  ws.on('message', (raw) => {
-    seen.raw.push(String(raw))
-    const m: ServerMessage = JSON.parse(String(raw))
-    if (m.t === 'me') seen.me = m.me
-    if (m.t === 'board') seen.board = m.board
-    if (m.t === 'journal') seen.journal.push(m.item)
-    if (m.t === 'reply') waiting.get(m.id)?.(m)
-  })
-  await once(ws, 'open')
-  const call = (name: string, ...args: unknown[]) =>
-    new Promise<{ value?: any; error?: string }>((done) => {
-      waiting.set(++id, done)
-      ws.send(JSON.stringify({ id, name, args }))
-    })
-  return { ws, seen, call }
-}
+const join1 = () => joinServer(server.url)
 const refused = (origin?: string) =>
   new Promise<boolean>((done) => {
     const ws = new WebSocket(server.url.replace('http', 'ws'), { origin })

@@ -67,6 +67,8 @@ const isRunning = (image: string) =>
     ),
   )
 
+export type Broadcast = ReturnType<typeof createBroadcast>
+
 export function createBroadcast(o: Options) {
   const { settings, log = NO_LOG, now = Date.now } = o
   // 이름이 .exe 로 끝나는 폴더도 있으므로 파일인지까지 본다
@@ -189,7 +191,7 @@ export function createBroadcast(o: Options) {
       : alerts.length
         ? 'warn'
         : 'ok'
-    const rest = { alerts, actions: [LAUNCH], metrics: [] }
+    const rest = { alerts, actions: [LAUNCH], metrics: [youtube.metric()] }
     if (s.link === 'password')
       return {
         ...rest,
@@ -232,6 +234,7 @@ export function createBroadcast(o: Options) {
           main: live,
         },
         ...soundMetrics(t, live),
+        ...rest.metrics,
       ],
     }
   }
