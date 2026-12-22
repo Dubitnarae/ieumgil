@@ -46,8 +46,8 @@ export type Options = {
   devOrigin?: string
   modules: Module[]
   settings: Settings
-  /** OBS 에서 읽은 장면과 입력(방송 모듈이 내줌) */
-  obsChoices?: () => ObsChoices
+  /** OBS 에서 읽은 장면과 입력(방송 모듈이 내줌). 연결 전이면 null */
+  obsChoices?: () => ObsChoices | null
 }
 
 /** 밖에서 온 값은 글자만 남긴다 */
@@ -152,10 +152,7 @@ export async function startServer(o: Options) {
         })
       return settings.view()
     },
-    obsChoices: () => {
-      if (!o.obsChoices) throw new Error('OBS와 연결된 뒤에 고를 수 있습니다.')
-      return o.obsChoices()
-    },
+    obsChoices: () => o.obsChoices?.() ?? null,
     preview: (_me, id) => o.modules.find((m) => m.info.id === String(id))?.preview?.() ?? null,
   }
 

@@ -158,10 +158,12 @@ test('휴대폰처럼 이 PC 가 아니면 비밀번호와 OBS 위치를 못 바
   expect(() => saveObs({ ...phone, local: true, role: 'viewer' }, OBS_DEFAULT)).toThrow('관리자만')
 })
 
-test('미리보기는 내주는 모듈에서만 받고, OBS 목록은 연결 전이면 오류다', async () => {
+test('미리보기는 내주는 모듈에서만 받고, OBS 목록은 연결 전이면 null 이며 오류로 적지 않는다', async () => {
   a.module.preview = () => 'data:image/jpeg;base64,AAAA'
   const { call } = await join1()
   expect((await call('preview', 'a')).value).toBe('data:image/jpeg;base64,AAAA')
   expect((await call('preview', '없는 모듈')).value).toBeNull()
-  expect((await call('obsChoices')).error).toBe('OBS와 연결된 뒤에 고를 수 있습니다.')
+  // 설정 탭이 5초마다 부르므로 OBS 가 꺼져 있는 동안 기록이 같은 줄로 덮이지 않게
+  expect((await call('obsChoices')).value).toBeNull()
+  expect(log.read().filter((l) => l.includes('"kind":"error"'))).toEqual([])
 })

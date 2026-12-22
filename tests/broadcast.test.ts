@@ -92,7 +92,7 @@ test('OBS가 갑자기 꺼지면 꺼짐으로 보이고, 다시 켜면 저절로
   await up()
   await fake.kill()
   await vi.waitFor(() => expect(status()).toMatchObject({ level: 'off', headline: 'OBS 꺼짐' }))
-  expect(() => broadcast.choices()).toThrow('OBS와 연결된 뒤에')
+  expect(broadcast.choices()).toBeNull()
   await fake.restart()
   await up()
   expect(broadcast.choices()).toMatchObject({
@@ -226,7 +226,7 @@ test('송출 중에 유튜브로 다시 연결하는 중이 5초 이어지면 �
 test('본 화면에서 송출 중 소리가 60초 없으면 위험, 소리가 돌아오면 풀린다(가상 OBS)', async () => {
   make()
   await up()
-  const { scenes, inputs } = broadcast.choices()
+  const { scenes, inputs } = broadcast.choices()!
   const pick = <T extends { name: string }>(list: T[], name: string) =>
     list.find((x) => x.name === name)
   save({

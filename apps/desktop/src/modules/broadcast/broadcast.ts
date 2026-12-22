@@ -243,11 +243,10 @@ export function createBroadcast(o: Options) {
   }
   return {
     ...module,
-    /** 설정 화면에서 고를 장면과 입력 */
-    choices(): ObsChoices {
+    /** 설정 화면에서 고를 장면과 입력. 연결 전이면 null(오류가 아니라 상태라서 기록에 남기지 않는다) */
+    choices(): ObsChoices | null {
       const s = link.seen
-      if (s.link !== 'on') throw new Error('OBS와 연결된 뒤에 고를 수 있습니다.')
-      return { scenes: s.scenes, inputs: s.inputs }
+      return s.link === 'on' ? { scenes: s.scenes, inputs: s.inputs } : null
     },
   }
 }
