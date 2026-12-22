@@ -164,8 +164,8 @@ function Run(p: {
   )
 }
 
-/** 공개 범위와 시청 주소 */
-function Watch({ url, privacy, readAt }: NonNullable<RunView['broadcast']>) {
+/** 유튜브에 있는 방송: 시청 주소, 제목, 공개 범위 */
+function Watch({ title, url, privacy, readAt }: NonNullable<RunView['broadcast']>) {
   const input = useRef<HTMLInputElement>(null)
   const copy = async () => {
     try {
@@ -185,6 +185,8 @@ function Watch({ url, privacy, readAt }: NonNullable<RunView['broadcast']>) {
       <label>
         <span>시청 주소</span>
         <input ref={input} readOnly value={url} />
+        {/* 위의 미리보기는 아직 누르지 않은 글일 수 있다 */}
+        <small>지금 유튜브에 있는 제목: {title}</small>
         <small>
           공개 범위: {PRIVACIES[privacy as Privacy] ?? '모름'} ({readTime(readAt)}에 유튜브에서
           읽음)
