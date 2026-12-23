@@ -188,7 +188,7 @@ type ModuleStatus = {
 
 ### 자막 (ProPresenter)와 스위처
 
-- ProPresenter는 이음길 안의 모듈로 만듭니다(Phase 4). 설정 → Network에서 켜고 포트를 넣습니다. 7.9부터 공식 API가 있습니다. 쓰는 요청은 읽기 세 가지입니다: `/version`, `/v1/status/layers`, `/v1/status/slide`.
+- ProPresenter는 이음길 안의 모듈입니다(`apps/desktop/src/modules/subtitle.ts`). 설정 → Network에서 켜고 포트를 넣습니다. 7.9부터 공식 API가 있습니다. 쓰는 요청은 읽기 세 가지입니다: `/version`, `/v1/status/layers`, `/v1/status/slide`.
 - Lumantek VS5는 제조사 소개에 웹 설정 화면이 있다고 나옵니다. 밖에서 조종하는 공개 규격은 찾지 못했습니다. 주소를 넣으면 이음길 탭에서 그 화면을 여는 데까지만 합니다.
 
 ## 7. 확인 방법 (Phase 9에서 만듦)
