@@ -115,3 +115,35 @@ test('스트림 서비스: 같은 종류면 합치고 다르면 바꾸며, 송�
   await expect(set('rtmp_custom', { key: 'x' })).rejects.toMatchObject({ code: 500 })
   expect(fake.service.settings.key).toBe('fake-custom-key')
 })
+
+test('송출 시작과 종료: 바로 성공으로 답하고, 됐는지는 이벤트로만 온다', async () => {
+  fake = await startFakeObs()
+  Object.assign(fake, { startMs: 40, stopMs: 40 })
+  const sent: [string, boolean][] = []
+  fake.onSend = (key, on) => void sent.push([key, on])
+  const c = client()
+  const states: string[] = []
+  c.on('StreamStateChanged', (d) => states.push(d.outputState.replace('OBS_WEBSOCKET_OUTPUT_', '')))
+  await c.connect(fake.url)
+  const last = (state: string) => vi.waitFor(() => expect(states.at(-1)).toBe(state))
+  await c.call('StartStream')
+  expect(fake.streaming).toBe(false)
+  await last('STARTED')
+  await expect(c.call('StartStream')).rejects.toMatchObject({ code: 500 })
+  await c.call('StopStream')
+  await last('STOPPED')
+  await expect(c.call('StopStream')).rejects.toMatchObject({ code: 501 })
+  expect(sent).toEqual([
+    ['fake-old-key-0000', true],
+    ['fake-old-key-0000', false],
+  ])
+  // 서버에 못 붙으면 성공이라고 답하고 STOPPED 가 온다
+  fake.scenario = 'refuse-start'
+  await c.call('StartStream')
+  await last('STOPPED')
+  expect(states.slice(-2)).toEqual(['STARTING', 'STOPPED'])
+  fake.scenario = 'no-start'
+  await c.call('StartStream')
+  expect(states.at(-1)).toBe('STOPPED')
+  expect([fake.streaming, fake.doubleStarts]).toEqual([false, 0])
+})

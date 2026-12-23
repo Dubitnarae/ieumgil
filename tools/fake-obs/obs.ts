@@ -16,8 +16,10 @@ export type Scenario =
   | 'reconnecting'
   /** 화면 미리보기가 늘 같은 그림 */
   | 'frozen'
-  /** StartStream 에 실패로 답함(Phase 3) */
+  /** StartStream 에 성공으로 답하고 STARTING 뒤에 STOPPED(서버에 못 붙음: 키 틀림, 인터넷) */
   | 'refuse-start'
+  /** StartStream 에 성공으로 답하고 아무 일도 없음(계정 연결 방식이라 방송을 고르라는 창이 뜬 때) */
+  | 'no-start'
   /** 얼어붙음: 연결과 이벤트는 그대로인데 요청에 답하지 않음 */
   | 'hang'
 export const SCENARIOS: Scenario[] = [
@@ -28,6 +30,7 @@ export const SCENARIOS: Scenario[] = [
   'reconnecting',
   'frozen',
   'refuse-start',
+  'no-start',
   'hang',
 ]
 
@@ -43,6 +46,13 @@ export type FakeObs = {
   scenario: Scenario
   /** 'drops' 일 때 빠지는 비율(0–1) */
   dropRate: number
+  /** StartStream 을 받고 STARTED 까지, StopStream 을 받고 STOPPED 까지 */
+  startMs: number
+  stopMs: number
+  /** 시작하는 중(STARTING)에 또 받은 StartStream 의 수. 이음길은 두 번 보내면 안 된다 */
+  doubleStarts: number
+  /** 유튜브로 영상이 나가기 시작하거나 그칠 때. 가상 유튜브와 이을 때 쓴다(tools/fake-join.ts) */
+  onSend: (key: string, on: boolean) => void
   readonly streaming: boolean
   readonly scene: string
   /** 설정 → 방송에 들어 있는 것. 스트림 키는 settings.key */
@@ -122,6 +132,8 @@ export async function startFakeObs({ port = 0, password = '' } = {}): Promise<Fa
   let scene = scenes[0]
   let scenario: Scenario = 'normal'
   let streaming = false
+  /** STARTING 이나 STOPPING 이 끝나기를 기다리는 중 */
+  let turning: NodeJS.Timeout | undefined
   let startedAt = 0
   let shots = 0
   let render = { seen: 0, skipped: 0 }
@@ -193,19 +205,35 @@ export async function startFakeObs({ port = 0, password = '' } = {}): Promise<Fa
     scene = next
     emit('CurrentProgramSceneChanged', { sceneName: scene.name, sceneUuid: scene.uuid })
   }
-  function startStream() {
-    if (streaming) return
-    state('STARTING')
+  const sends = (on: boolean) => fake.onSend(String(service.settings.key ?? ''), on)
+  function turn(ms: number, done: () => void) {
+    clearTimeout(turning)
+    turning = setTimeout(() => {
+      turning = undefined
+      done()
+    }, ms)
+  }
+  function started() {
     streaming = true
     startedAt = Date.now()
     state('STARTED')
     if (scenario === 'reconnecting') state('RECONNECTING')
+    else sends(true)
+  }
+  function stopped() {
+    streaming = false
+    state('STOPPED')
+    sends(false)
+  }
+  function startStream() {
+    if (streaming) return
+    state('STARTING')
+    started()
   }
   function stopStream() {
     if (!streaming) return
     state('STOPPING')
-    streaming = false
-    state('STOPPED')
+    stopped()
   }
   const frames = (from: number) => Math.floor(((Date.now() - from) / 1000) * FPS)
 
@@ -307,14 +335,17 @@ export async function startFakeObs({ port = 0, password = '' } = {}): Promise<Fa
         setScene(source.name)
         return ok()
       case 'StartStream':
-        // shortcut: 실제 OBS 는 받아 두고 나중에 STOPPED 로 알리기도 한다. Phase 3 에서 필요하면 그 모양도 만든다
-        if (scenario === 'refuse-start') return no(702, '가상 OBS: 송출을 시작하지 못했습니다.')
         if (streaming) return no(500, 'The stream output is already running.')
-        startStream()
+        // 실제 OBS 는 됐는지 보지 않고 바로 성공으로 답한다. 결과는 StreamStateChanged 로만 온다
+        if (scenario === 'no-start') return ok()
+        if (turning) fake.doubleStarts++
+        state('STARTING')
+        turn(fake.startMs, scenario === 'refuse-start' ? () => state('STOPPED') : started)
         return ok()
       case 'StopStream':
         if (!streaming) return no(501, 'The stream output is not running.')
-        stopStream()
+        state('STOPPING')
+        turn(fake.stopMs, stopped)
         return ok()
       case 'SetStreamServiceSettings': {
         if (streaming) return no(500, 'You cannot change stream service settings while streaming.')
@@ -398,6 +429,9 @@ export async function startFakeObs({ port = 0, password = '' } = {}): Promise<Fa
 
   async function kill() {
     // 실제 OBS 도 죽으면 송출이 끝나고, 다시 켜면 송출하지 않는 상태로 시작한다
+    clearTimeout(turning)
+    turning = undefined
+    if (streaming) sends(false)
     streaming = false
     for (const c of clients) c.ws.terminate()
     clients.clear()
@@ -412,6 +446,10 @@ export async function startFakeObs({ port = 0, password = '' } = {}): Promise<Fa
     requests: [],
     joins: 0,
     dropRate: 0.03,
+    startMs: 1500,
+    stopMs: 800,
+    doubleStarts: 0,
+    onSend: () => {},
     get scenario() {
       return scenario
     },
@@ -419,8 +457,13 @@ export async function startFakeObs({ port = 0, password = '' } = {}): Promise<Fa
       const was = scenario
       scenario = next
       if (!streaming) return
-      if (next === 'reconnecting') state('RECONNECTING')
-      if (was === 'reconnecting' && next !== 'reconnecting') state('RECONNECTED')
+      if (next === 'reconnecting') {
+        state('RECONNECTING')
+        sends(false)
+      } else if (was === 'reconnecting') {
+        state('RECONNECTED')
+        sends(true)
+      }
     },
     get streaming() {
       return streaming

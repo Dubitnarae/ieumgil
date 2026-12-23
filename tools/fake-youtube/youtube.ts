@@ -20,8 +20,10 @@ export type Scenario =
   | 'conflict'
   /** 답이 slowMs 만큼 늦음. 일은 바로 되므로 기다리다 포기한 쪽은 됐는지 모른다 */
   | 'slow'
-  /** OBS 가 보내도 방송이 켜지지 않음(이름만. Phase 3 에서 만든다) */
+  /** OBS 가 보내도 방송이 켜지지 않음: 스트림은 active 인데 방송은 ready 그대로 */
   | 'not-live'
+  /** 영상을 받기는 하는데 심각한 문제가 있음(healthStatus bad) */
+  | 'bad-health'
 export const SCENARIOS: Scenario[] = [
   'normal',
   'logged-out',
@@ -31,6 +33,7 @@ export const SCENARIOS: Scenario[] = [
   'conflict',
   'slow',
   'not-live',
+  'bad-health',
 ]
 
 /** 다음 로그인 때 브라우저에서 사람이 고르는 것 */
@@ -68,11 +71,13 @@ export type Broadcast = Thing & {
     actualEndTime?: string
   }
   status: {
-    lifeCycleStatus: 'created' | 'ready' | 'live' | 'complete'
+    lifeCycleStatus: 'created' | 'ready' | 'liveStarting' | 'live' | 'complete'
     privacyStatus: string
     selfDeclaredMadeForKids: boolean
   }
   contentDetails: Json & { boundStreamId?: string }
+  /** 방송 중이 아니면 0. 유튜브는 수를 글로 준다 */
+  statistics: { concurrentViewers: string }
 }
 export type Stream = Thing & {
   snippet: { publishedAt: string }
@@ -94,6 +99,7 @@ const ROUTES = {
   'PUT /youtube/v3/liveBroadcasts': 'liveBroadcasts.update',
   'DELETE /youtube/v3/liveBroadcasts': 'liveBroadcasts.delete',
   'POST /youtube/v3/liveBroadcasts/bind': 'liveBroadcasts.bind',
+  'POST /youtube/v3/liveBroadcasts/transition': 'liveBroadcasts.transition',
   'GET /youtube/v3/videos': 'videos.list',
   'GET /youtube/v3/playlists': 'playlists.list',
   'GET /youtube/v3/playlistItems': 'playlistItems.list',
@@ -108,7 +114,7 @@ export const OP_NAMES: Op[] = Object.values(ROUTES)
 const PARTS: Record<string, string[]> = {
   channels: ['id', 'snippet'],
   liveStreams: ['id', 'snippet', 'cdn', 'contentDetails', 'status'],
-  liveBroadcasts: ['id', 'snippet', 'contentDetails', 'status'],
+  liveBroadcasts: ['id', 'snippet', 'contentDetails', 'status', 'statistics'],
   videos: ['id', 'snippet', 'status'],
   playlists: ['id', 'snippet'],
   playlistItems: ['id', 'snippet'],
@@ -117,9 +123,9 @@ const PARTS: Record<string, string[]> = {
 const NO_PART: ApiOp[] = ['liveBroadcasts.delete', 'thumbnails.set']
 const STATES: Record<string, string[]> = {
   upcoming: ['created', 'ready'],
-  active: ['live'],
+  active: ['liveStarting', 'live'],
   completed: ['complete'],
-  all: ['created', 'ready', 'live', 'complete'],
+  all: ['created', 'ready', 'liveStarting', 'live', 'complete'],
 }
 
 type Json = Record<string, unknown>
@@ -280,6 +286,7 @@ export async function startFakeYoutube({ port = 0, now = Date.now } = {}) {
         monitorStream: { enableMonitorStream: true, ...(contentDetails.monitorStream as Json) },
         boundStreamId: undefined,
       },
+      statistics: { concurrentViewers: '0' },
     } satisfies Broadcast)
   }
   function bind(b: Broadcast, streamId: string | undefined) {
@@ -326,6 +333,42 @@ export async function startFakeYoutube({ port = 0, now = Date.now } = {}) {
       b.snippet.actualStartTime ??= utc(now())
       if (state === 'complete') b.snippet.actualEndTime = utc(now())
     },
+    /** 방송 설정(enableAutoStart 따위)을 바꾼다 */
+    details(id: string, more: Json) {
+      Object.assign(broadcasts.get(id)?.contentDetails ?? {}, more)
+    },
+  }
+
+  /** 켜지거나 끝나기를 기다리는 방송. 스트림 ID 별 */
+  const turning = new Map<string, NodeJS.Timeout>()
+  /** OBS 가 이 키로 보내기 시작하거나 그만둠 */
+  function receive(key: string, on: boolean) {
+    const s = [...streams.values()].find((x) => x.cdn.ingestionInfo.streamName === key)
+    if (!s) return
+    const bound = (states: string[], auto: string) =>
+      [...broadcasts.values()].filter(
+        (b) =>
+          b.contentDetails.boundStreamId === s.id &&
+          states.includes(b.status.lifeCycleStatus) &&
+          b.contentDetails[auto] === true,
+      )
+    const later = (ms: number, list: Broadcast[], state: 'live' | 'complete') => {
+      clearTimeout(turning.get(s.id))
+      const timer = setTimeout(() => {
+        for (const b of list) studio.turn(b.id, state)
+      }, ms)
+      turning.set(s.id, timer.unref())
+    }
+    const health = scenario === 'bad-health' ? 'bad' : 'good'
+    s.status = on
+      ? { streamStatus: 'active', healthStatus: { status: health } }
+      : { streamStatus: 'inactive', healthStatus: { status: 'noData' } }
+    // 자동 끝을 켜 둔 방송만 1분 반쯤 뒤에 끝난다. 나머지는 켜진 채로 기다린다
+    if (!on) return later(fake.stopMs, bound(['live'], 'enableAutoStop'), 'complete')
+    const starts = scenario === 'not-live' ? [] : bound(['ready'], 'enableAutoStart')
+    for (const b of starts) b.status.lifeCycleStatus = 'liveStarting'
+    // 켜지는 중에 끊겼다 이어진 것도 마저 켜진다
+    later(fake.liveMs, bound(['liveStarting'], 'enableAutoStart'), 'live')
   }
   function setScenario(to: Scenario) {
     scenario = to
@@ -535,6 +578,12 @@ export async function startFakeYoutube({ port = 0, now = Date.now } = {}) {
       const late = (b: Broadcast) =>
         b.by === 'api' && now() < Date.parse(b.snippet.publishedAt) + fake.lagMs
       const all = ofChannel(broadcasts, q.me).filter((b) => !late(b))
+      for (const b of all) {
+        // 보는 사람은 들고 난다. wander 는 연습 때 숫자가 움직이게 하는 것이고 시험에서는 끈다
+        const some = fake.wander ? Math.round(8 * Math.sin(now() / 20_000)) : 0
+        const live = b.status.lifeCycleStatus === 'live'
+        b.statistics.concurrentViewers = String(live ? Math.max(0, fake.viewers + some) : 0)
+      }
       if (by === 'id') return list(q, 'liveBroadcast', byId(all, q.params.get('id')), false)
       const want = STATES[by === 'mine' ? 'all' : (q.params.get('broadcastStatus') ?? '')]
       if (!want) throw new Refuse(400, 'invalidParameter')
@@ -597,12 +646,30 @@ export async function startFakeYoutube({ port = 0, now = Date.now } = {}) {
     'liveBroadcasts.bind'({ params, parts, me }) {
       need(params.get('id'), 'idRequired')
       const b = mine(broadcasts, params.get('id'), me, 'liveBroadcastNotFound')
-      if (['live', 'complete'].includes(b.status.lifeCycleStatus))
+      if (['liveStarting', 'live', 'complete'].includes(b.status.lifeCycleStatus))
         throw new Refuse(403, 'liveBroadcastBindingNotAllowed')
       const streamId = params.get('streamId')
       // streamId 가 없으면 걸린 것을 푼다
       bind(b, streamId ? mine(streams, streamId, me, 'liveStreamNotFound').id : undefined)
       wrote('liveBroadcasts.bind', b)
+      return show('liveBroadcast', b, parts)
+    },
+    'liveBroadcasts.transition'({ params, parts, me, raw }) {
+      need(params.get('id'), 'idRequired')
+      need(params.get('broadcastStatus'), 'statusRequired')
+      if (raw.length) throw new Refuse(400, 'unexpectedPart', '본문을 비워야 함')
+      const b = mine(broadcasts, params.get('id'), me, 'liveBroadcastNotFound')
+      const to = params.get('broadcastStatus')
+      const was = b.status.lifeCycleStatus
+      if (was === to) throw new Refuse(403, 'redundantTransition')
+      if (to === 'live' && was === 'ready') {
+        const bound = streams.get(b.contentDetails.boundStreamId ?? '')
+        if (bound?.status.streamStatus !== 'active') throw new Refuse(403, 'errorStreamInactive')
+      } else if (to !== 'complete' || was !== 'live')
+        // 한 번도 켜지지 않은 방송을 끝내려 한 때의 답은 문서에 없어 이것으로 짐작했다
+        throw new Refuse(403, 'invalidTransition')
+      studio.turn(b.id, to)
+      wrote('liveBroadcasts.transition', b)
       return show('liveBroadcast', b, parts)
     },
     'liveBroadcasts.delete'({ params, me }) {
@@ -766,6 +833,13 @@ export async function startFakeYoutube({ port = 0, now = Date.now } = {}) {
     studio,
     consent: 'ok' as Consent,
     slowMs: 3000,
+    /** OBS 가 보내기 시작하고 방송이 켜질 때까지, 그만두고 자동으로 끝날 때까지(자동 끝을 켜 둔 방송만) */
+    liveMs: 4000,
+    stopMs: 90_000,
+    /** 보고 있는 사람 수. wander 를 켜면 조금씩 움직인다 */
+    viewers: 58,
+    wander: false,
+    receive,
     /** liveBroadcasts.update 에서 빠진 칸을 지운다(예전 문서의 동작). 처음 값은 그대로 두기 */
     updateClears: false,
     /** API 로 만든 방송이 이만큼 지나야 목록에 나온다. 문서에는 바로 나온다는 말이 없어, 늦는 쪽도 켜 볼 수 있게 둔다 */
@@ -781,6 +855,7 @@ export async function startFakeYoutube({ port = 0, now = Date.now } = {}) {
     /** 나눠 준 access token 을 지금 모두 만료시킨다. 다시 받기는 된다 */
     expireTokens: () => access.clear(),
     async close() {
+      for (const t of turning.values()) clearTimeout(t)
       const closed = once(http, 'close')
       http.close()
       http.closeAllConnections()
