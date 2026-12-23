@@ -125,6 +125,7 @@ export function mask<T>(value: T, names?: string[]): T {
   }
   const walk = (v: unknown, key = ''): unknown => {
     if (typeof v === 'string') {
+      if (names && key === 'sermon') return v && HIDDEN
       if (names && key === 'who') return PROGRAMS.has(v) ? v : '교회'
       return CODES.has(key) ? v : clean(v)
     }
@@ -242,7 +243,7 @@ export function createSupport(o: Options) {
     wss.on('connection', (ws) =>
       o.join(ws, {
         me: { name: SUPPORT_NAME, role: 'viewer', local: false, support: { names } },
-        ok: s.key.ok,
+        ok: (key) => now === s && s.key.ok(key),
         check: () => check(s),
         hide: (value) => hide(s, value),
       }),
@@ -269,7 +270,10 @@ export function createSupport(o: Options) {
           if (now !== s) return
         }
     } catch (e) {
-      if (now === s) stop('열지 못함')
+      if (now === s) {
+        stop('열지 못함')
+        note('이음길', `원격 지원을 열지 못했습니다(${scrub((e as Error).message)})`)
+      }
       throw e
     }
     log.add('support', { on: true, names })
@@ -278,7 +282,7 @@ export function createSupport(o: Options) {
   }
 
   /** soon: 이음길을 끄는 중이라 기다리지 않는다 */
-  function stop(why: string, soon = false) {
+  function stop(why: string, soon = false, who = '이음길') {
     if (!now) return
     const s = now
     now = undefined
@@ -287,7 +291,7 @@ export function createSupport(o: Options) {
     else setTimeout(s.cut, GOODBYE_MS)
     log.add('support', { on: false, why })
     if (soon) return
-    if (s.tunnel) note('이음길', `원격 지원이 끝났습니다(${why})`)
+    if (s.tunnel) note(who, `원격 지원이 끝났습니다(${why})`)
     tell()
   }
 
@@ -324,9 +328,10 @@ export function createSupport(o: Options) {
       throw new Error('같은 제안이 아직 답을 기다리고 있습니다.')
     if (waiting.length >= OPEN_MAX) throw new Error('답을 기다리는 제안이 너무 많습니다.')
     // 카드에 보이지 않는 값이 함께 실행되지 않게, 동작에 있는 칸만 받는다
-    const values = (a.params ?? []).flatMap((p) => {
+    const values = (a.params ?? []).map((p) => {
       const value = given[p.id]?.trim()
-      if (!value && p.optional) return []
+      // 비워 보내면 지금 있는 값이 지워지므로 그것도 카드에 보인다
+      if (!value && p.optional) return { id: p.id, label: p.label, value: '', shown: '(비움)' }
       const shown = p.type === 'choice' ? p.options?.find((c) => c.value === value)?.label : value
       if (!value || !shown) throw new Error(`${p.label}을(를) 넣어 주세요.`)
       // 가려진 제목이 칸에 든 채로 제안해, 유튜브 제목이 「○○」로 바뀌는 일을 막는다

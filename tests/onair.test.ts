@@ -645,6 +645,10 @@ test('시간표가 할 수 있는 것과 사람만 하는 것이 나뉘고, 보�
   const options = { db, settings, uiDir, port: 0, modules: [broadcast], broadcast }
   const { api, close } = await startServer(options)
   closers.push(close)
+  const admin: Me = { name: '방송실 PC', role: 'admin', local: true }
+  obs.startStream()
+  await soon(() => expect(broadcast.air.onAir()).toBe(true))
+  await expect(api.youtubeDisconnect(admin)).rejects.toThrow('방송이 끝난 뒤에')
   expect(() => api.recheck(me)).toThrow('보기만 할 수 있는 역할입니다.')
   expect(api.checks(me)).toMatchObject({ list: expect.any(Array) })
 })
@@ -714,6 +718,7 @@ test('다른 예배를 이음길 키로 보내 주일2부 방송이 일찍 켜�
   await ready()
   obs.startStream()
   await soon(() => expect(alert('too-early')).toMatchObject({ level: 'bad' }))
+  await soon(() => expect(life()).toEqual(['live']))
   // 2부 시각을 넘겨 끝냈어도 2부 예배를 마친 것이 아니다
   await goTo('2026-12-27T11:35')
   expect(alert('too-early')).toBeUndefined()

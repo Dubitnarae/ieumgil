@@ -12,12 +12,18 @@ import { createUpdater } from './updater.ts'
 
 const PORT = 8940
 const AWAKE_MS = 5000
+const RELOAD_MS = 1000
+/** Windows 를 끄다가 취소했으면 다시 묻는다 */
+const SHUTDOWN_MS = 30_000
 
 /** 방송 중에 창을 닫으면 한 번 묻는다. Windows 를 끄거나 로그아웃할 때는 막지 않는다 */
 function askBeforeClose(win: BrowserWindow, onAir: () => boolean) {
   let sure = false
   let asking = false
-  win.on('query-session-end', () => void (sure = true))
+  win.on('query-session-end', () => {
+    sure = true
+    setTimeout(() => void (sure = false), SHUTDOWN_MS)
+  })
   win.on('close', (e) => {
     if (sure || !onAir()) return
     e.preventDefault()
@@ -107,10 +113,13 @@ else {
             : { openUrl: (url) => shell.openExternal(url) },
         },
         (e) =>
-          dialog.showErrorBox(
-            '연습 모드를 바꾸지 못했습니다',
-            `이음길을 끄고 다시 켜 주세요. ${String(e)}`,
-          ),
+          // showErrorBox 는 누를 때까지 프로그램 전체가 멈춘다. 방송을 지켜보는 일이 끊기지 않게 기다리지 않는다
+          void dialog.showMessageBox({
+            type: 'error',
+            title: '이음길',
+            message: '연습 모드를 바꾸지 못했습니다',
+            detail: `화면이 돌아오지 않으면 이음길을 끄고 다시 켜 주세요. (${String(e)})`,
+          }),
       )
       ieumgil = server
       // 방송 중에는 PC 가 절전에 들어가거나 화면이 꺼지지 않게 한다. 창을 닫거나 이음길이 꺼지면 저절로 풀린다
@@ -142,7 +151,14 @@ else {
         // 맞춤법 사전을 인터넷에서 받아 오지 않게 한다. 제목 칸에 빨간 줄도 생기지 않는다
         webPreferences: { sandbox: true, spellcheck: false },
       })
-      win.webContents.on('render-process-gone', (_e, d) => log.add('window-gone', { ...d }))
+      win.webContents.on('render-process-gone', (_e, d) => {
+        log.add('window-gone', { ...d })
+        // 화면만 꺼진 것이라 다시 연다. 바로 또 꺼지더라도 쉬지 않고 되풀이하지는 않게 조금 기다린다
+        if (d.reason !== 'clean-exit')
+          setTimeout(() => {
+            if (win && !win.isDestroyed()) win.webContents.reload()
+          }, RELOAD_MS)
+      })
       win.on('unresponsive', () => log.add('window-stuck'))
       askBeforeClose(win, server.onAir)
       win.webContents.setWindowOpenHandler(({ url }) => {

@@ -1,6 +1,14 @@
 // 연습 모드: 실제 서버와 연습 서버를 바꿔 끼워도, 연습에서 한 일이 실제 OBS·유튜브·기록으로 나가지 않는다.
 // 실제 OBS 와 실제 유튜브 자리에는 다른 가상 장비를 둔다.
-import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -166,4 +174,15 @@ test('새 버전은 방송실 PC 의 관리자만 확인하고, 설치하지 않
   const screen = await connect(next.url)
   expect((await screen.call('checkUpdate')).value).toBe(true)
   await vi.waitFor(() => expect(screen.seen.board!.newVersion).toBe('9.0.0'))
+})
+
+test('갑자기 꺼져 남은 연습 폴더는 다음 연습 때 지우고, 요즘 것은 둔다', async () => {
+  const names = ['old', 'new'].map((n) => join(tmpdir(), `ieumgil-demo-test-${process.pid}-${n}`))
+  for (const name of names) mkdirSync(name)
+  closers.push(() => rmSync(names[1], { recursive: true, force: true }))
+  const twoDaysAgo = Date.now() / 1000 - 2 * 86_400
+  utimesSync(names[0], twoDaysAgo, twoDaysAgo)
+  const app = await start({ demoOnly: true })
+  await connect(app.url)
+  expect(names.map((n) => existsSync(n))).toEqual([false, true])
 })

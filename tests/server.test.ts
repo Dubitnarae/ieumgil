@@ -147,3 +147,12 @@ test('미리보기는 내주는 모듈에서만 받고, OBS 목록은 연결 전
   expect((await call('obsChoices')).value).toBeNull()
   expect(log.read().filter((l) => l.includes('"kind":"error"'))).toEqual([])
 })
+
+test('기록을 저장하지 못해도 한 일은 한 일로 답한다', async () => {
+  const { call } = await join1()
+  db.addJournal = () => {
+    throw new Error('디스크가 가득 참')
+  }
+  expect((await call('run', 'a', 'go', {})).value).toMatchObject({ ok: true })
+  expect(log.read().at(-1)).toContain('journal-fail')
+})

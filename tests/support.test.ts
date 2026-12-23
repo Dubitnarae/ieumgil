@@ -65,6 +65,7 @@ beforeEach(async () => {
           { id: 'n', label: '번호', type: 'choice', options: [{ value: '1', label: '하나' }] },
         ],
       }),
+      action('write', { params: [{ id: 'p', label: '본문', type: 'text', optional: true }] }),
     ],
   })
   const uiDir = mkdtempSync(join(tmpdir(), 'ieumgil-ui-'))
@@ -414,4 +415,47 @@ test('이름 가리기는 숫자와 프로그램 낱말을 건드리지 않는�
     who: '홍길동',
     text: '전용 키',
   })
+})
+
+test('비워 보내는 칸도 카드에 보인다', async () => {
+  const { suggest } = await begin()
+  await suggest('write')
+  await vi.waitFor(() => expect(items()).toHaveLength(1))
+  expect(card().suggestion!.values).toEqual([{ label: '본문', value: '(비움)' }])
+})
+
+test('열쇠를 내지 않고 자리만 차지하는 화면은 끊고, 그쪽 오류로 문제 기록이 차지 않는다', async () => {
+  const { url, key } = await begin()
+  const lines = log.read().length
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const idle = await joinServer(url)
+  const dev = await enter(url, key)
+  // 열쇠가 없는 쪽이 아무리 불러도 진짜 지원의 한도가 줄지 않는다
+  for (let n = 0; n < 1300; n++) idle.ws.send('{"id":-1,"name":"enter","args":["x"]}')
+  idle.ws.send('{"id":-1,"name":["enter"],"args":[]}')
+  expect((await idle.call('journal', 1)).error).toContain('링크로만')
+  const gone = once(idle.ws, 'close')
+  vi.advanceTimersByTime(10_000)
+  await gone
+  expect((await dev.call('checks')).error).toBeUndefined()
+  expect(
+    log
+      .read()
+      .slice(lines)
+      .filter((l) => l.includes('"kind":"error"')),
+  ).toEqual([])
+})
+
+test('원격 지원을 열지 못한 것도 기록에 남는다', { timeout: 15_000 }, async () => {
+  failures = 99
+  expect((await pc.call('startSupport', 'x', false)).error).toBeTruthy()
+  await vi.waitFor(() =>
+    expect(pc.seen.journal.at(-1)?.text).toBe('원격 지원을 열지 못했습니다(연결이 끊김)'),
+  )
+})
+
+test('짧은 설교 제목도 제목 칸에서는 통째로 가린다', () => {
+  const seen = mask({ sermon: '빛', title: 'x' }, ['빛'])
+  expect(seen).toEqual({ sermon: '○○', title: 'x' })
+  expect(mask({ sermon: '' }, []).sermon).toBe('')
 })

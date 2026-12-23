@@ -29,6 +29,8 @@ import { cleanParams, createSupport, type Guest, type OpenTunnel } from './suppo
 
 const FLUSH_MS = 100 // 바뀐 상태를 모아서 보내는 간격
 const JOURNAL_MAX = 500
+/** 원격 지원 링크로 붙어 열쇠를 내지 않는 화면을 두는 시간. 자리가 정해져 있어 진짜 지원이 못 들어온다 */
+const ENTER_MS = 10_000
 /** 원격 지원에서 처음 훑을 때 보내는 기록과 문제 기록의 줄 수 */
 const REPORT_JOURNAL = 30
 const REPORT_LOG = 40
@@ -98,8 +100,14 @@ export async function startServer(o: Options) {
   const broadcast = (msg: ServerMessage) => {
     for (const p of peers) if (p.me) send(p, msg)
   }
-  const journal = (item: Omit<JournalItem, 'id'>) =>
-    broadcast({ t: 'journal', item: db.addJournal(item) })
+  /** 저장 공간이 없어 적지 못해도, 이미 한 일을 실패로 만들지 않는다 */
+  const journal = (item: Omit<JournalItem, 'id'>) => {
+    try {
+      broadcast({ t: 'journal', item: db.addJournal(item) })
+    } catch (e) {
+      log.add('journal-fail', { error: scrub((e as Error).message) })
+    }
+  }
 
   /** 동작(Hub.run) 말고 사람이 바꾼 것의 기록. service 는 어느 회차의 일인지 */
   const addNote = (who: string, text: string, service = '', module = 'broadcast') =>
@@ -248,7 +256,11 @@ export async function startServer(o: Options) {
     youtubeLogin: (me) => setUp(me, (b) => b.youtube.login()),
     youtubeCancel: (me) => setUp(me, (b) => b.youtube.cancel()),
     youtubeConfirm: (me, id) => setUp(me, (b) => b.youtube.confirm(id)),
-    youtubeDisconnect: (me) => setUp(me, (b) => b.youtube.disconnect()),
+    youtubeDisconnect: (me) =>
+      setUp(me, (b) => {
+        if (b.air.onAir()) throw new Error('방송이 끝난 뒤에 끊어 주세요.')
+        return b.youtube.disconnect()
+      }),
     makeStreamKey: (me, again) => setUp(me, (b) => b.streamKey.make(again === true)),
     putStreamKey: (me) => setUp(me, (b) => b.streamKey.put()),
     restoreStreamKey: (me) => setUp(me, (b) => b.streamKey.restore()),
@@ -285,9 +297,13 @@ export async function startServer(o: Options) {
     thumbnail: (me) => (me.support?.names === false ? null : onAir().prepare.picture()),
     setThumbnail(me, image) {
       if (me.role === 'viewer') throw new Error('보기만 할 수 있는 역할입니다.')
+      const { prepare } = onAir()
+      const { uploaded } = prepare.today()
       const done = image === '' ? '뺐습니다' : '넣었습니다'
-      addNote(me.name, `썸네일 그림을 ${done}`, onAir().prepare.putPicture(image))
-      return `썸네일 그림을 ${done}.`
+      addNote(me.name, `썸네일 그림을 ${done}`, prepare.putPicture(image))
+      return image === '' && uploaded
+        ? '이음길에서만 뺐습니다. 유튜브에 올린 그림은 그대로이니, 바꾸려면 새 그림을 넣어 올려 주세요.'
+        : `썸네일 그림을 ${done}.`
     },
     startSupport(me, problem, names) {
       if (!me.local || me.role === 'viewer')
@@ -296,7 +312,7 @@ export async function startServer(o: Options) {
     },
     stopSupport(me) {
       if (me.role === 'viewer') throw new Error('보기만 할 수 있는 역할입니다.')
-      support.stop(`${me.name}에서 끝냄`)
+      support.stop('현장에서 끝냄', false, me.name)
     },
     answerSupport(me, id, yes, confirmed) {
       if (me.role === 'viewer') throw new Error('보기만 할 수 있는 역할입니다.')
@@ -324,8 +340,7 @@ export async function startServer(o: Options) {
   /** 화면이 부른 기능 하나 */
   function answer(peer: Peer, msg: ClientMessage): unknown {
     const { me, guest } = peer
-    guest?.check()
-    if (!Array.isArray(msg.args) || !Object.hasOwn(api, msg.name))
+    if (typeof msg.name !== 'string' || !Array.isArray(msg.args) || !Object.hasOwn(api, msg.name))
       throw new Error('모르는 요청입니다.')
     if (guest && !me) {
       if (msg.name !== 'enter') throw new Error('원격 지원 링크로만 들어올 수 있습니다.')
@@ -333,6 +348,7 @@ export async function startServer(o: Options) {
       welcome(peer, guest.me)
       return true
     }
+    guest?.check()
     if (guest && !SUPPORT_CAN.has(msg.name))
       throw new Error('원격 지원에서는 보기와 제안만 할 수 있습니다.')
     return (api[msg.name] as (me: Me, ...args: unknown[]) => unknown)(me!, ...msg.args)
@@ -340,7 +356,9 @@ export async function startServer(o: Options) {
   function serve(peer: Peer) {
     const { ws } = peer
     peers.add(peer)
+    const late = peer.guest && setTimeout(() => peer.me ?? ws.terminate(), ENTER_MS)
     ws.on('close', () => {
+      clearTimeout(late)
       peers.delete(peer)
       if (peer.guest) tellSupport()
     })
@@ -357,7 +375,9 @@ export async function startServer(o: Options) {
         send(peer, { t: 'reply', id: msg.id, value: await answer(peer, msg) })
       } catch (e) {
         const error = (e as Error).message
-        log.add('error', { name: String(msg.name).slice(0, 40), error: scrub(error) })
+        // 링크로 붙은 쪽이 문제 기록을 채우지 못하게 한다
+        if (!peer.guest)
+          log.add('error', { name: String(msg.name).slice(0, 40), error: scrub(error) })
         send(peer, { t: 'reply', id: msg.id, error })
       }
     })

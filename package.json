@@ -65,6 +65,10 @@
       {
         "from": "vendor",
         "to": "."
+      },
+      {
+        "from": "apps/ui/src/fonts/OFL.txt",
+        "to": "Pretendard-LICENSE.txt"
       }
     ],
     "npmRebuild": false,

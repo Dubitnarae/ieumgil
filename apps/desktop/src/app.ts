@@ -1,6 +1,6 @@
 // 실제 서버와 연습 서버를 바꿔 끼운다. 연습은 빈 메모리 DB 와 이 프로그램 안의 가상 OBS·가상 유튜브로 돌아,
 // 연습에서 한 일이 실제 기록에 섞이거나 실제 OBS·유튜브로 나가지 않는다.
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -26,6 +26,8 @@ const MIN = 60_000
 const REPLY_MS = 100
 const LINK_TRIES = 100
 const PASSWORD = 'demo'
+const DEMO_FOLDER = 'ieumgil-demo-'
+const OLD_MS = 1440 * MIN
 
 type BroadcastOptions = Parameters<typeof createBroadcast>[0]
 
@@ -40,11 +42,28 @@ function makeModules(folder: string, options: Omit<BroadcastOptions, 'pc' | 'fol
   return { broadcast, modules: [broadcast, ...WAITING.map(createWaiting), pc] }
 }
 
+/** 연습하다가 이음길이 갑자기 꺼지면 남는 폴더를 지운다. 지금 다른 이음길이 쓰는 것일 수 있어 하루 지난 것만 */
+function sweep() {
+  for (const name of readdirSync(tmpdir()).filter((n) => n.startsWith(DEMO_FOLDER)))
+    try {
+      const old = join(tmpdir(), name)
+      if (statSync(old).mtimeMs < Date.now() - OLD_MS) rmSync(old, { recursive: true, force: true })
+    } catch {
+      // 지우지 못해도 연습에는 지장이 없다
+    }
+}
+
 /** 바로 연습할 수 있게 갖춘 가상 장비와 모듈: 연결, 로그인, 전용 키, 30분 뒤에 시작하는 오늘 예배 */
 async function makeDemo(log: Log) {
   const closers: (() => unknown)[] = []
   const close = () => {
-    for (const f of closers.splice(0).toReversed()) f()
+    // 하나가 안 닫혀도(그림 폴더를 백신이 잡고 있을 때) 나머지를 닫고 실제로 돌아간다
+    for (const f of closers.splice(0).toReversed())
+      try {
+        f()
+      } catch (e) {
+        log.add('demo-close-fail', { error: String(e) })
+      }
   }
   try {
     const obs = await startFakeObs({ password: PASSWORD })
@@ -55,7 +74,8 @@ async function makeDemo(log: Log) {
     joinFakes(obs, youtube)
     const db = openDb(':memory:')
     closers.push(() => db.close())
-    const folder = mkdtempSync(join(tmpdir(), 'ieumgil-demo-'))
+    sweep()
+    const folder = mkdtempSync(join(tmpdir(), DEMO_FOLDER))
     closers.push(() => rmSync(folder, { recursive: true, force: true }))
     // 메모리에만 있고 모두 지어낸 값이라 잠그지 않는다
     const settings = openSettings(db, { seal: (t) => t, open: (t) => t })
