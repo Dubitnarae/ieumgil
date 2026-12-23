@@ -3,7 +3,7 @@ import type { ModuleView } from '../../../packages/shared/api.ts'
 import { run } from './store.ts'
 
 /** 이 줄에 놓는 방송 모듈의 동작, 누르는 차례대로 */
-export const FLOW = ['prepare', 'start', 'worship', 'waiting', 'end']
+export const FLOW = ['prepare', 'start', 'worship', 'sermon', 'sermonEnd', 'waiting', 'end']
 
 /** fill: 값을 적어야 하는 동작을 눌렀을 때. 적는 칸으로 데려간다 */
 export function Flow({ modules, fill }: { modules: ModuleView[]; fill: () => void }) {

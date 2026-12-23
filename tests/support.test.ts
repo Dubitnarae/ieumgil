@@ -17,7 +17,7 @@ import type { Me } from '../packages/shared/api.ts'
 import { joinFakes } from '../tools/fake-join.ts'
 import { startFakeObs, type FakeObs } from '../tools/fake-obs/obs.ts'
 import { startFakeYoutube, type FakeYoutube } from '../tools/fake-youtube/youtube.ts'
-import { action, FAKE_SECRET, fakeModule } from './fake-module.ts'
+import { action, FAKE_SECRET, fakeModule, fakePictures } from './fake-module.ts'
 import { joinServer } from './join.ts'
 
 const KEY = readFileSync(new URL('../tools/fake-youtube/fake-client.json', import.meta.url), 'utf8')
@@ -49,6 +49,7 @@ beforeEach(async () => {
   const settings = openSettings(db, FAKE_SECRET)
   settings.saveObs({ ...OBS_DEFAULT, url: obs.url, password: PW })
   broadcast = createBroadcast({
+    ...fakePictures(),
     db,
     settings,
     log,

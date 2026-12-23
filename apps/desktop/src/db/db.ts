@@ -13,6 +13,21 @@ export type RunRow = {
   at: number
 }
 
+export type ShotRow = {
+  id: number
+  run: string
+  /** 예배 날 */
+  day: string
+  at: number
+  /** 사진 폴더 아래의 위치 */
+  file: string
+  /** 1 자막이 있었음, 0 없었음, null 모름 */
+  subtitle: number | null
+  small: Uint8Array
+  /** 1 이면 썸네일로 썼음 */
+  used: number
+}
+
 export function openDb(path: string) {
   const sql = new DatabaseSync(path)
   sql.exec(`
@@ -30,6 +45,11 @@ export function openDb(path: string) {
       broadcast_id TEXT NOT NULL, data TEXT NOT NULL, at INTEGER NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS runs_broadcast ON runs (broadcast_id);
+    CREATE TABLE IF NOT EXISTS shots (
+      id INTEGER PRIMARY KEY, run TEXT NOT NULL, day TEXT NOT NULL, at INTEGER NOT NULL,
+      file TEXT NOT NULL, subtitle INTEGER, small BLOB NOT NULL, used INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS shots_day ON shots (day);
   `)
   const get = sql.prepare('SELECT value FROM settings WHERE key = ?')
   const put = sql.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)')
@@ -43,6 +63,15 @@ export function openDb(path: string) {
   const putRun = sql.prepare(
     'INSERT OR REPLACE INTO runs (key, service, day, state, broadcast_id, data, at) VALUES (?, ?, ?, ?, ?, ?, ?)',
   )
+  const addShot = sql.prepare(
+    'INSERT INTO shots (run, day, at, file, subtitle, small) VALUES (?, ?, ?, ?, ?, ?)',
+  )
+  const shots = sql.prepare('SELECT id, at, subtitle, used FROM shots WHERE day = ? ORDER BY at')
+  const shot = sql.prepare('SELECT * FROM shots WHERE id = ?')
+  const lastShot = sql.prepare('SELECT max(at) AS at FROM shots')
+  const oldShots = sql.prepare('SELECT id, file FROM shots WHERE at < ? AND used = 0')
+  const useShot = sql.prepare('UPDATE shots SET used = 1 WHERE id = ?')
+  const removeShot = sql.prepare('DELETE FROM shots WHERE id = ?')
   return {
     sql,
     getSetting: (key: string) => get.get(key)?.value as string | undefined,
@@ -59,6 +88,16 @@ export function openDb(path: string) {
     runs: () => runs.all() as unknown as RunRow[],
     putRun: (r: RunRow) =>
       void putRun.run(r.key, r.service, r.day, r.state, r.broadcast_id, r.data, r.at),
+    addShot: (s: Omit<ShotRow, 'id' | 'used'>) =>
+      void addShot.run(s.run, s.day, s.at, s.file, s.subtitle, s.small),
+    shots: (day: string) =>
+      shots.all(day) as unknown as Pick<ShotRow, 'id' | 'at' | 'subtitle' | 'used'>[],
+    shot: (id: number) => shot.get(id) as unknown as ShotRow | undefined,
+    /** 마지막으로 찍은 때. 없으면 0 */
+    lastShotAt: () => Number(lastShot.get()?.at ?? 0),
+    oldShots: (before: number) => oldShots.all(before) as unknown as Pick<ShotRow, 'id' | 'file'>[],
+    useShot: (id: number) => void useShot.run(id),
+    removeShot: (id: number) => void removeShot.run(id),
     close: () => sql.close(),
   }
 }

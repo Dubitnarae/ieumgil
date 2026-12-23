@@ -19,7 +19,7 @@ import { OBS_DEFAULT, openSettings, type Settings } from '../apps/desktop/src/se
 import { createUpdater } from '../apps/desktop/src/updater.ts'
 import { startFakeObs, type FakeObs } from '../tools/fake-obs/obs.ts'
 import { startFakeYoutube, type FakeYoutube } from '../tools/fake-youtube/youtube.ts'
-import { FAKE_SECRET } from './fake-module.ts'
+import { fakePictures, FAKE_SECRET } from './fake-module.ts'
 import { joinServer } from './join.ts'
 
 let obs: FakeObs
@@ -53,6 +53,7 @@ afterEach(async () => {
 async function start(more: Partial<Parameters<typeof startApp>[0]> = {}) {
   const app = await startApp(
     {
+      ...fakePictures(),
       ...{ db, settings, folder, uiDir, port: 0, version: '0.0.0' },
       youtube: { endpoints: fakeGoogle(yt.url), openUrl: (url) => fetch(url) },
       ...more,

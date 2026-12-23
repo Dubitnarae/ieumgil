@@ -15,7 +15,7 @@ import { OBS_DEFAULT, openSettings, type Settings } from '../apps/desktop/src/se
 import type { Me } from '../packages/shared/api.ts'
 import { startFakeObs, type FakeObs } from '../tools/fake-obs/obs.ts'
 import { startFakeYoutube, type FakeYoutube } from '../tools/fake-youtube/youtube.ts'
-import { FAKE_SECRET } from './fake-module.ts'
+import { FAKE_SECRET, fakePictures } from './fake-module.ts'
 import { joinServer } from './join.ts'
 
 const KEY = readFileSync(new URL('../tools/fake-youtube/fake-client.json', import.meta.url), 'utf8')
@@ -47,6 +47,7 @@ beforeEach(async () => {
   settings.saveObs({ ...OBS_DEFAULT, url: obs.url, password: PW })
   log = openLog(mkdtempSync(join(tmpdir(), 'ieumgil-log-')))
   broadcast = createBroadcast({
+    ...fakePictures(),
     db,
     folder: join(tmpdir(), 'ieumgil-thumbnails'),
     settings,
@@ -310,6 +311,7 @@ test('껐다 켜도 전용 키와 원래 설정을 기억한다', async () => {
   await streamKey.put()
   broadcast.close()
   broadcast = createBroadcast({
+    ...fakePictures(),
     db,
     folder: join(tmpdir(), 'ieumgil-thumbnails'),
     settings,

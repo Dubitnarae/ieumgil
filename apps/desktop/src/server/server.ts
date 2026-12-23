@@ -314,13 +314,27 @@ export async function startServer(o: Options) {
     update: () => updater?.state() ?? null,
     checkUpdate: (me) => updates(me).check(),
     downloadUpdate: (me) => updates(me).download(),
+    shots: () => onAir().shots.list(),
+    shotImage: (_me, id, small) =>
+      small === true ? onAir().shots.small(id) : onAir().shots.big(id),
+    cutState: () => onAir().cutout.view(),
+    loadCutter(me, model) {
+      if (me.role === 'viewer') throw new Error('보기만 할 수 있는 역할입니다.')
+      return onAir().cutout.load(model)
+    },
+    cutOut(me, shot, box, model) {
+      if (me.role === 'viewer') throw new Error('보기만 할 수 있는 역할입니다.')
+      return onAir().cutPerson(shot, box, model)
+    },
+    lastPerson: () => onAir().lastPerson(),
     thumbnail: (me) => (me.support?.names === false ? null : onAir().prepare.picture()),
-    setThumbnail(me, image) {
+    setThumbnail(me, image, shot) {
       if (me.role === 'viewer') throw new Error('보기만 할 수 있는 역할입니다.')
       const { prepare } = onAir()
       const { uploaded } = prepare.today()
       const done = image === '' ? '뺐습니다' : '넣었습니다'
       addNote(me.name, `썸네일 그림을 ${done}`, prepare.putPicture(image))
+      if (shot !== undefined) onAir().useShot(shot)
       return image === '' && uploaded
         ? '이음길에서만 뺐습니다. 유튜브에 올린 그림은 그대로이니, 바꾸려면 새 그림을 넣어 올려 주세요.'
         : `썸네일 그림을 ${done}.`

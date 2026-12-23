@@ -18,7 +18,7 @@ import type { Alert, By } from '../packages/shared/module.ts'
 import { joinFakes } from '../tools/fake-join.ts'
 import { startFakeObs, type FakeObs } from '../tools/fake-obs/obs.ts'
 import { startFakeYoutube, type FakeYoutube } from '../tools/fake-youtube/youtube.ts'
-import { FAKE_SECRET } from './fake-module.ts'
+import { FAKE_SECRET, fakePictures } from './fake-module.ts'
 
 const KEY = readFileSync(new URL('../tools/fake-youtube/fake-client.json', import.meta.url), 'utf8')
 const PW = 'pw-가나다-1234'
@@ -80,6 +80,7 @@ afterEach(async () => {
 
 function open(more: Partial<Parameters<typeof createBroadcast>[0]> = {}) {
   broadcast = createBroadcast({
+    ...fakePictures(),
     db,
     settings,
     folder,
@@ -164,7 +165,7 @@ test('준비부터 종료까지: 차례대로 눌러 유튜브 방송이 켜지�
   expect(next()).toEqual(['worship'])
 
   expect(await press('worship')).toEqual({ ok: true, text: '본 화면으로 바꿨습니다.' })
-  await soon(() => expect(next()).toEqual([]))
+  await soon(() => expect(next()).toEqual(['sermon']))
   expect(await press('worship')).toMatchObject({ ok: true, already: true })
   yt.viewers = 91
   await pass(15_000)
@@ -253,7 +254,7 @@ test('송출 중에 이음길이 꺼졌다 켜져도 송출은 그대로이고, 
   await pass(5000)
   expect(today()).toMatchObject({ state: 'live', startedAt })
   expect(metric('air')).toMatchObject({ value: '켜짐' })
-  expect(next()).toEqual([])
+  expect(next()).toEqual(['sermon'])
   expect(count('StopStream')).toBe(0)
   expect(obs).toMatchObject({ streaming: true, scene: '본 화면' })
   expect(await press('end')).toMatchObject({ ok: true })
@@ -889,6 +890,8 @@ test('토요일 밤 시험이 자정을 넘겨도, 예배 뒤에 켠 시험도 �
   await goTo('2026-12-27T15:00')
   expect(await press('prepare', { sermon: '오후 시험' })).toMatchObject({ ok: true })
   expect(await press('start')).toMatchObject({ ok: true })
+  // 켜지기 전에 시계를 돌리면 가상 유튜브가 돌린 뒤의 시각을 시작 시각으로 적는다
+  await soon(() => expect(life()).toContain('live'))
   await pass(MIN)
   expect(alert('too-long')).toBeUndefined()
   expect(next()).not.toContain('end')

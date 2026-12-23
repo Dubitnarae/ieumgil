@@ -22,7 +22,7 @@ import {
   type FakeYoutube,
   type Op,
 } from '../tools/fake-youtube/youtube.ts'
-import { FAKE_SECRET } from './fake-module.ts'
+import { FAKE_SECRET, fakePictures } from './fake-module.ts'
 import { joinServer } from './join.ts'
 
 const KEY = readFileSync(new URL('../tools/fake-youtube/fake-client.json', import.meta.url), 'utf8')
@@ -69,6 +69,7 @@ afterEach(async () => {
 
 function open(more: Partial<Parameters<typeof createBroadcast>[0]> = {}) {
   broadcast = createBroadcast({
+    ...fakePictures(),
     db,
     settings,
     folder,
@@ -170,6 +171,7 @@ test('방송 준비: 비공개 방송을 만들어 전용 키에 걸고, 재생�
     startedAt: 0,
     endedAt: 0,
     peak: 0,
+    card: { church: '', name: '주일예배', role: '', preacher: '김가상 목사' },
     picture: expect.stringMatching(/^[0-9a-f]{64}$/),
     uploaded: true,
   })

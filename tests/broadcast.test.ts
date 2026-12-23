@@ -16,7 +16,7 @@ import { OBS_DEFAULT, openSettings, type Settings } from '../apps/desktop/src/se
 import type { Board, JournalItem, ObsInput, ServerMessage } from '../packages/shared/api.ts'
 import type { By } from '../packages/shared/module.ts'
 import { startFakeObs, type FakeObs } from '../tools/fake-obs/obs.ts'
-import { FAKE_SECRET } from './fake-module.ts'
+import { FAKE_SECRET, fakePictures } from './fake-module.ts'
 
 const PW = 'pw-가나다-1234'
 let fake: FakeObs
@@ -43,6 +43,7 @@ const save = (patch: Partial<ObsInput>) =>
   settings.saveObs({ ...OBS_DEFAULT, ...settings.obs(), url: fake.url, ...patch })
 function make(more: Partial<Parameters<typeof createBroadcast>[0]> = {}) {
   broadcast = createBroadcast({
+    ...fakePictures(),
     db,
     settings,
     folder: join(tmpdir(), 'ieumgil-thumbnails'),

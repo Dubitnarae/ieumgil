@@ -16,6 +16,7 @@ import { createBroadcast } from './modules/broadcast/broadcast.ts'
 import { kst } from './modules/broadcast/runs.ts'
 import { fakeGoogle } from './modules/broadcast/youtube.ts'
 import { createPc } from './modules/pc.ts'
+import { fakeSegment, type Images, type Segment } from './modules/broadcast/cutout.ts'
 import { createSubtitle } from './modules/subtitle.ts'
 import { createWaiting, WAITING } from './modules/waiting.ts'
 import { startServer, type Options } from './server/server.ts'
@@ -40,6 +41,7 @@ function makeModules(folder: string, options: Omit<BroadcastOptions, 'pc' | 'fol
   const broadcast = createBroadcast({
     ...options,
     folder: join(folder, 'thumbnails'),
+    subtitle: subtitle.showing,
     pc: () => pc.status().alerts,
   })
   return { broadcast, modules: [broadcast, subtitle, ...WAITING.map(createWaiting), pc] }
@@ -57,7 +59,7 @@ function sweep() {
 }
 
 /** 바로 연습할 수 있게 갖춘 가상 장비와 모듈: 연결, 로그인, 전용 키, 30분 뒤에 시작하는 오늘 예배 */
-async function makeDemo(log: Log) {
+async function makeDemo(log: Log, images: Images) {
   const closers: (() => unknown)[] = []
   const close = () => {
     // 하나가 안 닫혀도(그림 폴더를 백신이 잡고 있을 때) 나머지를 닫고 실제로 돌아간다
@@ -91,6 +93,9 @@ async function makeDemo(log: Log) {
       db,
       settings,
       log,
+      images,
+      segment: fakeSegment,
+      shotFolder: join(folder, 'shots'),
       youtube: { endpoints: fakeGoogle(youtube.url), openUrl: (url) => fetch(url) },
       // [OBS 켜기]를 눌러도 이 PC 의 진짜 OBS 를 켜지 않는다
       exists: () => true,
@@ -147,6 +152,10 @@ export async function startApp(
     log?: Log
     /** 저장하는 곳. 썸네일 그림과 저장 공간 확인에 쓴다 */
     folder: string
+    /** 설교 사진을 두는 폴더 */
+    shotFolder: string
+    images: Images
+    segment: Segment
     youtube: BroadcastOptions['youtube']
     /** 연습 모드로만 켠다(npm run demo) */
     demoOnly?: boolean
@@ -154,14 +163,29 @@ export async function startApp(
   /** 바꾸다가 실패했을 때 */
   onFail: (e: unknown) => void = () => {},
 ) {
-  const { db, settings, log = NO_LOG, folder, youtube, demoOnly = false, ...rest } = options
+  const { db, settings, log = NO_LOG, folder, youtube, demoOnly = false, ...more } = options
+  const { shotFolder, images, segment, ...rest } = more
+  const modelFolder = join(folder, 'models')
   const demoLog: Log = { ...log, add: (kind, data) => log.add(kind, { ...data, demo: true }) }
-  let demo = demoOnly ? await makeDemo(demoLog) : undefined
+  let demo = demoOnly ? await makeDemo(demoLog, images) : undefined
   let closed = false
   let switching = false
 
   async function open(port: number) {
-    const set = demo ?? { db, settings, ...makeModules(folder, { db, settings, log, youtube }) }
+    const set = demo ?? {
+      db,
+      settings,
+      ...makeModules(folder, {
+        db,
+        settings,
+        log,
+        youtube,
+        shotFolder,
+        images,
+        segment,
+        modelFolder,
+      }),
+    }
     const { broadcast, modules } = set
     try {
       const server = await startServer({
@@ -204,7 +228,7 @@ export async function startApp(
   async function change(on: boolean) {
     switching = true
     try {
-      const next = on ? await makeDemo(demoLog) : undefined
+      const next = on ? await makeDemo(demoLog, images) : undefined
       await sleep(REPLY_MS)
       // 가상 장비를 갖추는 사이에 방송을 시작했거나 이음길을 껐으면 바꾸지 않는다
       if (closed || (on && onAir())) return next?.close()

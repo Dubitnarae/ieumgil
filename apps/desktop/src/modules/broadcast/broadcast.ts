@@ -1,9 +1,8 @@
 // 방송 모듈: OBS 와 유튜브를 이음 규격의 상태로 내준다. 하는 일은 저마다 파일이 있고, 여기서는 모으기만 한다.
-// 캡처(Phase 4)가 이 모듈에 붙는다.
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { statSync } from 'node:fs'
-import { win32 } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { join, win32 } from 'node:path'
 import { findRef, type ObsChoices } from '../../../../../packages/shared/api.ts'
 import type {
   ActionInfo,
@@ -18,9 +17,11 @@ import type { Db } from '../../db/db.ts'
 import { NO_LOG, scrub, type Log } from '../../log.ts'
 import type { Settings } from '../../settings.ts'
 import { toBar, toDb, Watch, type Channel } from './alerts.ts'
+import { createCutout, type Images, type Segment } from './cutout.ts'
 import { linkObs, showing } from './obs.ts'
 import { createOnAir } from './onair.ts'
 import { createPrepare } from './prepare.ts'
+import { createShots } from './shots.ts'
 import { createStreamKey } from './streamkey.ts'
 import { createYoutube } from './youtube.ts'
 
@@ -38,6 +39,14 @@ type Options = {
   settings: Settings
   /** 넣어 둔 썸네일 그림을 두는 폴더 */
   folder: string
+  /** 설교 사진을 두는 폴더 */
+  shotFolder: string
+  images: Images
+  segment: Segment
+  /** 배경을 지우는 모델을 두는 폴더. 없으면 모델 없이 한다(연습 모드) */
+  modelFolder?: string
+  /** 지금 자막이 떠 있는지. 모르면 undefined */
+  subtitle?: () => Promise<boolean | undefined>
   log?: Log
   now?: () => number
   /** 브라우저를 여는 법, 가상 유튜브의 주소 */
@@ -185,12 +194,40 @@ export function createBroadcast(o: Options) {
     retryMs: o.retryMs,
   })
   onAir = air
+  const cutout = createCutout({
+    folder: o.modelFolder ?? '',
+    files: o.modelFolder ? undefined : null,
+    images: o.images,
+    segment: o.segment,
+    onAir: air.onAir,
+    log,
+  })
+  const shots = createShots({
+    db,
+    folder: o.shotFolder,
+    small: o.images.small,
+    current: prepare.current,
+    shooting: air.shooting,
+    onAir: air.onAir,
+    scene: () => link.seen.scene,
+    ask: (type, data) => link.ask(type, data),
+    subtitle: o.subtitle ?? (async () => undefined),
+    log,
+    now,
+    change: () => tell(),
+  })
+  /** 마지막으로 오려 낸 사람과 그 사진 */
+  let person: { shot: number; png: Buffer } | undefined
+  const personFile = join(folder, 'person.png')
+  const pngUrl = (png: Buffer) => `data:image/png;base64,${png.toString('base64')}`
   // 끝내지 않은 회차가 있으면 OBS 에 붙기 전까지는 송출 중이었다고 본다. 못 붙으면 끊김 경고가 뜨게.
   // 며칠 전에 끝내지 않은 것은 그렇지 않다
   const left = prepare.current()
   if (left.state === 'live' && !left.endedAt && !prepare.stale(left)) link.seen.streaming = true
   const tick = setInterval(() => {
     void air.tick()
+    void shots.tick()
+    cutout.tick()
     tell()
   }, o.tickMs ?? TICK_MS)
 
@@ -240,7 +277,8 @@ export function createBroadcast(o: Options) {
       onMain: main,
       hasAudio: !!conf.audioInput,
     })
-    const alerts = [...seen, ...flow.alerts, ...today.alerts]
+    const alerts = [...seen, ...flow.alerts, ...today.alerts, ...shots.alerts()]
+    const more = [...shots.metrics(), today.metric, youtube.metric()]
     const worst: Level = alerts.some((a) => a.level === 'bad')
       ? 'bad'
       : alerts.length
@@ -253,7 +291,7 @@ export function createBroadcast(o: Options) {
         ...today.actions.map((a) => (a.id === flow.next ? { ...a, next: true } : a)),
         ...flow.actions,
       ],
-      metrics: [...flow.metrics, today.metric, youtube.metric()],
+      metrics: [...flow.metrics, ...more],
     }
     if (s.link === 'password')
       return {
@@ -310,8 +348,7 @@ export function createBroadcast(o: Options) {
           main: live,
         },
         ...soundMetrics(t, live),
-        today.metric,
-        youtube.metric(),
+        ...more,
       ],
     }
   }
@@ -355,6 +392,7 @@ export function createBroadcast(o: Options) {
       closed = true
       clearInterval(tick)
       link.close()
+      cutout.close()
       air.close()
       prepare.close()
       youtube.close()
@@ -366,6 +404,21 @@ export function createBroadcast(o: Options) {
     streamKey,
     prepare,
     air,
+    shots,
+    cutout,
+    async cutPerson(shot: number, box: unknown, model: unknown) {
+      const png = await cutout.cut(shots.read(shot), box, model)
+      person = { shot, png }
+      return pngUrl(png)
+    },
+    /** 이 사진으로 썸네일을 만들었다. 오려 낸 사람은 다음 주 임시 썸네일에 쓰게 남긴다 */
+    useShot(shot: number) {
+      shots.use(shot)
+      if (person?.shot !== shot) return
+      mkdirSync(folder, { recursive: true })
+      writeFileSync(personFile, person.png)
+    },
+    lastPerson: () => (existsSync(personFile) ? pngUrl(readFileSync(personFile)) : null),
     /** 원격 지원에서 고르지 않으면 보내지 않는 이름과 ID */
     names() {
       const { channel, found } = youtube.view()

@@ -701,6 +701,7 @@ export function createPrepare(o: Options) {
     /** 교회나 사람이 드러나는 말. 원격 지원에 보내지 않는다. 제목은 앞의 것도 가려지게 글에서 늘 「」 안에 적는다 */
     names: () => [
       runs.service().preacher,
+      runs.service().church,
       ...runs
         .all()
         .flatMap((r) => [
@@ -717,7 +718,7 @@ export function createPrepare(o: Options) {
     today(): RunView {
       const saved = current()
       const r = foreign(saved) ? { ...saved, ...noBroadcast(), steps: {} } : saved
-      const { name, start } = runs.service()
+      const { name, start, church, cardName, role, preacher } = runs.service()
       return {
         key: r.key,
         day: r.day,
@@ -741,6 +742,7 @@ export function createPrepare(o: Options) {
         startedAt: r.startedAt,
         endedAt: r.endedAt,
         peak: r.peak,
+        card: { church, name: cardName, role, preacher },
       }
     },
 

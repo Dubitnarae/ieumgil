@@ -216,6 +216,7 @@ export function createOnAir(o: Options) {
     if (ours) failed = undefined
     if (ours && startable(run)) {
       Object.assign(run, { state: 'live', endedAt: 0, peak: 0, mainAt: 0, onMain: false })
+      Object.assign(run, { sermonAt: 0, sermonEnd: 0 })
       run.startedAt = youtube.clock() - (now() - sentAt)
       lookedAt = -Infinity
       log.add('on-air', { run: run.key })
@@ -699,6 +700,7 @@ export function createOnAir(o: Options) {
   }
 
   // ── 이음 규격으로 내주기 ─────────────────────────────────
+  const inSermon = (run: Run) => run.sermonAt > 0 && !run.sermonEnd
   /** 송출이 멈춘 회차를 다시 잇는 것인지 */
   const resuming = () => current().state === 'live' && !sending()
   /** 유튜브를 쓸 수 없는 이유. OBS 만으로 켤 수 있으면 그 말도 한다 */
@@ -770,6 +772,35 @@ export function createOnAir(o: Options) {
       blocked: () => sceneBlocked('mainScene', '본 화면'),
       run: () => turnTo('mainScene', '본 화면'),
     },
+    sermon: {
+      label: '설교 시작',
+      auto: true,
+      blocked: airBlocked,
+      async run() {
+        const run = current()
+        if (inSermon(run)) return { ok: true, already: true, text: '이미 설교 중입니다.' }
+        run.sermonAt ||= youtube.clock()
+        run.sermonEnd = 0
+        save(run)
+        return { ok: true, text: '설교를 시작했습니다. 썸네일에 쓸 사진을 30초마다 저장합니다.' }
+      },
+    },
+    sermonEnd: {
+      label: '설교 끝',
+      auto: true,
+      blocked() {
+        const run = current()
+        if (run.state !== 'live') return NOT_ON_AIR
+        return run.sermonAt ? '' : '[설교 시작]을 누른 뒤에 누를 수 있습니다.'
+      },
+      async run() {
+        const run = current()
+        if (run.sermonEnd) return { ok: true, already: true, text: '이미 설교를 마쳤습니다.' }
+        run.sermonEnd = youtube.clock()
+        save(run)
+        return { ok: true, text: '설교를 마쳤습니다. 사진 저장을 멈췄습니다.' }
+      },
+    },
     waiting: {
       label: '대기 화면으로',
       // 예배 한가운데에 화면이 가려지면 안 되므로 사람만 누른다
@@ -805,9 +836,13 @@ export function createOnAir(o: Options) {
         }),
     },
   }
-  function sceneBlocked(which: 'mainScene' | 'waitingScene', name: string) {
+  function airBlocked() {
     if (obs().link !== 'on') return OBS_OFF
-    if (current().state !== 'live' || !sending()) return NOT_ON_AIR
+    return current().state === 'live' && sending() ? '' : NOT_ON_AIR
+  }
+  function sceneBlocked(which: 'mainScene' | 'waitingScene', name: string) {
+    const why = airBlocked()
+    if (why) return why
     return conf()[which] ? '' : `설정 → OBS에서 ${name}을 골라 주세요.`
   }
 
@@ -822,7 +857,9 @@ export function createOnAir(o: Options) {
       if (!sending() && prepare.stale(run)) return 'end'
       if (obs().link !== 'on') return ''
       if (!sending()) return 'start'
-      return !run.mainAt && showing(obs(), conf().waitingScene) ? 'worship' : ''
+      if (!run.mainAt) return showing(obs(), conf().waitingScene) ? 'worship' : ''
+      if (!onMain()) return ''
+      return inSermon(run) ? 'sermonEnd' : run.sermonAt ? '' : 'sermon'
     }
     if (obs().streaming) return ours && !startable(run) ? 'end' : ''
     if (startable(run)) return isDay(run) ? 'start' : ''
@@ -954,6 +991,8 @@ export function createOnAir(o: Options) {
       return why ? no(why) : actions[id].run()
     },
     onMain,
+    /** 설교 중이고 본 화면이 나가고 있는지. 이때만 사진을 저장한다 */
+    shooting: () => !airBlocked() && inSermon(current()) && onMain(),
     /** 송출을 시작하는 중이거나, 송출 중이거나, 아직 끝내지 않은 방송이 있는지. 절전을 막고, 창을 닫을 때 물어본다 */
     onAir: () =>
       !!starting || ending || obs().streaming || connecting() || current().state === 'live',

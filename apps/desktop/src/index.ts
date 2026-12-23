@@ -4,6 +4,7 @@ import { app, BrowserWindow, dialog, powerSaveBlocker, safeStorage, shell } from
 import electronUpdater from 'electron-updater'
 import { startApp } from './app.ts'
 import { openDb } from './db/db.ts'
+import { images, segmentWith } from './images.ts'
 import { openLog, scrub } from './log.ts'
 import { fakeGoogle } from './modules/broadcast/youtube.ts'
 import { localTunnel, tunnelWith } from './server/support.ts'
@@ -103,6 +104,12 @@ else {
                 join(app.isPackaged ? process.resourcesPath : 'vendor', 'cloudflared.exe'),
               ),
           folder: app.getPath('userData'),
+          // 가상으로 시험한 사진이 진짜 사진 폴더에 섞이지 않게 한다
+          shotFolder: fake
+            ? join(app.getPath('userData'), 'shots')
+            : join(app.getPath('pictures'), '이음길'),
+          images,
+          segment: segmentWith(join(import.meta.dirname, 'cutter.js')),
           uiDir: join(import.meta.dirname, '../renderer'),
           port: PORT,
           version: app.getVersion(),

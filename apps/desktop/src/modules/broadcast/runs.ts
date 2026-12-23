@@ -32,6 +32,9 @@ export const SUNDAY2: ServiceSettings = {
   category: '',
   description: '',
   preacher: '',
+  role: '',
+  church: '',
+  cardName: '주일예배',
 }
 
 /** t 때 다룰 회차의 날짜(한국 시각). 오늘이 그 요일이고 끝나기 전이면 오늘, 아니면 다음 그 요일이다.
@@ -99,6 +102,9 @@ export type Run = {
   mainAt: number
   /** 마지막에 본 화면이 나가고 있었는지. 송출이 끊겼다 다시 이을 때 그 화면부터 보낸다 */
   onMain: boolean
+  /** [설교 시작]과 [설교 끝]을 누른 때. 아직이면 0 */
+  sermonAt: number
+  sermonEnd: number
   /** 마지막으로 저장한 때 */
   at: number
 }
@@ -118,6 +124,8 @@ export const noBroadcast = () => ({
   peak: 0,
   mainAt: 0,
   onMain: false,
+  sermonAt: 0,
+  sermonEnd: 0,
 })
 export const newRun = (service: string, day: string): Run => ({
   key: `${day} ${service}`,
@@ -144,6 +152,9 @@ const NAMES: Record<Exclude<keyof ServiceSettings, 'id'>, string> = {
   category: '카테고리',
   description: '설명',
   preacher: '설교자',
+  role: '직분',
+  church: '교회 이름',
+  cardName: '썸네일 예배 이름',
 }
 
 /** 화면에서 온 예배 종류를 검사한다. id 는 바꿀 수 없다 */
@@ -181,6 +192,9 @@ function check(raw: unknown, id: string): ServiceSettings {
     category,
     description,
     preacher: line(i.preacher, 0, 40, '설교자는 40자까지이고 < 와 > 는 쓸 수 없습니다.'),
+    role: line(i.role, 0, 20, '직분은 20자까지이고 < 와 > 는 쓸 수 없습니다.'),
+    church: line(i.church, 0, 30, '교회 이름은 30자까지이고 < 와 > 는 쓸 수 없습니다.'),
+    cardName: line(i.cardName, 0, 30, '썸네일 예배 이름은 30자까지이고 < 와 > 는 쓸 수 없습니다.'),
   }
   if (next.end <= next.start) throw new Error('끝 시각은 시작 시각보다 뒤여야 합니다.')
   return next

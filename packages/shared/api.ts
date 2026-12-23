@@ -1,5 +1,6 @@
 // 앱 내부 서버와 화면이 주고받는 형식.
 import type { ActionResult, How, Level, ModuleInfo, ModuleStatus, Params, Role } from './module.ts'
+import type { Card } from './thumb.ts'
 
 export const PC_NAME = '방송실 PC'
 /** local: 방송실 PC 의 창인지(휴대폰·태블릿이 아닌지) */
@@ -126,6 +127,10 @@ export type ServiceSettings = {
   /** 방송을 만들 때 한 번 넣는 설명 */
   description: string
   preacher: string
+  /** 아래 셋은 썸네일에 쓰는 글: 직분, 교회 이름, 예배 이름 */
+  role: string
+  church: string
+  cardName: string
 }
 /** 가장 최근에 방송한 영상에서 읽은 것 */
 export type LastBroadcast = { title: string; category: string; description: string }
@@ -181,7 +186,18 @@ export type RunView = {
   endedAt: number
   /** 가장 많을 때 본 사람 수 */
   peak: number
+  /** 썸네일에 쓰는 글 */
+  card: Card
 }
+
+/** 설교 중에 저장한 사진. subtitle 이 null 이면 자막이 있었는지 모름, used 면 썸네일로 썼음 */
+export type ShotView = { id: number; at: number; subtitle: boolean | null; used: boolean }
+
+/** 배경을 지우는 방법(모델) */
+export const CUT_MODELS = { isnet: '기본', human: '사람 전용' }
+export type CutModel = keyof typeof CUT_MODELS
+/** percent 는 모델을 받는 동안만. ready 는 받아 둔 모델 */
+export type CutView = { stage: 'idle' | 'loading' | 'cutting'; percent: number; ready: CutModel[] }
 
 /** 시작 전 점검 항목. bad 는 [방송 시작]을 막고 warn 은 알리기만 한다. text 는 고치는 법 */
 export const CHECKS = {
@@ -282,6 +298,10 @@ export type Api = {
   checks: () => ChecksView
   /** 지금 다시 점검한다. 보기 역할은 못 한다. 송출 중에는 하지 않고 마지막 결과를 준다 */
   recheck: () => ChecksView
+  /** 오늘 회차의 설교 사진. 자막이 없던 것부터 */
+  shots: () => ShotView[]
+  /** 사진 하나(data URL). small 이면 목록에 쓰는 작은 그림 */
+  shotImage: (id: number, small: boolean) => string
   /** 지금 회차에 넣어 둔 썸네일 그림(data URL). 없으면 null */
   thumbnail: () => string | null
   /** 연습 모드를 켜고 끈다. 방송실 PC 에서만. 바뀌면 연결이 끊겼다가 다시 이어진다 */
@@ -293,8 +313,20 @@ export type Api = {
   /** 다 받으면 답한다. 방송 중에는 받지 않는다 */
   downloadUpdate: () => void
   /** 썸네일 그림(data URL, jpg·png, 2 MB 까지)을 넣어 둔다. 빈 글이면 뺀다. 보기 역할은 못 한다.
-   *  유튜브에 올리는 것은 방송 모듈의 동작 prepare 와 thumbnail 이다 */
-  setThumbnail: (image: string) => string
+   *  유튜브에 올리는 것은 방송 모듈의 동작 prepare 와 thumbnail 이다.
+   *  shot 은 이 그림에 쓴 설교 사진. 4주 뒤에도 지우지 않고, 오려 낸 사람을 다음에도 쓰게 남긴다 */
+  setThumbnail: (image: string, shot?: number) => string
+  cutState: () => CutView
+  /** 배경을 지우는 파일을 받는다. 다 받으면 답한다. 방송 중에는 받지 않는다 */
+  loadCutter: (model: CutModel) => void
+  /** 설교 사진의 네모(0–1) 안에서 사람만 남긴 PNG(data URL). 방송 중에는 하지 않는다 */
+  cutOut: (
+    shot: number,
+    box: { x: number; y: number; w: number; h: number },
+    model: CutModel,
+  ) => string
+  /** 지난번 썸네일에 쓴 사람(data URL). 없으면 null */
+  lastPerson: () => string | null
   /** 원격 지원을 연다. 방송실 PC 에서만. 열리거나 실패할 때까지 기다린다.
    *  names 가 true 면 사람·채널 이름과 화면 그림도 보낸다 */
   startSupport: (problem: string, names: boolean) => void

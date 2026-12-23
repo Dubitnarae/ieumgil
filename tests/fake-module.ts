@@ -1,4 +1,8 @@
 // 시험용 모듈. 상태를 마음대로 바꾸고, 받은 동작을 적어 둔다.
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fakeSegment, type Images } from '../apps/desktop/src/modules/broadcast/cutout.ts'
 import type { Secret } from '../apps/desktop/src/settings.ts'
 import type {
   ActionInfo,
@@ -53,3 +57,16 @@ export const FAKE_SECRET: Secret = {
   seal: (text) => `잠김:${Buffer.from(text).toString('hex')}`,
   open: (sealed) => Buffer.from(sealed.replace(/^잠김:/, ''), 'hex').toString(),
 }
+
+/** 시험용 그림 도구. 크기는 가상 OBS 의 160×90 이고, PNG 는 앞 바이트만 진짜다 */
+export const FAKE_IMAGES: Images = {
+  small: (jpg) => jpg.subarray(0, 20),
+  read: () => ({ width: 160, height: 90, data: new Uint8Array(160 * 90 * 4).fill(200) }),
+  png: ({ width, height }) =>
+    Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from(`${width}x${height}`)]),
+}
+export const fakePictures = () => ({
+  images: FAKE_IMAGES,
+  segment: fakeSegment,
+  shotFolder: join(mkdtempSync(join(tmpdir(), 'ieumgil-shots-')), '사진'),
+})
