@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { encode } from 'uqr'
 import type { SupportItem } from '../../../packages/shared/api.ts'
-import { clock } from './parts.tsx'
+import { clock, Modal } from './parts.tsx'
 import { api, ask, settle, toast, useStore } from './store.ts'
 
 const fail = (e: Error) => toast(e.message)
@@ -81,21 +81,22 @@ function Card({ item, mine }: { item: SupportItem; mine: boolean }) {
           <button className="primary" onClick={(e) => e.detail < 2 && answer(true)}>
             실행
           </button>
-          <button onClick={() => answer(false)}>거절</button>
+          <button onClick={(e) => e.detail < 2 && answer(false)}>거절</button>
         </div>
       )}
     </li>
   )
 }
 
-/** 지원 쪽이 보낸 글과 제안, 새것부터. 답을 기다리는 제안은 오래돼도 보인다 */
+/** 지원 쪽이 보낸 글과 제안. 답을 기다리는 제안을 온 차례대로 맨 위에 두어, 새 글이 와도 [실행]의 자리가 밀리지 않게 한다 */
 export function SupportCards() {
   const support = useStore((s) => s.support)
   const me = useStore((s) => s.me)
   const mine = !!me?.support
   if (!support || !me || (!mine && !support.items.length)) return null
-  const all = support.items.toReversed()
-  const list = all.filter((i, n) => n < SHOWN || i.suggestion?.state === 'open')
+  const open = (i: SupportItem) => i.suggestion?.state === 'open'
+  const rest = support.items.filter((i) => !open(i)).toReversed()
+  const list = [...support.items.filter(open), ...rest.slice(0, SHOWN)]
   return (
     <section className="card" aria-live="polite">
       <h2>원격 지원</h2>
@@ -144,24 +145,20 @@ export function Why() {
     why.answer(reason)
   }
   return (
-    <div
-      className="modal"
-      role="dialog"
-      aria-modal="true"
-      aria-label="제안"
-      onKeyDown={(e) => e.key === 'Escape' && done('')}
-    >
+    <Modal label="제안" about={why} cancel={() => done('')}>
       <form
-        className="dialog form"
+        className="form"
         onSubmit={(e) => {
           e.preventDefault()
           done(text.trim())
         }}
       >
         <label>
-          <span>[{why.label}]을(를) 제안하는 이유. 교회 화면에 그대로 보입니다.</span>
+          <span id="dialog-text">
+            [{why.label}]을(를) 제안하는 이유. 교회 화면에 그대로 보입니다.
+          </span>
           <input
-            autoFocus
+            data-first
             value={text}
             maxLength={1000}
             onChange={(e) => setText(e.target.value)}
@@ -176,7 +173,7 @@ export function Why() {
           </button>
         </div>
       </form>
-    </div>
+    </Modal>
   )
 }
 

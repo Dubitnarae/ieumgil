@@ -9,7 +9,7 @@ import { HOWS, type Level } from '../../../packages/shared/module.ts'
 import { setDemo } from './About.tsx'
 import { Broadcast } from './Broadcast.tsx'
 import { Flow } from './Flow.tsx'
-import { Actions, Alerts, Bar, clock, Metrics } from './parts.tsx'
+import { Actions, Alerts, Bar, clock, Metrics, Modal, when } from './parts.tsx'
 import { Settings } from './Settings.tsx'
 import { useStore } from './store.ts'
 import { SupportBar, SupportCards, Why } from './Support.tsx'
@@ -109,7 +109,7 @@ function Journal({ items, names }: { items: JournalItem[]; names: Map<string, st
       <ul className="journal">
         {items.map((i) => (
           <li key={i.id} className={i.ok ? '' : 'failed'}>
-            <time>{clock(i.at)}</time>
+            <time>{when(i.at)}</time>
             <span>{names.get(i.module) ?? i.module}</span>
             <span className="text">{i.text}</span>
             <small>
@@ -127,27 +127,19 @@ function Ask() {
   const question = useStore((s) => s.ask)
   if (!question) return null
   return (
-    <div
-      className="modal"
-      role="dialog"
-      aria-modal="true"
-      aria-label="확인"
-      onKeyDown={(e) => e.key === 'Escape' && question.answer(false)}
-    >
-      <div className="dialog">
-        <p>{question.text}</p>
-        <div className="actions">
-          {/* 앞의 버튼을 두 번 누른 것의 두 번째는 확인으로 받지 않는다 */}
-          <button className="primary" onClick={(e) => e.detail < 2 && question.answer(true)}>
-            실행
-          </button>
-          {/* 엔터를 두 번 눌러 방송이 끝나지 않게 처음에는 취소에 둔다 */}
-          <button autoFocus onClick={() => question.answer(false)}>
-            취소
-          </button>
-        </div>
+    <Modal label="확인" about={question} cancel={() => question.answer(false)}>
+      <p id="dialog-text">{question.text}</p>
+      <div className="actions">
+        {/* 앞의 버튼을 두 번 누른 것의 두 번째는 확인으로 받지 않는다 */}
+        <button className="primary" onClick={(e) => e.detail < 2 && question.answer(true)}>
+          실행
+        </button>
+        {/* 엔터를 두 번 눌러 방송이 끝나지 않게 처음에는 취소에 둔다 */}
+        <button data-first onClick={() => question.answer(false)}>
+          취소
+        </button>
       </div>
-    </div>
+    </Modal>
   )
 }
 
@@ -246,7 +238,7 @@ export function App() {
       )}
       <footer>
         개발자 KIM YEONGDO · 이음길 {board && `v${board.version}`}
-        {board?.newVersion && ` · 새 버전 ${board.newVersion}이 있습니다(설정 → 업데이트)`}
+        {board?.newVersion && ` · 새 버전이 있습니다: ${board.newVersion} (설정 → 업데이트)`}
       </footer>
       <Ask />
       <Why />

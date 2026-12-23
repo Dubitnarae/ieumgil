@@ -576,7 +576,7 @@ body > #root > .alert {
 }
 .journal li {
   display: grid;
-  grid-template-columns: 80px 140px 1fr auto;
+  grid-template-columns: 90px 140px 1fr auto;
   gap: 12px;
   padding: 6px 0;
   border-bottom: 1px solid var(--surface2);
@@ -589,19 +589,15 @@ body > #root > .alert {
   color: #ff8a8a;
 }
 
-.modal {
-  position: fixed;
-  inset: 0;
-  z-index: 20;
-  display: grid;
-  place-items: center;
-  padding: 16px;
+.dialog::backdrop {
   background: rgb(0 0 0 / 60%);
 }
 .dialog {
   display: grid;
   gap: 20px;
-  width: min(460px, 100%);
+  width: min(460px, 100% - 32px);
+  margin: auto;
+  color: inherit;
   padding: 24px;
   background: var(--surface);
   border: 1px solid #333;
@@ -720,7 +716,7 @@ footer {
     margin: 10px 0 0;
   }
   .journal li {
-    grid-template-columns: 72px 1fr;
+    grid-template-columns: 90px 1fr;
   }
   .journal .text,
   .journal small {

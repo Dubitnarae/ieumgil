@@ -45,6 +45,10 @@ const readTime = (at: number) =>
     minute: '2-digit',
   })
 
+type Draft = { sermon?: string; passage?: string }
+/** 적는 중인 글. 다른 탭에 다녀와도 남게 화면 밖에 둔다 */
+const drafts = new Map<string, Draft>()
+
 /** 고른 그림을 1920×1080 안에 맞춘 JPG 로 바꾼다. 작은 그림을 키우지는 않는다 */
 async function shrink(file: Blob) {
   const image = await createImageBitmap(file).catch(() => {
@@ -99,7 +103,12 @@ function Run(p: Props & { run: RunView; load: () => Promise<void> }) {
     if (fill) first.current?.focus()
   }, [fill])
   /** 적는 중인 글. 1초마다 새로 읽는 값으로 덮지 않는다 */
-  const [draft, setDraft] = useState<{ sermon?: string; passage?: string }>({})
+  const id = useStore((s) => `${s.board?.demo} ${run.key}`)
+  const [draft, show] = useState(drafts.get(id) ?? {})
+  const setDraft = (next: Draft) => {
+    drafts.set(id, next)
+    show(next)
+  }
   const admin = useStore((s) => s.me?.role === 'admin')
   const { sermon, passage } = { ...run, ...draft }
   const title = makeTitle(sermon, run.day, run.service)
@@ -123,7 +132,8 @@ function Run(p: Props & { run: RunView; load: () => Promise<void> }) {
             e.preventDefault()
             void start(module, 'prepare', { sermon, passage }).then(async (ok) => {
               await load()
-              if (ok) setDraft({})
+              // 준비하는 사이에 더 적은 것은 지우지 않는다
+              if (ok && (drafts.get(id) ?? draft) === draft) setDraft({})
             })
           }}
         >
@@ -180,6 +190,7 @@ function Run(p: Props & { run: RunView; load: () => Promise<void> }) {
 /** 시작 전 점검. 본체가 저절로 다시 보고, 여기서는 마지막 결과를 보인다 */
 function Checks() {
   const [view, setView] = useState<ChecksView | null>(null)
+  const viewer = useStore((s) => s.me?.role === 'viewer')
   usePoll(() => void api.checks().then(setView, () => {}), LOAD_MS)
   if (!view?.at) return null
   const wrong = view.list.filter((c) => c.state !== 'ok')
@@ -200,9 +211,11 @@ function Checks() {
           </li>
         ))}
       </ul>
-      <button type="button" disabled={view.busy} onClick={again}>
-        {view.busy ? '점검하는 중' : '다시 점검'}
-      </button>
+      {!viewer && (
+        <button type="button" disabled={view.busy} onClick={again}>
+          {view.busy ? '점검하는 중' : '다시 점검'}
+        </button>
+      )}
     </details>
   )
 }
@@ -218,6 +231,7 @@ function After({ run }: { run: RunView }) {
       </p>
       {run.broadcast && (
         <>
+          <p>잘못 끝냈으면 아래 [방송 준비]를 눌러 새 방송으로 이어 갈 수 있습니다.</p>
           <p>남은 일: 썸네일을 고르고, 스튜디오에서 부제와 설명을 넣어 주세요.</p>
           <a href={run.broadcast.edit} target="_blank" rel="noreferrer">
             스튜디오에서 이 영상 열기
@@ -273,6 +287,7 @@ function Thumbnail(p: {
 }) {
   const { run, load, module, actions } = p
   const [image, setImage] = useState<string | null>(null)
+  const viewer = useStore((s) => s.me?.role === 'viewer')
   const picker = useRef<HTMLInputElement>(null)
   // 그림은 크므로 바뀌었을 때만 다시 받는다
   useEffect(() => {
@@ -288,9 +303,11 @@ function Thumbnail(p: {
     }
   }
   const choose = (file: File | undefined) => {
-    if (file) void put(shrink(file))
+    if (file && !viewer) void put(shrink(file))
   }
-  let note = '그림을 여기로 끌어다 놓거나 [그림 고르기]를 눌러 주세요.'
+  let note = viewer
+    ? '아직 그림을 넣지 않았습니다.'
+    : '그림을 여기로 끌어다 놓거나 [그림 고르기]를 눌러 주세요.'
   if (run.uploaded) note = '유튜브에 올렸습니다.'
   else if (run.picture)
     note = run.broadcast
@@ -307,16 +324,18 @@ function Thumbnail(p: {
       <legend>썸네일</legend>
       {image && <img className="shot" src={image} alt="넣어 둔 썸네일" />}
       <p>{note}</p>
-      <div className="actions">
-        <button type="button" onClick={() => picker.current?.click()}>
-          그림 고르기
-        </button>
-        {run.picture && (
-          <button type="button" onClick={() => void put(Promise.resolve(''))}>
-            그림 빼기
+      {!viewer && (
+        <div className="actions">
+          <button type="button" onClick={() => picker.current?.click()}>
+            그림 고르기
           </button>
-        )}
-      </div>
+          {run.picture && (
+            <button type="button" onClick={() => void put(Promise.resolve(''))}>
+              그림 빼기
+            </button>
+          )}
+        </div>
+      )}
       <input
         ref={picker}
         hidden

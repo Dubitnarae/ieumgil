@@ -80,6 +80,9 @@ function open() {
     set({ online: false, ...(e.code === ENDED && { ended: true }) })
     for (const c of calls.values()) c.fail(new Error(LOST))
     calls.clear()
+    // 끊긴 뒤의 [실행]은 갈 곳이 없다. 다시 이어지면 지금 상태를 보고 새로 누르게 한다
+    store.ask?.answer(false)
+    store.why?.answer('')
     if (!store.ended) setTimeout(open, 1000)
   }
   ws.onmessage = (e) => {
@@ -114,7 +117,8 @@ let toastTimer = 0
 export function toast(text: string) {
   clearTimeout(toastTimer)
   set({ toast: text })
-  toastTimer = window.setTimeout(() => set({ toast: '' }), 5000)
+  // 긴 글은 읽을 만큼 더 둔다
+  toastTimer = window.setTimeout(() => set({ toast: '' }), Math.max(5000, text.length * 120))
 }
 export function ask(text: string): Promise<boolean> {
   store.ask?.answer(false)
@@ -134,7 +138,13 @@ export function ask(text: string): Promise<boolean> {
 /** 지원 쪽에서 누른 버튼은 실행하지 않고 이유를 적어 제안한다 */
 async function suggest(module: string, action: string, params: Params) {
   const actions = store.board?.modules.find((m) => m.info.id === module)?.status.actions
-  const label = actions?.find((a) => a.id === action)?.label ?? action
+  const found = actions?.find((a) => a.id === action)
+  // 이유를 다 적은 뒤에 거절당하지 않게 먼저 알린다
+  if (found?.blocked) {
+    toast(found.blocked)
+    return false
+  }
+  const label = found?.label ?? action
   const reason = await new Promise<string>((done) =>
     set({
       why: {

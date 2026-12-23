@@ -1,9 +1,41 @@
 // 모듈 화면들이 함께 쓰는 부품: 경고, 숫자 칸, 막대, 동작 버튼, 되풀이해 읽기
-import { useEffect, useEffectEvent, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import type { ActionInfo, Alert, Metric, Params } from '../../../packages/shared/module.ts'
 import { run } from './store.ts'
 
 export const clock = (at: number) => new Date(at).toLocaleTimeString('sv')
+/** 오늘 일이면 시각만, 아니면 날짜도 */
+export function when(at: number) {
+  const d = new Date(at)
+  return d.toDateString() === new Date().toDateString()
+    ? clock(at)
+    : `${d.getMonth() + 1}/${d.getDate()} ${clock(at).slice(0, 5)}`
+}
+
+/** 답할 때까지 뒤의 화면을 누르거나 탭 키로 갈 수 없는 창. 닫히면(Esc) cancel. about 이 바뀌면 처음 자리로 돌아간다 */
+export function Modal(p: {
+  label: string
+  about: unknown
+  cancel: () => void
+  children: ReactNode
+}) {
+  const box = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    box.current?.showModal()
+    box.current?.querySelector<HTMLElement>('[data-first]')?.focus()
+  }, [p.about])
+  return (
+    <dialog
+      ref={box}
+      className="dialog"
+      aria-label={p.label}
+      aria-describedby="dialog-text"
+      onClose={p.cancel}
+    >
+      {p.children}
+    </dialog>
+  )
+}
 
 /** 이 화면이 보이는 동안만 ms 마다 부른다. 다른 창에 가렸다가 돌아오면 다음 차례를 기다리지 않고 바로 부른다 */
 export function usePoll(load: () => void, ms: number) {
@@ -33,7 +65,7 @@ export const Bar = ({ value }: { value: number }) => (
 export const Alerts = ({ list }: { list: Alert[] }) =>
   list.map((a) => (
     <p key={a.id} className={`alert a-${a.level}`} role="alert">
-      {a.text} <small>{clock(a.at)}부터</small>
+      {a.text} <small>{when(a.at)}부터</small>
     </p>
   ))
 

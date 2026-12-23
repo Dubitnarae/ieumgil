@@ -88,7 +88,8 @@ export function Youtube() {
   const usable = !!channel && !!key.tail && !key.otherChannel
   const [inObs, obsNote] = IN_OBS[key.obs]
   let next = ''
-  if (mustLogin) next = '먼저 유튜브에 로그인해 주세요.'
+  if (found) next = '위에서 [이 채널이 맞음]을 눌러 주세요.'
+  else if (mustLogin) next = '먼저 유튜브에 로그인해 주세요.'
   else if (!usable) next = '[전용 스트림 키 만들기]를 눌러 주세요.'
   else if (key.obs === 'off') next = 'OBS를 켜면 넣거나 되돌릴 수 있습니다.'
   else if (key.obs === 'other') next = '[OBS에 넣기]를 눌러 주세요.'
@@ -206,7 +207,7 @@ export function Youtube() {
                 onClick={() =>
                   void sure(
                     usable
-                      ? '새 전용 키를 만들어 바꿀까요? 만든 뒤에는 [OBS에 넣기]를 다시 눌러야 합니다. 앞의 키는 유튜브에 그대로 남습니다.'
+                      ? '새 전용 키를 만들어 바꿀까요? 만든 뒤에는 [OBS에 넣기]를 다시 누르고, 준비해 둔 방송은 [다시 준비]를 눌러야 합니다. 앞의 키는 유튜브에 그대로 남습니다.'
                       : '유튜브에 이음길 전용 스트림 키를 만들까요?',
                     () => api.makeStreamKey(usable),
                   )

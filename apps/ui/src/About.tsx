@@ -47,7 +47,12 @@ export function Update() {
         </div>
       )}
       {state?.stage === 'loading' && <p role="status">받는 중 {state.percent}%</p>}
-      {state?.stage === 'ready' && <p role="status">다 받았습니다. 이음길을 끄면 설치됩니다.</p>}
+      {state?.stage === 'ready' && (
+        <p role="status">
+          다 받았습니다. 이음길을 끄면 화면 없이 설치됩니다. 끈 뒤 1분쯤 기다렸다가 다시 켜거나 PC를
+          꺼 주세요.
+        </p>
+      )}
       <div className="actions">
         {state?.stage === 'found' && (
           <button className="primary" onClick={() => api.downloadUpdate().catch(fail)}>

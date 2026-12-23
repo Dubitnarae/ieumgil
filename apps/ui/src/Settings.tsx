@@ -11,7 +11,7 @@ import {
 } from '../../../packages/shared/api.ts'
 import { Demo, Update } from './About.tsx'
 import { Services } from './Services.tsx'
-import { api, toast, useStore } from './store.ts'
+import { api, ask, toast, useStore } from './store.ts'
 import { Support } from './Support.tsx'
 import { Youtube } from './Youtube.tsx'
 
@@ -106,6 +106,18 @@ function Obs() {
       },
       (e: Error) => toast(e.message),
     )
+  /** 비밀번호만 지운다. 적던 다른 칸은 저장하지도 버리지도 않는다 */
+  const forget = async () => {
+    if (!(await ask('넣어 둔 OBS 비밀번호를 지울까요? 다시 넣을 때까지 OBS와 이어지지 않습니다.')))
+      return
+    await api.saveObs({ ...saved.obs, password: '' }).then(
+      (v) => {
+        setSaved(v)
+        toast('비밀번호를 지웠습니다.')
+      },
+      (e: Error) => toast(e.message),
+    )
+  }
   return (
     <section className="card">
       <h2>OBS</h2>
@@ -188,10 +200,7 @@ function Obs() {
             저장
           </button>
           {local && saved.obs.passwordSet && (
-            <button
-              type="button"
-              onClick={() => send({ ...obs, password: '' }, '비밀번호를 지웠습니다.')}
-            >
+            <button type="button" onClick={() => void forget()}>
               비밀번호 지우기
             </button>
           )}
