@@ -15,7 +15,7 @@ const rows = (db: ReturnType<typeof openDb>) =>
 
 test('처음에는 기본값이고 비밀번호는 넣지 않은 상태다', () => {
   const { settings } = make()
-  expect(settings.view()).toEqual({ obs: { ...OBS_DEFAULT, passwordSet: false } })
+  expect(settings.view().obs).toEqual({ ...OBS_DEFAULT, passwordSet: false })
   expect(settings.obsPassword()).toBe('')
 })
 
@@ -23,7 +23,7 @@ test('비밀번호는 잠가서 두고 화면으로는 넣어 두었는지만 �
   const { db, settings } = make()
   const names = settings.saveObs({ ...OBS_DEFAULT, password: PW, mainScene: SCENE })
   expect(names).toEqual(['본 화면', '비밀번호'])
-  expect(settings.view()).toEqual({ obs: { ...OBS_DEFAULT, mainScene: SCENE, passwordSet: true } })
+  expect(settings.view().obs).toEqual({ ...OBS_DEFAULT, mainScene: SCENE, passwordSet: true })
   expect(JSON.stringify(settings.view())).not.toContain(PW)
   expect(rows(db)).not.toContain(PW)
   expect(settings.obsPassword()).toBe(PW)

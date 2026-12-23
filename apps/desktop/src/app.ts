@@ -8,6 +8,7 @@ import { findRef } from '../../../packages/shared/api.ts'
 import { joinFakes } from '../../../tools/fake-join.ts'
 import { startFakeObs } from '../../../tools/fake-obs/obs.ts'
 import GOOGLE_KEY from '../../../tools/fake-youtube/fake-client.json'
+import { startFakeProPresenter } from '../../../tools/fake-propresenter/propresenter.ts'
 import { startFakeYoutube } from '../../../tools/fake-youtube/youtube.ts'
 import { openDb, type Db } from './db/db.ts'
 import { NO_LOG, type Log } from './log.ts'
@@ -15,6 +16,7 @@ import { createBroadcast } from './modules/broadcast/broadcast.ts'
 import { kst } from './modules/broadcast/runs.ts'
 import { fakeGoogle } from './modules/broadcast/youtube.ts'
 import { createPc } from './modules/pc.ts'
+import { createSubtitle } from './modules/subtitle.ts'
 import { createWaiting, WAITING } from './modules/waiting.ts'
 import { startServer, type Options } from './server/server.ts'
 import { OBS_DEFAULT, openSettings, type Settings } from './settings.ts'
@@ -34,12 +36,13 @@ type BroadcastOptions = Parameters<typeof createBroadcast>[0]
 /** 서버를 닫으면 모듈도 닫히므로 서버를 열 때마다 새로 만든다 */
 function makeModules(folder: string, options: Omit<BroadcastOptions, 'pc' | 'folder'>) {
   const pc = createPc({ folder })
+  const subtitle = createSubtitle({ settings: options.settings, log: options.log })
   const broadcast = createBroadcast({
     ...options,
     folder: join(folder, 'thumbnails'),
     pc: () => pc.status().alerts,
   })
-  return { broadcast, modules: [broadcast, ...WAITING.map(createWaiting), pc] }
+  return { broadcast, modules: [broadcast, subtitle, ...WAITING.map(createWaiting), pc] }
 }
 
 /** 연습하다가 이음길이 갑자기 꺼지면 남는 폴더를 지운다. 지금 다른 이음길이 쓰는 것일 수 있어 하루 지난 것만 */
@@ -72,6 +75,9 @@ async function makeDemo(log: Log) {
     closers.push(() => youtube.close())
     youtube.wander = true
     joinFakes(obs, youtube)
+    const propresenter = await startFakeProPresenter()
+    closers.push(() => propresenter.close())
+    propresenter.wander = true
     const db = openDb(':memory:')
     closers.push(() => db.close())
     sweep()
@@ -80,6 +86,7 @@ async function makeDemo(log: Log) {
     // 메모리에만 있고 모두 지어낸 값이라 잠그지 않는다
     const settings = openSettings(db, { seal: (t) => t, open: (t) => t })
     settings.saveObs({ ...OBS_DEFAULT, url: obs.url, password: PASSWORD })
+    settings.saveSubtitle({ host: '127.0.0.1', port: propresenter.port })
     const made = makeModules(folder, {
       db,
       settings,

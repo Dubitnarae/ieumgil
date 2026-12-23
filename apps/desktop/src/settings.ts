@@ -1,6 +1,12 @@
 // 설정 읽기·쓰기. db 의 settings 표에 이름과 JSON 으로 둔다.
 // 비밀값은 잠가서(safeStorage) 'secret.' 으로 시작하는 이름에 두고, 화면으로는 넣어 두었는지만 보낸다.
-import type { ObsInput, ObsRef, ObsSettings, SettingsView } from '../../../packages/shared/api.ts'
+import type {
+  ObsInput,
+  ObsRef,
+  ObsSettings,
+  SettingsView,
+  SubtitleSettings,
+} from '../../../packages/shared/api.ts'
 import type { Db } from './db/db.ts'
 
 /** 비밀값을 저장할 때 잠그고 쓸 때 푼다(Electron safeStorage) */
@@ -17,6 +23,8 @@ export const OBS_DEFAULT: ObsSettings = {
   mainScene: null,
   audioInput: null,
 }
+const SUBTITLE = 'subtitle'
+const SUBTITLE_DEFAULT: SubtitleSettings = { host: '', port: 50001 }
 /** 기록에 남길 이름 */
 const NAMES: Record<keyof ObsInput, string> = {
   url: '주소',
@@ -56,6 +64,20 @@ function ref(raw: unknown): ObsRef | null {
   return { name, uuid }
 }
 
+/** 빈 글이면 자막과 잇지 않는다 */
+function host(raw: unknown) {
+  const text = typeof raw === 'string' ? raw.trim() : undefined
+  if (text === undefined || !/^([a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?)?$/i.test(text))
+    throw new Error('ProPresenter 주소는 192.168.0.10 처럼 숫자 주소나 PC 이름만 적어 주세요.')
+  return text
+}
+
+function port(raw: unknown) {
+  if (!Number.isInteger(raw) || (raw as number) < 1 || (raw as number) > 65535)
+    throw new Error('포트는 1~65535 사이의 숫자로 적어 주세요.')
+  return raw as number
+}
+
 function password(raw: unknown) {
   if (typeof raw !== 'string' || raw.length > 200 || /\p{Cc}/u.test(raw))
     throw new Error('OBS 비밀번호를 다시 복사해 주세요.')
@@ -66,7 +88,12 @@ export type Settings = ReturnType<typeof openSettings>
 
 export function openSettings(db: Db, secret: Secret) {
   const listeners = new Set<() => void>()
+  const subtitleListeners = new Set<() => void>()
   const obs = (): ObsSettings => ({ ...OBS_DEFAULT, ...JSON.parse(db.getSetting(OBS) ?? '{}') })
+  const subtitle = (): SubtitleSettings => ({
+    ...SUBTITLE_DEFAULT,
+    ...JSON.parse(db.getSetting(SUBTITLE) ?? '{}'),
+  })
   /** 잠가 둔 글. 다른 PC 나 다른 Windows 계정에서 가져온 DB 처럼 풀 수 없으면 넣지 않은 것으로 본다 */
   function unseal(name: SecretName) {
     const sealed = db.getSetting(name)
@@ -99,7 +126,27 @@ export function openSettings(db: Db, secret: Secret) {
     /** 잠가서 저장한다. null 이면 지운다. 잠그지 못하면 저장하지 않고 오류를 낸다 */
     setSecret: (name: SecretName, value: object | null) =>
       db.setSetting(name, seal(value ? JSON.stringify(value) : '')),
-    view: (): SettingsView => ({ obs: { ...obs(), passwordSet: !!db.getSetting(OBS_PASSWORD) } }),
+    view: (): SettingsView => ({
+      obs: { ...obs(), passwordSet: !!db.getSetting(OBS_PASSWORD) },
+      subtitle: subtitle(),
+    }),
+    subtitle,
+    /** 검사한 뒤에 저장하고, 바뀐 것의 이름을 돌려준다 */
+    saveSubtitle(raw: unknown): string[] {
+      const input = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+      const next: SubtitleSettings = { host: host(input.host), port: port(input.port) }
+      const was = subtitle()
+      const changed = [
+        ...(next.host === was.host ? [] : ['주소']),
+        ...(next.port === was.port ? [] : ['포트']),
+      ]
+      if (!changed.length) return []
+      db.setSetting(SUBTITLE, JSON.stringify(next))
+      for (const tell of subtitleListeners) tell()
+      return changed
+    },
+    /** 자막 설정이 바뀌면 부른다 */
+    onSubtitle: (tell: () => void) => void subtitleListeners.add(tell),
     /** 검사한 뒤에 저장하고, 바뀐 것의 이름을 돌려준다. 하나라도 틀리면 아무것도 저장하지 않는다 */
     saveObs(raw: unknown): string[] {
       const input = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>

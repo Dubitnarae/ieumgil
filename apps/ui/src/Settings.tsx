@@ -12,6 +12,7 @@ import {
 import { Demo, Update } from './About.tsx'
 import { Services } from './Services.tsx'
 import { api, ask, toast, useStore } from './store.ts'
+import { Subtitle } from './Subtitle.tsx'
 import { Support } from './Support.tsx'
 import { Youtube } from './Youtube.tsx'
 
@@ -53,6 +54,7 @@ export const Settings = () => (
     <Obs />
     <Youtube />
     <Services />
+    <Subtitle />
     <Support />
     <Demo />
     <Update />

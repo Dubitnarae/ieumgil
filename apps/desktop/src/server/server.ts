@@ -252,6 +252,15 @@ export async function startServer(o: Options) {
       if (names.length) noteSetting(me, `OBS ${names.join(', ')}을(를) 바꿨습니다`)
       return settings.view()
     },
+    saveSubtitle(me, input) {
+      adminOnly(me)
+      if (!me.local) throw new Error('자막 주소는 방송실 PC에서만 바꿀 수 있습니다.')
+      // 연습하다가 진짜 자막 PC 에 붙지 않게
+      if (demo) throw new Error('연습 모드에서는 자막 주소를 바꿀 수 없습니다.')
+      const names = settings.saveSubtitle(input)
+      if (names.length) noteSetting(me, `자막 ${names.join(', ')}을(를) 바꿨습니다`)
+      return settings.view()
+    },
     obsChoices: () => o.broadcast?.choices() ?? null,
     preview: (me, id) =>
       me.support?.names === false

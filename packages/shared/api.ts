@@ -63,8 +63,13 @@ export type ObsSettings = {
 }
 /** password 가 없으면 그대로 두고, 빈 글이면 지운다 */
 export type ObsInput = ObsSettings & { password?: string }
+/** ProPresenter 가 켜진 PC. 주소가 빈 글이면 잇지 않는다 */
+export type SubtitleSettings = { host: string; port: number }
 /** 화면으로 보내는 설정. 비밀값은 넣어 두었는지만 알린다 */
-export type SettingsView = { obs: ObsSettings & { passwordSet: boolean } }
+export type SettingsView = {
+  obs: ObsSettings & { passwordSet: boolean }
+  subtitle: SubtitleSettings
+}
 export type ObsChoices = { scenes: ObsRef[]; inputs: (ObsRef & { kind: string })[] }
 
 /** picture 는 data URL. 못 받았으면 빈 글 */
@@ -245,6 +250,8 @@ export type Api = {
   settings: () => SettingsView
   /** 검사해서 저장하고 새 설정을 돌려준다. OBS 주소·비밀번호·위치는 방송실 PC 에서만 바꾼다 */
   saveObs: (input: ObsInput) => SettingsView
+  /** 자막(ProPresenter)의 주소. 방송실 PC 의 관리자만 */
+  saveSubtitle: (input: SubtitleSettings) => SettingsView
   /** OBS 에서 읽은 장면과 입력. 연결 전이면 null */
   obsChoices: () => ObsChoices | null
   /** 모듈의 작은 화면 미리보기. 없으면 null */
