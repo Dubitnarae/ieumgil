@@ -5,7 +5,7 @@
 | 언제 | 할 일 |
 | --- | --- |
 | 지금 | 0. 방송실 PC 사양 보기 |
-| Phase 1 | 1. OBS |
+| Phase 1 | 0-1. 이음길 설치 → 1. OBS |
 | Phase 2 전 | 2. 채널 종류 확인 → 3. 구글 로그인 열쇠 만들기 → 4. 스트림 키와 예배 종류 |
 | Phase 4 | 5. ProPresenter |
 | Phase 5 | 6. 텔레그램 |
@@ -20,6 +20,14 @@ Get-CimInstance Win32_VideoController | Select-Object Name
 [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
 Get-CimInstance Win32_OperatingSystem | Select-Object Caption, BuildNumber
 ```
+
+## 0-1. 이음길 설치
+
+1. [릴리스 페이지](https://github.com/Dubitnarae/ieumgil/releases/latest)에서 `ieumgil-setup-버전.exe`를 받아 실행합니다.
+2. **Windows의 PC 보호** 창이 뜨면 **추가 정보 → 실행**을 누릅니다. 코드 서명을 하지 않아 뜨는 창입니다.
+3. 설치가 끝나면 바탕 화면의 **이음길**을 켭니다.
+
+새 버전이 나오면 화면 맨 아래에 알림이 보입니다. **설정 → 업데이트**에서 [받기]를 누르면 이음길을 끌 때 설치됩니다.
 
 ## 1. OBS (Phase 1)
 
@@ -77,6 +85,8 @@ Get-CimInstance Win32_OperatingSystem | Select-Object Caption, BuildNumber
 1. OBS **설정 → 방송**에서 유튜브 계정이 연결되어 있으면 **계정 연결 끊기**를 누르고 **스트림 키 사용**으로 바꿉니다. 계정이 연결된 상태에서는 시작할 때마다 방송을 고르라는 창이 떠서 이음길이 시작할 수 없습니다.
 2. OBS를 켜 둔 채 이음길 **설정** 탭의 유튜브 칸 아래 **전용 스트림 키**에서 [전용 스트림 키 만들기] → [OBS에 넣기]를 누릅니다. **OBS에 들어 있는 키**가 "전용 키"로 바뀌면 됩니다. 송출 중에는 바꿀 수 없습니다.
 3. 원래 키는 이음길이 암호화해 보관합니다. 예전 방식으로 돌아가려면 [원래 키로 되돌리기]를 누릅니다.
+
+**주일2부가 아닌 예배(1부, 수요, 금요 등)를 같은 OBS로 방송할 때는 시작하기 전에 [원래 키로 되돌리기]를, 끝난 뒤에 [OBS에 넣기]를 누릅니다.** 전용 키를 넣어 둔 채 보내면 준비해 둔 주일2부 방송이 그 예배로 켜집니다.
 
 **앞으로 하지 않을 것**: 유튜브 스튜디오의 **만들기 → 라이브 스트리밍 시작 → 스트림** 탭을 열지 않습니다. 열기만 해도 지난 방송 제목으로 공개 방송이 하나 더 만들어질 수 있습니다. 방송을 보거나 고칠 때는 스튜디오의 **콘텐츠 → 라이브**에서 엽니다.
 
