@@ -15,7 +15,7 @@ import {
 import type { ActionInfo } from '../../../packages/shared/module.ts'
 import { makeTitle, TITLE_MAX, titleProblem } from '../../../packages/shared/title.ts'
 import { HEIGHT, sheet, toJpg, WIDTH } from './draw.ts'
-import { Maker } from './Maker.tsx'
+import { forgetWorks, Maker, useWork } from './Maker.tsx'
 import { Actions, clock, usePoll } from './parts.tsx'
 import { api, run as start, toast, useStore } from './store.ts'
 
@@ -46,6 +46,13 @@ const readTime = (at: number) =>
 type Draft = { sermon?: string; passage?: string }
 /** 적는 중인 글. 다른 탭에 다녀와도 남게 화면 밖에 둔다 */
 const drafts = new Map<string, Draft>()
+const idOf = (demo: boolean | undefined, run: string) => `${demo} ${run}`
+/** 연습이 끝나면 부른다. 연습에서 적던 것이 다음 연습에 섞이지 않게 */
+export function forgetDemo() {
+  const start = idOf(true, '')
+  for (const id of drafts.keys()) if (id.startsWith(start)) drafts.delete(id)
+  forgetWorks(start)
+}
 
 /** 고른 그림을 1920×1080 안에 맞춘 JPG 로 바꾼다. 작은 그림을 키우지는 않는다 */
 async function shrink(file: Blob) {
@@ -94,7 +101,7 @@ function Run(p: Props & { run: RunView; load: () => Promise<void> }) {
     if (fill) first.current?.focus()
   }, [fill])
   /** 적는 중인 글. 1초마다 새로 읽는 값으로 덮지 않는다 */
-  const id = useStore((s) => `${s.board?.demo} ${run.key}`)
+  const id = useStore((s) => idOf(s.board?.demo, run.key))
   const draft = drafts.get(id) ?? {}
   const [, redraw] = useState(0)
   const setDraft = (next: Draft) => {
@@ -102,7 +109,7 @@ function Run(p: Props & { run: RunView; load: () => Promise<void> }) {
     redraw((n) => n + 1)
   }
   const admin = useStore((s) => s.me?.role === 'admin')
-  const [making, setMaking] = useState(false)
+  const { work, change, clear } = useWork(id)
   const { sermon, passage } = { ...run, ...draft }
   const title = makeTitle(sermon, run.day, run.service)
   const problem = titleProblem(title)
@@ -173,19 +180,20 @@ function Run(p: Props & { run: RunView; load: () => Promise<void> }) {
             ))}
           </ol>
           <Thumbnail
-            {...{ run, load, module, making }}
+            {...{ run, load, module }}
+            making={work.open}
             actions={only('thumbnail')}
-            make={() => setMaking(!making)}
+            make={() => change({ open: !work.open })}
           />
         </div>
       </div>
-      {making && (
+      {work.open && (
         <Maker
-          {...{ run, sermon, passage }}
+          {...{ run, sermon, passage, work, change }}
           use={async (image, shot) => {
             try {
               toast(await api.setThumbnail(image, shot))
-              setMaking(false)
+              clear()
               await load()
             } catch (e) {
               return toast((e as Error).message)

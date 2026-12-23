@@ -13,6 +13,7 @@ import { Actions, Alerts, Bar, clock, Metrics, Modal, when } from './parts.tsx'
 import { Settings } from './Settings.tsx'
 import { useStore } from './store.ts'
 import { SupportBar, SupportCards, Why } from './Support.tsx'
+import { forgetDemo } from './Today.tsx'
 
 const ICONS: Record<Overall['level'], string> = { ok: '✅', warn: '⚠️', bad: '⛔' }
 const LABELS: Record<Level, string> = { ok: '정상', warn: '주의', bad: '위험', off: '연결 안 됨' }
@@ -157,6 +158,10 @@ export function App() {
     setFill(0)
     setTab(to)
   }
+  const demo = board?.demo
+  useEffect(() => {
+    if (demo === false) forgetDemo()
+  }, [demo])
   const modules = board?.modules ?? []
   const picked = modules.find((m) => m.info.id === tab)
   if (ended)

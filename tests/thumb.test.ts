@@ -62,6 +62,24 @@ test('어떤 제목과 사람에서도 글자가 사람·이름표·위아래 �
       }
 })
 
+test('사람이 없어도 긴 성경 본문이 이름표에 가려지지 않고, 긴 교회 이름은 사람 머리에 닿지 않는다', () => {
+  const long = {
+    ...card,
+    church: '가'.repeat(30),
+    role: '가상신학대학교 교수',
+    preacher: '홍길동 목사',
+  }
+  const passage = '고린도전서 13:1-13, 고린도후서 5:17-21, 갈라디아서 2:20, 창세기 1:1-5'
+  for (const flip of [false, true]) {
+    const alone = make({ card: long, passage, person: null, flip })
+    expect(apart(box(alone.passage), alone.tag!.box)).toBe(true)
+    expect(alone.church.size).toBe(30)
+    const { church } = make({ card: long, flip })
+    expect(box(church).w).toBeLessThanOrEqual(200.01)
+    expect(make({ flip }).church.size).toBe(30)
+  }
+})
+
 test('줄바꿈을 적으면 그대로 나누고, 안 적으면 글자가 커지는 쪽으로 나눈다', () => {
   const lines = (title: string) => make({ title }).title.map((l) => l.text)
   expect(lines('은혜의\n강가로 오라')).toEqual(['은혜의', '강가로 오라'])

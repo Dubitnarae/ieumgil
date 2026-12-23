@@ -334,7 +334,8 @@ export async function startServer(o: Options) {
       const { uploaded } = prepare.today()
       const done = image === '' ? '뺐습니다' : '넣었습니다'
       addNote(me.name, `썸네일 그림을 ${done}`, prepare.putPicture(image))
-      if (shot !== undefined) onAir().useShot(shot)
+      // 화면이 보내지 않은 값은 JSON 을 거치며 null 이 된다
+      if (shot !== undefined && shot !== null) onAir().useShot(shot)
       return image === '' && uploaded
         ? '이음길에서만 뺐습니다. 유튜브에 올린 그림은 그대로이니, 바꾸려면 새 그림을 넣어 올려 주세요.'
         : `썸네일 그림을 ${done}.`

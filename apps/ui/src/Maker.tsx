@@ -19,22 +19,55 @@ type Box = Parameters<typeof api.cutOut>[1]
 const MIDDLE: Box = { x: 0.25, y: 0.05, w: 0.5, h: 0.95 }
 const MARKS = { true: '자막 있음', false: '자막 없음', null: '자막 모름' }
 type Person = { image: HTMLImageElement; shot?: number }
+type Work = {
+  open: boolean
+  person: Person | null
+  /** 직접 고친 제목. 고칠 때의 설교 제목(of)이 바뀌면 쓰지 않는다. 옛 제목이 썸네일에 남지 않게 */
+  typed: { of: string; text: string } | null
+  color: Color
+  flip: boolean
+}
+const NEW: Work = { open: false, person: null, typed: null, color: 'purple', flip: false }
+/** 만들던 것. 설정에 가서 교회 이름을 적고 와도 남게 화면 밖에 둔다 */
+const works = new Map<string, Work>()
+
+/** 연습을 마치면 연습에서 만들던 것을 버린다. 다음 연습도 같은 날이면 id 가 같다 */
+export function forgetWorks(start: string) {
+  for (const id of works.keys()) if (id.startsWith(start)) works.delete(id)
+}
+
+/** id 가 회차마다 달라, 지난 회차나 연습에서 만들던 사람이 섞이지 않는다 */
+export function useWork(id: string) {
+  const [, redraw] = useState(0)
+  return {
+    work: works.get(id) ?? NEW,
+    /** 늘 마지막 것에 더한다. 배경을 지우는 사이에 바꾼 색이나 제목이 되돌아가지 않게 */
+    change(more: Partial<Work>) {
+      works.set(id, { ...(works.get(id) ?? NEW), ...more })
+      redraw((n) => n + 1)
+    },
+    /** 다 만들었으면 비운다 */
+    clear() {
+      works.delete(id)
+      redraw((n) => n + 1)
+    },
+  }
+}
 
 export function Maker(p: {
   run: RunView
   sermon: string
   passage: string
+  work: Work
+  change: (more: Partial<Work>) => void
   /** 만든 그림을 넣는다 */
   use: (image: string, shot?: number) => Promise<void>
 }) {
-  const { run, sermon, passage } = p
-  const [person, setPerson] = useState<Person | null>(null)
-  const [typed, setTyped] = useState<string | null>(null)
-  const [color, setColor] = useState<Color>('purple')
-  const [flip, setFlip] = useState(false)
+  const { run, sermon, passage, change } = p
+  const { person, typed, color, flip } = p.work
   const [busy, setBusy] = useState(false)
   const canvas = useRef<HTMLCanvasElement>(null)
-  const title = typed ?? sermon
+  const title = typed?.of === sermon ? typed.text : sermon
   const { card } = run
   useEffect(() => {
     draw(canvas.current!, {
@@ -52,7 +85,7 @@ export function Maker(p: {
   const last = async () => {
     try {
       const url = await api.lastPerson()
-      if (url) setPerson({ image: await loadImage(url) })
+      if (url) change({ person: { image: await loadImage(url) } })
       else
         toast(
           '지난번에 쓴 사람 사진이 없습니다. 설교 사진으로 한 번 만들면 다음부터 쓸 수 있습니다.',
@@ -70,7 +103,7 @@ export function Maker(p: {
     <fieldset className="maker">
       <legend>썸네일 만들기</legend>
       <div className="today">
-        <Photos live={run.state === 'live'} done={setPerson} />
+        <Photos live={run.state === 'live'} done={(person) => change({ person })} />
         <div className="form">
           <canvas
             ref={canvas}
@@ -84,10 +117,10 @@ export function Maker(p: {
             <button type="button" onClick={() => void last()}>
               지난번 사람 쓰기
             </button>
-            <button type="button" disabled={!person} onClick={() => setPerson(null)}>
+            <button type="button" disabled={!person} onClick={() => change({ person: null })}>
               사람 빼기
             </button>
-            <button type="button" aria-pressed={flip} onClick={() => setFlip(!flip)}>
+            <button type="button" aria-pressed={flip} onClick={() => change({ flip: !flip })}>
               좌우 바꾸기
             </button>
           </div>
@@ -97,7 +130,7 @@ export function Maker(p: {
                 key={id}
                 type="button"
                 aria-pressed={id === color}
-                onClick={() => setColor(id as Color)}
+                onClick={() => change({ color: id as Color })}
               >
                 <i style={{ background: `linear-gradient(90deg, ${stops.join()})` }} />
                 {name}
@@ -106,7 +139,11 @@ export function Maker(p: {
           </div>
           <label>
             <span>썸네일에 쓸 제목</span>
-            <textarea rows={LINES_MAX} value={title} onChange={(e) => setTyped(e.target.value)} />
+            <textarea
+              rows={LINES_MAX}
+              value={title}
+              onChange={(e) => change({ typed: { of: sermon, text: e.target.value } })}
+            />
             <small>줄을 바꾸고 싶은 곳에서 Enter를 누르세요. {LINES_MAX}줄까지 됩니다.</small>
           </label>
           {!card.church && (

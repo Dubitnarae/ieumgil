@@ -59,6 +59,8 @@ const PERSON = { x: 630, y: 55, w: 650, h: 665 }
 /** 흰 테두리와 글 사이 */
 const GAP = 28
 const TAG = { right: 1240, y: 570, w: 231, h: 63, pad: 20, between: 10 }
+/** 교회 이름이 사람의 머리(사진의 가운데)에 닿지 않는 너비 */
+const CHURCH_W = 200
 export const LINES_MAX = TITLE_MAX.length
 
 /** 사람 사진의 자리: 아래에 붙이고, 사람 쪽 가운데에 둔다 */
@@ -121,14 +123,14 @@ export function layout(p: {
   const lines = title.trim().includes('\n') ? byHand(title) : breakUp(title, width, measure)
   const size = fit(lines, width, measure)
   const step = size * LINE_HEIGHT
-  /** 한 줄짜리 글. 넘치면 줄인다 */
-  const one = (text: string, y: number, big: number, weight: number): Line => {
-    const wide = measure(text, big, weight)
-    return {
-      ...{ text, x: LEFT, y, weight, align: 'left' },
-      size: wide > width ? (big * width) / wide : big,
-    }
-  }
+  /** 넘치면 줄인 글자 크기 */
+  const shrink = (text: string, big: number, weight: number, room: number) =>
+    Math.min(big, (big * room) / Math.max(measure(text, big, weight), 1))
+  /** 한 줄짜리 글 */
+  const one = (text: string, y: number, big: number, weight: number, room = width): Line => ({
+    ...{ text, x: LEFT, y, weight, align: 'left' },
+    size: shrink(text, big, weight, room),
+  })
   const at = (y: number, text: string): Line => ({
     ...{ text, x: LEFT, y, size, weight: TITLE_WEIGHT, align: 'left' },
   })
@@ -152,11 +154,14 @@ export function layout(p: {
       preacher: { text: card.preacher, x: x + role, y, size: 32 * k, weight: 700, align: 'left' },
     }
   }
+  // 사람이 없으면 성경 본문이 이름표까지 갈 수 있다
+  const beside = tag ? Math.min(width, tag.box.x - GAP - LEFT) : width
+  const churchSize = person ? shrink(card.church, 30, 700, CHURCH_W) : 30
   const made: Layout = {
     title: lines.map((text, i) => at(TITLE_Y + (i - (lines.length - 1) / 2) * step, text)),
     name: one(card.name, 117.5, 38, 500),
-    passage: one(passage, 596, 38, 500),
-    church: { text: card.church, x: 1237, y: 62, size: 30, weight: 700, align: 'right' },
+    passage: one(passage, 596, 38, 500, beside),
+    church: { text: card.church, x: 1237, y: 62, size: churchSize, weight: 700, align: 'right' },
     underline: { x: LEFT, y: 168, w: 31, h: 3 },
     person,
     tag,
