@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { JournalItem, ModuleView, Overall } from '../../../packages/shared/api.ts'
 import { HOWS, type Level } from '../../../packages/shared/module.ts'
+import { setDemo } from './About.tsx'
 import { Broadcast } from './Broadcast.tsx'
 import { Flow } from './Flow.tsx'
 import { Actions, Alerts, Bar, clock, Metrics } from './parts.tsx'
@@ -170,8 +171,15 @@ export function App() {
           이음길 본체와 연결이 끊겼습니다. 다시 연결하는 중입니다.
         </p>
       )}
+      {board?.demo && (
+        <p className="demo" role="status">
+          <b>연습 모드 — 실제 방송이 아닙니다.</b> OBS와 유튜브로 아무것도 나가지 않습니다.
+          <button onClick={() => void setDemo(false)}>연습 끝내기</button>
+        </p>
+      )}
       {board && (
-        <main>
+        // 연습과 실제가 바뀌면 화면에 남아 있던 값(적던 글, 읽어 둔 설정)을 버린다
+        <main key={String(board.demo)}>
           <Hero overall={board.overall} modules={modules} />
           <Flow
             modules={modules}
@@ -208,7 +216,10 @@ export function App() {
           )}
         </main>
       )}
-      <footer>개발자 KIM YEONGDO · 이음길 {board && `v${board.version}`}</footer>
+      <footer>
+        개발자 KIM YEONGDO · 이음길 {board && `v${board.version}`}
+        {board?.newVersion && ` · 새 버전 ${board.newVersion}이 있습니다(설정 → 업데이트)`}
+      </footer>
       <Ask />
       {toast && (
         <div className="toast" role="status">

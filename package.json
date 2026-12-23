@@ -1,7 +1,7 @@
 {
   "name": "ieumgil",
   "productName": "이음길",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "교회 방송실의 방송·음향·조명 프로그램을 한 화면에서 보고 다루는 통합 관제",
   "author": "KIM YEONGDO",
   "license": "MIT",
@@ -15,6 +15,7 @@
   "scripts": {
     "postinstall": "install-electron",
     "dev": "electron-vite dev",
+    "demo": "electron-vite dev -- --demo",
     "build": "electron-vite build",
     "dist": "electron-vite build && electron-builder --win --publish never && node tools/check-installer.mjs",
     "start": "electron-vite preview",
@@ -28,6 +29,8 @@
     "check": "npm run typecheck && npm run lint && npm run format:check && npm test"
   },
   "dependencies": {
+    "builder-util-runtime": "^9.7.0",
+    "electron-updater": "^6.8.11",
     "google-auth-library": "^11.4.1",
     "obs-websocket-js": "^5.0.8",
     "ws": "^8.23.4"

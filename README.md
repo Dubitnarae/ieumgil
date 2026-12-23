@@ -8,7 +8,7 @@
 - 다른 프로그램을 잇는 규격: [docs/MODULES.md](docs/MODULES.md)
 - 처음 한 번 하는 설정: [docs/SETUP.md](docs/SETUP.md)
 - Claude Code 작업 규칙: [CLAUDE.md](CLAUDE.md)
-- 개발: `npm install` 후 `npm run dev`(앱), `npm run check`(검사와 테스트)
+- 개발: `npm install` 후 `npm run dev`(앱), `npm run demo`(가상 장비로 연습), `npm run check`(검사와 테스트), `npm run dist`(설치 파일)
 - 개발자: KIM YEONGDO
 
 함께 쓰는 프로그램: [소리지기](https://github.com/Dubitnarae/sorijigi)(음향) · [빛길](https://github.com/Dubitnarae/bitgil)(조명) · [소리길](https://github.com/Dubitnarae/sorigil)(음향 안내)

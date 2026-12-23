@@ -23,6 +23,7 @@ import { NO_LOG, scrub, type Log } from '../log.ts'
 import type { BroadcastModule } from '../modules/broadcast/broadcast.ts'
 import type { Done } from '../modules/broadcast/youtube.ts'
 import type { Settings } from '../settings.ts'
+import type { Updater } from '../updater.ts'
 
 const FLUSH_MS = 100 // 바뀐 상태를 모아서 보내는 간격
 const JOURNAL_MAX = 500
@@ -51,6 +52,12 @@ export type Options = {
   settings: Settings
   /** 설정 화면이 쓰는 방송 모듈의 기능(OBS 목록, 유튜브, 전용 스트림 키). 시험에서만 없다 */
   broadcast?: BroadcastModule
+  /** 연습 모드인지 */
+  demo?: boolean
+  /** 연습 모드로 바꾸거나 돌아온다. 서버를 닫고 다시 여는 일이라 답만 바로 한다 */
+  setDemo?: (on: boolean) => string
+  /** 설치한 앱에만 있다 */
+  updater?: Updater
 }
 
 /** 밖에서 온 값은 글자만 남긴다 */
@@ -69,7 +76,7 @@ export function uiFile(uiDir: string, address: string, { join, sep } = nodePath)
 }
 
 export async function startServer(o: Options) {
-  const { db, log = NO_LOG, uiDir, version = '', devOrigin, settings } = o
+  const { db, log = NO_LOG, uiDir, version = '', devOrigin, settings, demo = false, updater } = o
   const peers = new Set<Peer>()
   const send = (ws: WebSocket, msg: ServerMessage) => {
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg))
@@ -110,6 +117,13 @@ export async function startServer(o: Options) {
     return text
   }
 
+  function updates(me: Me) {
+    adminOnly(me)
+    if (!me.local) throw new Error('업데이트는 방송실 PC에서만 할 수 있습니다.')
+    if (!updater) throw new Error('설치한 이음길에서만 새 버전을 받을 수 있습니다.')
+    return updater
+  }
+
   let changed = false
   const hub = new Hub({
     journal,
@@ -117,10 +131,12 @@ export async function startServer(o: Options) {
     service: () => o.broadcast?.prepare.runKey() ?? '',
   })
   for (const m of o.modules) hub.add(m)
+  const deaf = updater?.onChange(() => void (changed = true))
 
   const board = (): Board => {
     const modules = hub.views()
-    return { at: Date.now(), version, overall: overall(modules), modules }
+    const newVersion = updater?.state()?.version ?? ''
+    return { at: Date.now(), version, demo, newVersion, overall: overall(modules), modules }
   }
 
   const files = async (req: IncomingMessage, res: ServerResponse) => {
@@ -177,6 +193,9 @@ export async function startServer(o: Options) {
       const was = settings.obs()
       if (!me.local && (raw.password !== undefined || raw.exe !== was.exe || raw.url !== was.url))
         throw new Error('OBS 주소·비밀번호·위치는 방송실 PC에서만 바꿀 수 있습니다.')
+      // 연습하다가 진짜 OBS 에 붙지 않게
+      if (demo && (raw.password !== undefined || raw.exe !== was.exe || raw.url !== was.url))
+        throw new Error('연습 모드에서는 OBS 주소·비밀번호·위치를 바꿀 수 없습니다.')
       const names = settings.saveObs(raw)
       if (names.length) noteSetting(me, `OBS ${names.join(', ')}을(를) 바꿨습니다`)
       return settings.view()
@@ -214,6 +233,15 @@ export async function startServer(o: Options) {
       if (me.role === 'viewer') throw new Error('보기만 할 수 있는 역할입니다.')
       return onAir().air.recheck()
     },
+    setDemo(me, on) {
+      if (!me.local || me.role === 'viewer')
+        throw new Error('연습 모드는 방송실 PC에서만 켜고 끌 수 있습니다.')
+      if (!o.setDemo) throw new Error('연습 모드가 없습니다.')
+      return o.setDemo(on === true)
+    },
+    update: () => updater?.state() ?? null,
+    checkUpdate: (me) => updates(me).check(),
+    downloadUpdate: (me) => updates(me).download(),
     thumbnail: () => onAir().prepare.picture(),
     setThumbnail(me, image) {
       if (me.role === 'viewer') throw new Error('보기만 할 수 있는 역할입니다.')
@@ -264,6 +292,7 @@ export async function startServer(o: Options) {
     api,
     close() {
       clearInterval(flush)
+      deaf?.()
       hub.close()
       for (const ws of wss.clients) ws.terminate()
       wss.close()

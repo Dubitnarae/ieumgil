@@ -23,7 +23,25 @@ export type JournalItem = {
   ok: boolean
 }
 
-export type Board = { at: number; version: string; overall: Overall; modules: ModuleView[] }
+export type Board = {
+  at: number
+  version: string
+  /** 연습 모드: 가상 OBS 와 가상 유튜브로 돌고 있음 */
+  demo: boolean
+  /** 받을 수 있는 새 버전. 없으면 빈 글 */
+  newVersion: string
+  overall: Overall
+  modules: ModuleView[]
+}
+
+/** 새 버전. found: 있음, loading: 받는 중, ready: 다 받아 끌 때 설치함 */
+export type UpdateState = {
+  version: string
+  /** 바뀐 점 */
+  notes: string
+  stage: 'found' | 'loading' | 'ready'
+  percent: number
+}
 
 /** OBS 의 장면이나 입력. 사람이 이름을 바꿀 수 있어 UUID 와 함께 둔다(옛 OBS 는 UUID 가 빈 글) */
 export type ObsRef = { name: string; uuid: string }
@@ -218,6 +236,14 @@ export type Api = {
   recheck: () => ChecksView
   /** 지금 회차에 넣어 둔 썸네일 그림(data URL). 없으면 null */
   thumbnail: () => string | null
+  /** 연습 모드를 켜고 끈다. 방송실 PC 에서만. 바뀌면 연결이 끊겼다가 다시 이어진다 */
+  setDemo: (on: boolean) => string
+  /** 새 버전. 없으면 null */
+  update: () => UpdateState | null
+  /** 아래 둘은 방송실 PC 의 관리자만. 새 버전이 있으면 true */
+  checkUpdate: () => boolean
+  /** 다 받으면 답한다. 방송 중에는 받지 않는다 */
+  downloadUpdate: () => void
   /** 썸네일 그림(data URL, jpg·png, 2 MB 까지)을 넣어 둔다. 빈 글이면 뺀다. 보기 역할은 못 한다.
    *  유튜브에 올리는 것은 방송 모듈의 동작 prepare 와 thumbnail 이다 */
   setThumbnail: (image: string) => string

@@ -1,14 +1,13 @@
 import { release } from 'node:os'
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, powerSaveBlocker, safeStorage, shell } from 'electron'
+import electronUpdater from 'electron-updater'
+import { startApp } from './app.ts'
 import { openDb } from './db/db.ts'
 import { openLog, scrub } from './log.ts'
-import { createBroadcast } from './modules/broadcast/broadcast.ts'
 import { fakeGoogle } from './modules/broadcast/youtube.ts'
-import { createPc } from './modules/pc.ts'
-import { createWaiting, WAITING } from './modules/waiting.ts'
-import { startServer } from './server/server.ts'
 import { openSettings } from './settings.ts'
+import { createUpdater } from './updater.ts'
 
 const PORT = 8940
 const AWAKE_MS = 5000
@@ -49,10 +48,14 @@ app.setAppUserModelId('com.dubitnarae.ieumgil')
 const fake = app.isPackaged ? undefined : process.env.IEUMGIL_FAKE_YOUTUBE
 // 가상으로 시험한 열쇠·채널·기록이 진짜 자료에 섞이지 않게 저장하는 곳을 나눈다
 if (fake) app.setPath('userData', `${app.getPath('userData')}-fake`)
+// npm run demo: 처음부터 연습 모드로만 켠다. 설치한 앱에서는 설정의 [연습 모드]로 켠다
+const demoOnly = !app.isPackaged && process.argv.includes('--demo')
+if (demoOnly) app.setPath('userData', `${app.getPath('userData')}-demo`)
 // 두 번 켜면 같은 방송을 두 프로그램이 다루게 되므로 하나만 허용한다
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
   let win: BrowserWindow | undefined
+  let ieumgil: Awaited<ReturnType<typeof startApp>> | undefined
   app.on('second-instance', () => {
     if (win?.isMinimized()) win.restore()
     win?.focus()
@@ -74,39 +77,49 @@ else {
         seal: (text) => safeStorage.encryptString(text).toString('base64'),
         open: (sealed) => safeStorage.decryptString(Buffer.from(sealed, 'base64')),
       })
-      const pc = createPc({ folder: app.getPath('userData') })
-      const broadcast = createBroadcast({
-        db,
-        settings,
-        folder: join(app.getPath('userData'), 'thumbnails'),
-        log,
-        pc: () => pc.status().alerts,
-        // 가상 유튜브는 사람이 계정을 고른 것처럼 바로 돌려보내므로 브라우저를 열지 않는다
-        youtube: fake
-          ? { endpoints: fakeGoogle(fake), openUrl: (url) => fetch(url) }
-          : { openUrl: (url) => shell.openExternal(url) },
-      })
-      const server = await startServer({
-        db,
-        log,
-        settings,
-        broadcast,
-        uiDir: join(import.meta.dirname, '../renderer'),
-        port: PORT,
-        version: app.getVersion(),
-        devOrigin: dev && new URL(dev).origin,
-        modules: [broadcast, ...WAITING.map(createWaiting), pc],
-      })
+      const { autoUpdater } = electronUpdater
+      const updater = app.isPackaged
+        ? createUpdater(autoUpdater, () => ieumgil?.busy() ?? '')
+        : undefined
+      autoUpdater.on('error', (e) => trouble('update-fail', e))
+      const server = await startApp(
+        {
+          db,
+          log,
+          settings,
+          updater,
+          demoOnly,
+          folder: app.getPath('userData'),
+          uiDir: join(import.meta.dirname, '../renderer'),
+          port: PORT,
+          version: app.getVersion(),
+          devOrigin: dev && new URL(dev).origin,
+          // 가상 유튜브는 사람이 계정을 고른 것처럼 바로 돌려보내므로 브라우저를 열지 않는다
+          youtube: fake
+            ? { endpoints: fakeGoogle(fake), openUrl: (url) => fetch(url) }
+            : { openUrl: (url) => shell.openExternal(url) },
+        },
+        (e) =>
+          dialog.showErrorBox(
+            '연습 모드를 바꾸지 못했습니다',
+            `이음길을 끄고 다시 켜 주세요. ${String(e)}`,
+          ),
+      )
+      ieumgil = server
       // 방송 중에는 PC 가 절전에 들어가거나 화면이 꺼지지 않게 한다. 창을 닫거나 이음길이 꺼지면 저절로 풀린다
       let awake: number | undefined
       const keepAwake = setInterval(() => {
-        const on = broadcast.air.onAir()
+        const on = server.onAir()
         if (on) awake ??= powerSaveBlocker.start('prevent-display-sleep')
         else if (awake !== undefined) {
           powerSaveBlocker.stop(awake)
           awake = undefined
         }
       }, AWAKE_MS)
+      // 방송 중에 껐다 켤 때 설치를 기다리게 하지 않는다
+      app.on('before-quit', () => {
+        autoUpdater.autoInstallOnAppQuit = !server.onAir()
+      })
       app.on('will-quit', () => {
         log.add('quit')
         clearInterval(keepAwake)
@@ -124,7 +137,7 @@ else {
       })
       win.webContents.on('render-process-gone', (_e, d) => log.add('window-gone', { ...d }))
       win.on('unresponsive', () => log.add('window-stuck'))
-      askBeforeClose(win, broadcast.air.onAir)
+      askBeforeClose(win, server.onAir)
       win.webContents.setWindowOpenHandler(({ url }) => {
         if (url.startsWith('https://')) void shell.openExternal(url)
         return { action: 'deny' }
@@ -135,6 +148,8 @@ else {
         if (URL.parse(e.url)?.origin !== new URL(home).origin) e.preventDefault()
       })
       void win.loadURL(home)
+      // 인터넷이 없어도 쓰는 데 지장이 없으므로 조용히 넘어간다
+      updater?.check().catch(() => {})
     } catch (e) {
       trouble('start-fail', e)
       const busy = (e as NodeJS.ErrnoException).code === 'EADDRINUSE'

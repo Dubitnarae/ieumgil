@@ -1,0 +1,169 @@
+// 연습 모드: 실제 서버와 연습 서버를 바꿔 끼워도, 연습에서 한 일이 실제 OBS·유튜브·기록으로 나가지 않는다.
+// 실제 OBS 와 실제 유튜브 자리에는 다른 가상 장비를 둔다.
+import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { startApp } from '../apps/desktop/src/app.ts'
+import { openDb, type Db } from '../apps/desktop/src/db/db.ts'
+import { fakeGoogle } from '../apps/desktop/src/modules/broadcast/youtube.ts'
+import { OBS_DEFAULT, openSettings, type Settings } from '../apps/desktop/src/settings.ts'
+import { createUpdater } from '../apps/desktop/src/updater.ts'
+import { startFakeObs, type FakeObs } from '../tools/fake-obs/obs.ts'
+import { startFakeYoutube, type FakeYoutube } from '../tools/fake-youtube/youtube.ts'
+import { FAKE_SECRET } from './fake-module.ts'
+import { joinServer } from './join.ts'
+
+let obs: FakeObs
+let yt: FakeYoutube
+let db: Db
+let settings: Settings
+let folder: string
+let uiDir: string
+const failed = vi.fn()
+const closers: (() => unknown)[] = []
+
+beforeEach(async () => {
+  failed.mockReset()
+  obs = await startFakeObs()
+  yt = await startFakeYoutube()
+  db = openDb(':memory:')
+  settings = openSettings(db, FAKE_SECRET)
+  settings.saveObs({ ...OBS_DEFAULT, url: obs.url })
+  folder = mkdtempSync(join(tmpdir(), 'ieumgil-app-'))
+  uiDir = mkdtempSync(join(tmpdir(), 'ieumgil-ui-'))
+  writeFileSync(join(uiDir, 'index.html'), '')
+})
+afterEach(async () => {
+  for (const close of closers.splice(0).toReversed()) await close()
+  await obs.close()
+  await yt.close()
+  db.close()
+  expect(failed).not.toHaveBeenCalled()
+})
+
+async function start(more: Partial<Parameters<typeof startApp>[0]> = {}) {
+  const app = await startApp(
+    {
+      ...{ db, settings, folder, uiDir, port: 0, version: '0.0.0' },
+      youtube: { endpoints: fakeGoogle(yt.url), openUrl: (url) => fetch(url) },
+      ...more,
+    },
+    failed,
+  )
+  closers.push(() => app.close())
+  return app
+}
+async function connect(url: string) {
+  const screen = await joinServer(url)
+  closers.push(() => screen.ws.close())
+  await vi.waitFor(() => expect(screen.seen.board).not.toBeNull())
+  const broadcast = () => screen.seen.board!.modules[0].status
+  const press = async (id: string, params = {}) =>
+    (await screen.call('run', 'broadcast', id, params, true)).value
+  return { ...screen, broadcast, press }
+}
+/** 연습으로 바뀌면 서버가 새로 열리므로 다시 붙는다 */
+async function switched(url: string, demo: boolean) {
+  return vi.waitFor(
+    async () => {
+      const screen = await connect(url)
+      expect(screen.seen.board!.demo).toBe(demo)
+      return screen
+    },
+    { timeout: 10_000, interval: 100 },
+  )
+}
+
+test('연습 모드에서 처음부터 끝까지 해도 실제 OBS·유튜브·기록은 그대로이고, 끝내면 실제로 돌아온다', async () => {
+  const app = await start()
+  const real = await connect(app.url)
+  expect(real.seen.board!.demo).toBe(false)
+  await vi.waitFor(() => expect(real.broadcast().headline).toBe('송출 안 함'))
+  expect((await real.call('setDemo', true)).value).toContain('켜는 중')
+  const demo = await switched(app.url, true)
+  const before = { obs: obs.requests.length, yt: yt.requests.length }
+  expect(app.busy()).toContain('연습 모드를 끝낸 뒤에')
+
+  await vi.waitFor(() =>
+    expect(demo.broadcast().actions.find((a) => a.next)).toMatchObject({ id: 'prepare' }),
+  )
+  expect(await demo.press('prepare', { sermon: '가상 설교' })).toMatchObject({ ok: true })
+  expect(await demo.press('start')).toMatchObject({ ok: true })
+  // 연습에서 송출하는 것은 실제 방송이 아니다
+  expect(app.onAir()).toBe(false)
+  await vi.waitFor(
+    () =>
+      expect(demo.broadcast().metrics.find((m) => m.id === 'air')).toMatchObject({ value: '켜짐' }),
+    { timeout: 12_000 },
+  )
+  expect(await demo.press('worship')).toMatchObject({ ok: true })
+  expect(await demo.press('end')).toMatchObject({ ok: true })
+  expect(await demo.press('obs.launch')).toMatchObject({ already: true })
+  // 진짜 OBS 로 주소를 바꿔 붙을 수 없다
+  const saved = (await demo.call('settings')).value.obs
+  const { passwordSet: _, ...mine } = saved
+  expect((await demo.call('saveObs', { ...mine, url: obs.url })).error).toContain('연습 모드에서는')
+
+  expect((await demo.call('setDemo', false)).value).toContain('끝내는 중')
+  // 여기까지 실제 장비로 간 요청이 하나도 없다
+  expect({ obs: obs.requests.length, yt: yt.requests.length }).toEqual(before)
+  const back = await switched(app.url, false)
+  await vi.waitFor(() => expect(back.broadcast().headline).toBe('송출 안 함'))
+  expect((await back.call('today')).value).toMatchObject({ state: 'planned', sermon: '' })
+  expect(db.journal(100)).toEqual([])
+  expect(db.runs()).toEqual([])
+  expect(settings.obs().url).toBe(obs.url)
+  expect(readdirSync(folder)).toEqual([])
+}, 40_000)
+
+test('방송이 나가는 중에는 켤 수 없고, 업데이트도 받지 않는다', async () => {
+  const app = await start()
+  const { call, broadcast } = await connect(app.url)
+  await vi.waitFor(() => expect(broadcast().headline).toBe('송출 안 함'))
+  expect(app.busy()).toBe('')
+  obs.startStream()
+  await vi.waitFor(() => expect(app.onAir()).toBe(true))
+  expect((await call('setDemo', true)).error).toContain('방송이 나가는 중에는')
+  expect(app.busy()).toContain('방송이 끝난 뒤에')
+})
+
+test('연습할 준비를 하는 사이에 방송이 시작되면 바꾸지 않는다', async () => {
+  const app = await start()
+  const { call, broadcast, seen } = await connect(app.url)
+  await vi.waitFor(() => expect(broadcast().headline).toBe('송출 안 함'))
+  await call('setDemo', true)
+  expect((await call('setDemo', true)).error).toContain('바꾸는 중')
+  obs.startStream()
+  await vi.waitFor(async () => expect((await call('setDemo', false)).error).toBeUndefined(), {
+    timeout: 10_000,
+  })
+  expect(seen.board!.demo).toBe(false)
+  expect(broadcast().headline).toBe('송출 중')
+})
+
+test('npm run demo 로 켜면 연습 모드만 되고 실제 장비에는 붙지 않는다', async () => {
+  const app = await start({ demoOnly: true })
+  const { call, seen } = await connect(app.url)
+  expect(seen.board!.demo).toBe(true)
+  expect((await call('setDemo', false)).error).toContain('창을 닫으면')
+  expect([obs.joins, yt.requests.length]).toEqual([0, 0])
+})
+
+test('새 버전은 방송실 PC 의 관리자만 확인하고, 설치하지 않은 앱에서는 받지 않는다', async () => {
+  const app = await start()
+  const { call } = await connect(app.url)
+  expect((await call('checkUpdate')).error).toContain('설치한 이음길에서만')
+  expect((await call('update')).value).toBeNull()
+  const fake = {
+    on: () => {},
+    checkForUpdates: async () => ({
+      isUpdateAvailable: true,
+      updateInfo: { version: '9.0.0', releaseNotes: '' },
+    }),
+  }
+  const next = await start({ updater: createUpdater(fake as never, () => '') })
+  const screen = await connect(next.url)
+  expect((await screen.call('checkUpdate')).value).toBe(true)
+  await vi.waitFor(() => expect(screen.seen.board!.newVersion).toBe('9.0.0'))
+})
