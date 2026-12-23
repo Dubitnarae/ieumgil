@@ -657,6 +657,10 @@ test('시간표가 할 수 있는 것과 사람만 하는 것이 나뉘고, 보�
   await pass(15_000)
   expect(broadcast.youtube.view().state).toBe('expired')
   await expect(api.youtubeDisconnect(admin)).resolves.toBeTruthy()
+  // 로그인이 아예 없을 때도 송출 중에 새로 시작할 수 있다
+  expect(broadcast.youtube.view().state).toBe('none')
+  expect(broadcast.air.onAir()).toBe(true)
+  await expect(api.saveGoogleKey(admin, KEY)).resolves.toBeTruthy()
   expect(() => api.recheck(me)).toThrow('보기만 할 수 있는 역할입니다.')
   expect(api.checks(me)).toMatchObject({ list: expect.any(Array) })
 })
@@ -874,6 +878,7 @@ test('토요일 밤 시험이 자정을 넘겨도, 예배 뒤에 켠 시험도 �
   await goTo('2026-12-26T20:00')
   await ready({ privacy: 'private' })
   expect(await press('start')).toMatchObject({ ok: true })
+  await soon(() => expect(life()).toEqual(['live']))
   await goTo('2026-12-26T23:59')
   expect(alert('too-long')).toBeDefined()
   await goTo('2026-12-27T00:01')
@@ -939,4 +944,110 @@ test('아침에 잘못 켜졌다가 다시 이어 예배까지 한 방송은 마
   expect(await press('end')).toMatchObject({ ok: true })
   await pass(1000)
   expect(next()).toEqual([])
+})
+
+test('아침에 본 화면까지 나갔던 방송도, 다시 이어 예배를 하면 마친 것으로 본다', async () => {
+  await goTo('2026-12-27T09:00')
+  await ready()
+  obs.setScene('본 화면')
+  obs.startStream()
+  await soon(() => expect(life()).toEqual(['live']))
+  await pass(1000)
+  const early = broadcast.prepare.current().mainAt
+  expect(early).toBeGreaterThan(0)
+  await goTo('2026-12-27T09:10')
+  expect(broadcast.prepare.current().mainAt).toBe(early)
+  obs.stopStream()
+  await soon(() => expect(alert('stopped')).toBeDefined())
+  await goTo('2026-12-27T11:20')
+  // 보던 화면이 본 화면이라 거기서부터 잇는다
+  expect(await press('start')).toMatchObject({ ok: true })
+  await pass(5000)
+  await goTo('2026-12-27T12:50')
+  expect(await press('end')).toMatchObject({ ok: true })
+  await pass(1000)
+  expect(next()).toEqual([])
+  expect(status().alerts).toEqual([])
+})
+
+test('자정 예배를 전날 밤에 켜도 예배 한가운데에 [방송 종료]를 권하지 않는다', async () => {
+  await goTo('2026-12-31T23:20')
+  await ready({ privacy: 'public', weekday: 5, start: '00:00', end: '01:00' })
+  obs.startStream()
+  await soon(() => expect(today().state).toBe('live'))
+  await goTo('2027-01-01T00:21')
+  expect(next()).not.toContain('end')
+  expect(alert('too-long')).toBeUndefined()
+  await goTo('2027-01-01T01:31')
+  expect(alert('too-long')).toBeDefined()
+})
+
+test('PC 시계가 며칠 늦은 채 적은 시작 시각은 유튜브의 것으로 바로잡는다', async () => {
+  await ready()
+  hub.close()
+  obs.startStream()
+  await soon(() => expect(life()).toEqual(['live']))
+  yt.scenario = 'slow'
+  yt.slowMs = 400
+  open({ now: () => now() - 4 * 1440 * MIN })
+  await soon(() => expect(today().state).toBe('live'))
+  yt.scenario = 'normal'
+  await soon(() => expect(broadcast.youtube.view().state).toBe('ok'))
+  await goTo('2026-12-27T11:40')
+  expect(today().startedAt).toBeGreaterThan(at('2026-12-27T11:00'))
+  expect(next()).not.toContain('end')
+  expect(alert('too-long')).toBeUndefined()
+})
+
+test('재생목록에서 멈춘 회차를 다시 준비하는 사이에 이 방송이 시작되면 나머지 단계를 이어 한다', async () => {
+  set({ privacy: 'public' })
+  yt.failNext('playlistItems.insert', { status: 500, reason: 'backendError' })
+  const { size } = yt.items
+  expect(await press('prepare', { sermon: '가상 설교' })).toMatchObject({ ok: false })
+  yt.scenario = 'slow'
+  yt.slowMs = 100
+  const again = press('prepare', { sermon: '가상 설교' })
+  obs.startStream()
+  await soon(() => expect(today().state).toBe('live'))
+  await again
+  yt.scenario = 'normal'
+  expect(yt.items.size).toBe(size + 1)
+})
+
+test('전날 켜진 채 남은 방송으로 예배를 해도 [방송 종료]를 권하지 않고, 끊기면 다시 이을 수 있다', async () => {
+  await goTo('2026-12-26T20:00')
+  await ready()
+  hub.close()
+  obs.startStream()
+  await soon(() => expect(life()).toEqual(['live']))
+  obs.stopStream()
+  await soon(() => expect(obs.streaming).toBe(false))
+  shift = at('2026-12-27T11:20') - Date.now()
+  open()
+  await linked()
+  await soon(() => expect(broadcast.youtube.view().state).toBe('ok'))
+  expect(await press('start')).toMatchObject({ ok: true })
+  await pass(15_000)
+  await pass(15_000)
+  expect(next()).toEqual(['worship'])
+  expect(alert('too-long')).toBeUndefined()
+  obs.stopStream()
+  await soon(() => expect(alert('stopped')).toBeDefined())
+  expect(next()).toEqual(['start'])
+  expect(await press('start')).toMatchObject({ ok: true })
+})
+
+test('일찍 켜서 본 화면을 확인하고 이어서 예배한 방송도 마친 것으로 본다', async () => {
+  await goTo('2026-12-27T09:15')
+  await live()
+  expect(await press('worship')).toMatchObject({ ok: true })
+  await pass(1000)
+  expect(await press('waiting')).toMatchObject({ ok: true })
+  await goTo('2026-12-27T11:28')
+  expect(await press('worship')).toMatchObject({ ok: true })
+  await goTo('2026-12-27T12:45')
+  expect(await press('end')).toMatchObject({ ok: true })
+  await pass(1000)
+  expect(next()).toEqual([])
+  expect(alert('not-ready')).toBeUndefined()
 })

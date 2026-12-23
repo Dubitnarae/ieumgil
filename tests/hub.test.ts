@@ -77,6 +77,12 @@ test('확인이 필요한 동작은 버튼에서만 한 번 더 묻는다', asyn
   expect(a.calls).toHaveLength(0)
   expect((await hub.run('a', 'stop', {}, button, true)).ok).toBe(true)
   expect((await hub.run('a', 'stop', {}, ask)).ok).toBe(true)
+  // 사람이 본 글이 지금 글과 다르면 새 글로 다시 묻는다
+  expect(await hub.run('a', 'stop', {}, button, '옛 글')).toMatchObject({
+    need: 'confirm',
+    text: '방송을 끝낼까요?',
+  })
+  expect((await hub.run('a', 'stop', {}, button, '방송을 끝낼까요?')).ok).toBe(true)
 })
 
 test('지금 할 수 없는 동작은 이유를 알려 준다', async () => {

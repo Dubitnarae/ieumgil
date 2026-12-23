@@ -139,9 +139,9 @@ export async function startServer(o: Options) {
     return text
   }
 
-  /** 방송을 마감하려면 로그인이 있어야 한다. 이미 쓸 수 없는 로그인이면 막지 않는다(끊고 새로 시작하는 길) */
+  /** 방송을 마감하려면 로그인이 있어야 한다. 쓸 수 있는 로그인이 없으면 막지 않는다(새로 시작하는 길) */
   function keepLogin(b: BroadcastModule) {
-    if (b.air.onAir() && !['expired', 'other'].includes(b.youtube.view().state))
+    if (b.air.onAir() && !b.youtube.trouble())
       throw new Error('방송이 끝난 뒤에 바꿔 주세요. 지금 바꾸면 유튜브 방송을 끝낼 수 없습니다.')
   }
 
@@ -218,6 +218,7 @@ export async function startServer(o: Options) {
       !!origin && (origin === url || origin === devOrigin),
   })
 
+  const seenText = (x: unknown) => (typeof x === 'string' ? x : x === true)
   /** 화면이 부를 수 있는 기능. 인자는 밖에서 온 값이므로 그대로 믿지 않는다 */
   const api: {
     [K in keyof Api]: (
@@ -231,7 +232,7 @@ export async function startServer(o: Options) {
         String(action),
         cleanParams(params),
         { name: me.name, role: me.role, how: 'button' },
-        confirmed === true,
+        seenText(confirmed),
       ),
     journal: (_me, limit) => db.journal(Math.min(Math.max(Number(limit) || 50, 1), JOURNAL_MAX)),
     logError: (me, text) => log.add('ui-error', { who: me.name, error: scrub(text) }),
@@ -326,7 +327,7 @@ export async function startServer(o: Options) {
     },
     answerSupport(me, id, yes, confirmed) {
       if (me.role === 'viewer') throw new Error('보기만 할 수 있는 역할입니다.')
-      return support.answer(me, id, yes === true, confirmed === true)
+      return support.answer(me, id, yes === true, seenText(confirmed))
     },
     enter: () => true,
     say(me, text) {

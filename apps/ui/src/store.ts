@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import type {
   Api,
   Board,
+  Confirmed,
   JournalItem,
   Me,
   ServerMessage,
@@ -172,12 +173,13 @@ export const run = (module: string, action: string, params: Params = {}) =>
   store.me?.support
     ? suggest(module, action, params)
     : settle((confirmed) => api.run(module, action, params, confirmed))
-export async function settle(call: (confirmed: boolean) => Promise<ActionResult>) {
+export async function settle(call: (confirmed: Confirmed) => Promise<ActionResult>) {
   try {
     let r = await call(false)
-    if (!r.ok && r.need === 'confirm') {
+    // 창을 띄워 둔 사이에 상황이 바뀌었으면 새 글로 다시 묻는다
+    while (!r.ok && r.need === 'confirm') {
       if (!(await ask(r.text))) return false
-      r = await call(true)
+      r = await call(r.text)
     }
     toast(r.text)
     return r.ok

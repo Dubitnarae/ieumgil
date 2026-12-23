@@ -1,6 +1,6 @@
 // 모든 모듈의 상태를 모으고, 모든 동작을 여기 한 곳(run)에서만 실행한다.
 // 버튼, 시간표, 휴대폰이 모두 같은 길을 지나므로 막을 것과 남길 것이 빠지지 않는다.
-import type { JournalItem, ModuleView } from '../../../../packages/shared/api.ts'
+import type { Confirmed, JournalItem, ModuleView } from '../../../../packages/shared/api.ts'
 import type { ActionResult, By, Module, Params } from '../../../../packages/shared/module.ts'
 
 export const RUN_MS = 20_000
@@ -15,6 +15,10 @@ type Deps = {
 }
 
 const no = (text: string): ActionResult => ({ ok: false, need: 'no', text })
+
+/** 사람에게 확인 글을 (다시) 보여 줘야 하는지 */
+export const asks = (text: string | undefined, confirmed: Confirmed): text is string =>
+  !!text && confirmed !== true && confirmed !== text
 
 export class Hub {
   #modules = new Map<string, Module>()
@@ -41,7 +45,7 @@ export class Hub {
     actionId: string,
     params: Params,
     by: By,
-    confirmed = false,
+    confirmed: Confirmed = false,
   ): Promise<ActionResult> {
     const module = this.#modules.get(id)
     const action = module?.status().actions.find((a) => a.id === actionId)
@@ -54,7 +58,7 @@ export class Hub {
     if (by.role === 'viewer') return refuse('보기만 할 수 있는 역할입니다.')
     if (by.how === 'auto' && !action.auto) return refuse('사람이 눌러야 하는 동작입니다.')
     if (action.blocked) return refuse(action.blocked)
-    if (action.confirm && by.how === 'button' && !confirmed)
+    if (by.how === 'button' && asks(action.confirm, confirmed))
       return { ok: false, need: 'confirm', text: action.confirm }
     const missing = action.params?.find((p) => !p.optional && !params[p.id]?.trim())
     if (missing) return refuse(`${missing.label}을(를) 넣어 주세요.`)

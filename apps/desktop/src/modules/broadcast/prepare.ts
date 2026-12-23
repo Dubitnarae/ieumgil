@@ -425,11 +425,13 @@ export function createPrepare(o: Options) {
         }
       }
       if (j.mine) {
-        // 준비하는 사이에 사람이 OBS 에서 시작했다. 어느 키인지 아직 모르므로 고치지 않고, 고쳤다고 하지도 않는다
-        if (streaming())
+        // 준비하는 사이에 사람이 OBS 에서 시작했다. 이 방송이 나가는 것이 아니면 고치지 않고, 고쳤다고 하지도 않는다
+        if (streaming()) {
+          if (run.state === 'live') return skipped(STARTED)
           throw new Error(
             '그사이 OBS가 송출을 시작해 제목과 시각을 고치지 않았습니다. 송출이 끝난 뒤 다시 눌러 주세요.',
           )
+        }
         mark(run, j.mine)
         look(run, j.mine)
         if (run.state === 'done') throw new Error(FINISHED)

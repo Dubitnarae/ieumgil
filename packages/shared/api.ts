@@ -233,9 +233,11 @@ export type SupportState = {
   items: SupportItem[]
 }
 
+/** 확인받았는지. 글이면 사람이 보고 누른 확인 글이고, 그사이 달라졌으면 새 글로 다시 묻는다 */
+export type Confirmed = boolean | string
 /** 화면이 부르는 서버 기능 */
 export type Api = {
-  run: (module: string, action: string, params: Params, confirmed: boolean) => ActionResult
+  run: (module: string, action: string, params: Params, confirmed: Confirmed) => ActionResult
   /** 최근 기록, 새것부터 */
   journal: (limit: number) => JournalItem[]
   /** 화면에서 난 오류를 기록에 남긴다 */
@@ -292,7 +294,7 @@ export type Api = {
   /** 보기 역할만 빼고 누구나 끝낼 수 있다 */
   stopSupport: () => void
   /** 제안에 답한다. yes 면 누른 사람의 이름과 역할로 실행한다 */
-  answerSupport: (id: number, yes: boolean, confirmed: boolean) => ActionResult
+  answerSupport: (id: number, yes: boolean, confirmed: Confirmed) => ActionResult
   /** 아래 셋은 지원 쪽만 쓴다. 링크의 열쇠로 들어온다 */
   enter: (key: string) => boolean
   say: (text: string) => void

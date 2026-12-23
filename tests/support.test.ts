@@ -211,8 +211,9 @@ test('묻는 글이 있는 동작은 제안이어도 한 번 더 묻고, 거절�
     need: 'confirm',
     text: CONFIRM,
   })
+  expect(await ok('answerSupport', id, true, '옛 글')).toMatchObject({ need: 'confirm' })
   expect(a.calls).toEqual([])
-  expect(await ok('answerSupport', id, true, true)).toMatchObject({ ok: true })
+  expect(await ok('answerSupport', id, true, CONFIRM)).toMatchObject({ ok: true })
   expect(a.calls).toHaveLength(1)
 
   await suggest('go')

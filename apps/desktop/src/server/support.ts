@@ -10,11 +10,12 @@ import {
   PC_NAME,
   SUPPORT_NAME,
   type Me,
+  type Confirmed,
   type SupportItem,
   type SupportState,
 } from '../../../../packages/shared/api.ts'
 import type { ActionResult, Params } from '../../../../packages/shared/module.ts'
-import type { Hub } from '../hub/hub.ts'
+import { asks, type Hub } from '../hub/hub.ts'
 import { scrub, type Log } from '../log.ts'
 
 const OPEN_MS = 45_000
@@ -356,7 +357,7 @@ export function createSupport(o: Options) {
     me: Me,
     id: number,
     yes: boolean,
-    confirmed: boolean,
+    confirmed: Confirmed,
   ): Promise<ActionResult> {
     expire()
     const g = session().items.find((i) => i.id === id)?.suggestion
@@ -372,7 +373,7 @@ export function createSupport(o: Options) {
       .views()
       .find((m) => m.info.id === g.module)
       ?.status.actions.find((a) => a.id === g.action)?.confirm
-    if (ask && !confirmed) return { ok: false, need: 'confirm', text: ask }
+    if (asks(ask, confirmed)) return { ok: false, need: 'confirm', text: ask }
     g.state = 'running'
     tell()
     const by = { name: me.name, role: me.role, how: 'ask' as const }

@@ -147,18 +147,20 @@ export function createOnAir(o: Options) {
   const sending = () => obs().streaming && ours !== false
   /** OBS 가 송출을 시작하려고 연결하는 중인지 */
   const connecting = () => now() - obs().startingAt < STARTING_MS
+  /** 이 회차의 예배를 하려고 켠 것으로 보는 가장 이른 때 */
+  const around = (run: Run) => clockOf(run, 'start') - OTHER_MS
   /** 예배까지 마친 회차인지. 예배 시각 전에 끝난 것은 시험이었으므로 다시 준비해야 한다 */
   const over = (run: Run) =>
     run.state === 'done' &&
     run.endedAt >= clockOf(run, 'start') &&
-    // 일찍 켜졌어도 예배 무렵에 [예배 시작]을 누른 것은 그 예배를 한 것이다
-    Math.max(run.startedAt, run.mainAt) >= clockOf(run, 'start') - OTHER_MS
+    // 일찍 켜졌어도 예배 무렵에 본 화면이 나간 것은 그 예배를 한 것이다
+    Math.max(run.startedAt, run.mainAt) >= around(run)
   /** 방송이 끝날 때. 다른 날이나 예배 뒤에 켠 시험은 그 예배의 끝 시각이 맞지 않아 시작한 때부터 잰다 */
   const overAt = (run: Run) => {
     const end = clockOf(run, 'end')
-    return dayOf(run.startedAt) === run.day && run.startedAt < end
-      ? end
-      : run.startedAt + end - clockOf(run, 'start')
+    // 자정에 시작하는 예배는 전날 밤에 켠다
+    const its = dayOf(run.startedAt) === run.day || run.startedAt >= around(run)
+    return its && run.startedAt < end ? end : run.startedAt + end - clockOf(run, 'start')
   }
   /** 이음길의 방송이 아닌 것이 나가다가 OBS 와 끊겨, 끝났는지 알 수 없는지 */
   const lost = () =>
@@ -225,6 +227,10 @@ export function createOnAir(o: Options) {
         save(run)
       }
     }
+    // 아침에 다른 예배로 나간 본 화면은 다시 이은 예배의 것이 아니다. 송출이 새로 시작됐으면 다시 적는다
+    if (ours && run.state === 'live' && run.mainAt && run.mainAt < around(run)) {
+      if (youtube.clock() - (now() - sentAt) > run.mainAt) run.mainAt = 0
+    }
     watchScene(run)
     settle()
   }
@@ -232,9 +238,9 @@ export function createOnAir(o: Options) {
   function watchScene(run: Run) {
     if (run.state !== 'live' || !ours || !obs().scene) return
     const main = onMain()
-    if (main === run.onMain) return
+    if (main === run.onMain && (!main || run.mainAt)) return
     run.onMain = main
-    if (main) run.mainAt ||= youtube.clock()
+    if (main && run.mainAt < around(run)) run.mainAt = youtube.clock()
     save(run)
   }
   /** 사람이 스튜디오에서 끝낸 방송이고 OBS 도 멈췄으면 마친 것으로 적는다 */
@@ -292,10 +298,14 @@ export function createOnAir(o: Options) {
       if (closed || current() !== run) return
       seen = { id, at: now(), b, stream, gone: b ? 0 : (sameRun(run)?.gone ?? 0) + 1 }
       if (b) {
-        const was = `${run.title} ${run.seen?.privacy} ${run.peak}`
+        const mark = () => `${run.title} ${run.seen?.privacy} ${run.peak} ${run.startedAt}`
+        const was = mark()
         prepare.look(run, b)
         run.peak = Math.max(run.peak, b.viewers ?? 0)
-        if (was !== `${run.title} ${run.seen?.privacy} ${run.peak}`) save(run)
+        // PC 시계가 늦은 채 적은 시작 시각은 유튜브의 것으로 바로잡는다. 앞으로 당기지는 않는다(전날 켜 둔 방송으로 예배하는 때)
+        const began = Date.parse(b.actualStartTime)
+        if (began - run.startedAt > OTHER_MS) run.startedAt = began
+        if (was !== mark()) save(run)
       }
       settle()
     } catch {
