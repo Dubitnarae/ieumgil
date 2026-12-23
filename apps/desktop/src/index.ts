@@ -85,6 +85,15 @@ else {
         seal: (text) => safeStorage.encryptString(text).toString('base64'),
         open: (sealed) => safeStorage.decryptString(Buffer.from(sealed, 'base64')),
       })
+      /** Windows 의 「사진」 폴더가 없으면(지웠거나 옮겨 둔 드라이브가 빠짐) 오류가 난다. 사진 때문에 방송을 못 하지 않게 자료 폴더를 쓴다 */
+      const pictures = () => {
+        try {
+          return join(app.getPath('pictures'), '이음길')
+        } catch (e) {
+          trouble('pictures-fail', e)
+          return join(app.getPath('userData'), 'shots')
+        }
+      }
       const { autoUpdater } = electronUpdater
       const updater = app.isPackaged
         ? createUpdater(autoUpdater, () => ieumgil?.busy() ?? '')
@@ -105,9 +114,7 @@ else {
               ),
           folder: app.getPath('userData'),
           // 가상으로 시험한 사진이 진짜 사진 폴더에 섞이지 않게 한다
-          shotFolder: fake
-            ? join(app.getPath('userData'), 'shots')
-            : join(app.getPath('pictures'), '이음길'),
+          shotFolder: fake ? join(app.getPath('userData'), 'shots') : pictures(),
           images,
           segment: segmentWith(join(import.meta.dirname, 'cutter.js')),
           uiDir: join(import.meta.dirname, '../renderer'),

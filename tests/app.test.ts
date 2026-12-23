@@ -85,7 +85,8 @@ async function switched(url: string, demo: boolean) {
 }
 
 test('연습 모드에서 처음부터 끝까지 해도 실제 OBS·유튜브·기록은 그대로이고, 끝내면 실제로 돌아온다', async () => {
-  const app = await start()
+  const pictures = fakePictures()
+  const app = await start(pictures)
   const real = await connect(app.url)
   expect(real.seen.board!.demo).toBe(false)
   await vi.waitFor(() => expect(real.broadcast().headline).toBe('송출 안 함'))
@@ -107,6 +108,16 @@ test('연습 모드에서 처음부터 끝까지 해도 실제 OBS·유튜브·�
     { timeout: 12_000 },
   )
   expect(await demo.press('worship')).toMatchObject({ ok: true })
+  // 설교 사진은 1초마다 도는 일이 저절로 찍고, 연습 사진은 진짜 사진 폴더로 가지 않는다
+  expect(await demo.press('sermon')).toMatchObject({ ok: true })
+  await vi.waitFor(
+    () =>
+      expect(demo.broadcast().metrics.find((m) => m.id === 'shots')).toMatchObject({
+        value: '1장',
+      }),
+    { timeout: 5000 },
+  )
+  expect(existsSync(pictures.shotFolder)).toBe(false)
   expect(await demo.press('end')).toMatchObject({ ok: true })
   expect(await demo.press('obs.launch')).toMatchObject({ already: true })
   // 진짜 OBS 로 주소를 바꿔 붙을 수 없다

@@ -19,7 +19,7 @@ export type ShotRow = {
   /** 예배 날 */
   day: string
   at: number
-  /** 사진 폴더 아래의 위치 */
+  /** 사진 파일의 위치 */
   file: string
   /** 1 자막이 있었음, 0 없었음, null 모름 */
   subtitle: number | null
@@ -66,7 +66,9 @@ export function openDb(path: string) {
   const addShot = sql.prepare(
     'INSERT INTO shots (run, day, at, file, subtitle, small) VALUES (?, ?, ?, ?, ?, ?)',
   )
-  const shots = sql.prepare('SELECT id, at, subtitle, used FROM shots WHERE day = ? ORDER BY at')
+  const shots = sql.prepare(
+    'SELECT id, run, at, subtitle, used FROM shots WHERE day = ? ORDER BY at',
+  )
   const shot = sql.prepare('SELECT * FROM shots WHERE id = ?')
   const lastShot = sql.prepare('SELECT max(at) AS at FROM shots')
   const oldShots = sql.prepare('SELECT id, file FROM shots WHERE at < ? AND used = 0')
@@ -91,7 +93,7 @@ export function openDb(path: string) {
     addShot: (s: Omit<ShotRow, 'id' | 'used'>) =>
       void addShot.run(s.run, s.day, s.at, s.file, s.subtitle, s.small),
     shots: (day: string) =>
-      shots.all(day) as unknown as Pick<ShotRow, 'id' | 'at' | 'subtitle' | 'used'>[],
+      shots.all(day) as unknown as Pick<ShotRow, 'id' | 'run' | 'at' | 'subtitle' | 'used'>[],
     shot: (id: number) => shot.get(id) as unknown as ShotRow | undefined,
     /** 마지막으로 찍은 때. 없으면 0 */
     lastShotAt: () => Number(lastShot.get()?.at ?? 0),

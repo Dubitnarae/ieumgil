@@ -229,8 +229,14 @@ export function createOnAir(o: Options) {
       }
     }
     // 아침에 다른 예배로 나간 본 화면은 다시 이은 예배의 것이 아니다. 송출이 새로 시작됐으면 다시 적는다
-    if (ours && run.state === 'live' && run.mainAt && run.mainAt < around(run)) {
-      if (youtube.clock() - (now() - sentAt) > run.mainAt) run.mainAt = 0
+    if (ours && run.state === 'live') {
+      const began = youtube.clock() - (now() - sentAt)
+      if (run.mainAt && run.mainAt < around(run) && began > run.mainAt) run.mainAt = 0
+      // 예배 시작 전에 누른 설교도 같다. 누른 뒤에 끊겨 예배 무렵에 새로 시작한 송출일 때만 지운다.
+      // 아침이나 전날의 시험 도중에 끊겼다 이은 것은 하던 설교를 이어 간다
+      const start = clockOf(run, 'start')
+      const old = run.sermonAt > 0 && run.sermonAt < start && began > run.sermonAt
+      if (old && began >= start - EARLY_MS) Object.assign(run, { sermonAt: 0, sermonEnd: 0 })
     }
     watchScene(run)
     settle()
@@ -778,11 +784,20 @@ export function createOnAir(o: Options) {
       blocked: airBlocked,
       async run() {
         const run = current()
-        if (inSermon(run)) return { ok: true, already: true, text: '이미 설교 중입니다.' }
-        run.sermonAt ||= youtube.clock()
+        const start = clockOf(run, 'start')
+        const t = youtube.clock()
+        // 아침에 누른 채 끊기지 않고 예배까지 온 것은 이 예배의 설교로 새로 적는다
+        if (inSermon(run) && (run.sermonAt >= start || t < start))
+          return { ok: true, already: true, text: '이미 설교 중입니다.' }
+        run.sermonAt = t
         run.sermonEnd = 0
         save(run)
-        return { ok: true, text: '설교를 시작했습니다. 썸네일에 쓸 사진을 30초마다 저장합니다.' }
+        return {
+          ok: true,
+          text: onMain()
+            ? '설교를 시작했습니다. 썸네일에 쓸 사진을 30초마다 저장합니다.'
+            : '설교를 시작했습니다. 지금은 본 화면이 아니라 사진을 저장하지 않습니다. 본 화면이 나가면 30초마다 저장합니다.',
+        }
       },
     },
     sermonEnd: {
@@ -846,7 +861,7 @@ export function createOnAir(o: Options) {
     return conf()[which] ? '' : `설정 → OBS에서 ${name}을 골라 주세요.`
   }
 
-  /** 지금 누를 차례인 동작. 예배 한가운데처럼 누를 것이 없으면 빈 글 */
+  /** 지금 누를 차례인 동작. 설교를 마친 뒤처럼 누를 것이 없으면 빈 글 */
   function next(): string {
     const run = current()
     const t = youtube.clock()

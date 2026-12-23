@@ -973,6 +973,75 @@ test('아침에 본 화면까지 나갔던 방송도, 다시 이어 예배를 �
   expect(status().alerts).toEqual([])
 })
 
+test('아침에 다른 예배로 나간 설교는 다시 이은 예배에 남지 않고, 그 아침에 끊겼다 이으면 이어진다', async () => {
+  for (const ended of [false, true]) {
+    const day = ended ? '2027-01-03' : '2026-12-27'
+    const { air, prepare } = broadcast
+    await goTo(`${day}T09:00`)
+    await ready()
+    obs.setScene('본 화면')
+    obs.startStream()
+    await soon(() => expect(prepare.current().state).toBe('live'))
+    await pass(1000)
+    expect(await press('sermon')).toMatchObject({ ok: true })
+    const drop = async (time: string) => {
+      obs.stopStream()
+      await soon(() => expect(alert('stopped')).toBeDefined())
+      await goTo(`${day}T${time}`)
+      expect(await press('start')).toMatchObject({ ok: true })
+      await pass(1000)
+    }
+    await drop('09:20')
+    expect(air.shooting()).toBe(true)
+    if (ended) await press('sermonEnd')
+    await drop('11:20')
+    expect(prepare.current()).toMatchObject({ sermonAt: 0, sermonEnd: 0 })
+    expect(air.shooting()).toBe(false)
+    expect(next()).toEqual(['sermon'])
+    await goTo(`${day}T12:50`)
+    expect(await press('end')).toMatchObject({ ok: true })
+  }
+})
+
+test('끊겼다 이을 때 앞 예배의 설교만 지우고, 하던 설교는 지우지 않는다', async () => {
+  const { air, prepare } = broadcast
+  const sermon = () => press('sermon')
+  const drop = async (time: string) => {
+    obs.stopStream()
+    await soon(() => expect(alert('stopped')).toBeDefined())
+    await goTo(`2026-12-27T${time}`)
+    expect(await press('start')).toMatchObject({ ok: true })
+    await pass(1000)
+  }
+  await goTo('2026-12-27T09:00')
+  await ready()
+  obs.setScene('본 화면')
+  obs.startStream()
+  await soon(() => expect(prepare.current().state).toBe('live'))
+  await goTo('2026-12-27T09:20')
+  await sermon()
+  // 예배 2시간 전(09:30)을 걸쳐 이어도 그 아침의 설교다
+  await drop('09:31')
+  expect(air.shooting()).toBe(true)
+  await press('sermonEnd')
+  await goTo('2026-12-27T09:40')
+  await sermon()
+  await drop('11:20')
+  expect(air.shooting()).toBe(false)
+  expect(next()).toEqual(['sermon'])
+  // 예배 시각보다 조금 일찍 눌러도, 끊긴 적이 없으면 남는다
+  await goTo('2026-12-27T11:25')
+  await sermon()
+  await pass(1000)
+  expect(air.shooting()).toBe(true)
+  // 끝내지 않은 채 예배 시각을 넘겨 다시 누르면 이 예배의 설교가 되고, 끊겼다 이어도 이어진다
+  await goTo('2026-12-27T12:00')
+  expect(await sermon()).toMatchObject({ text: expect.stringContaining('설교를 시작했습니다') })
+  expect(await sermon()).toMatchObject({ already: true })
+  await drop('12:10')
+  expect(air.shooting()).toBe(true)
+})
+
 test('자정 예배를 전날 밤에 켜도 예배 한가운데에 [방송 종료]를 권하지 않는다', async () => {
   await goTo('2026-12-31T23:20')
   await ready({ privacy: 'public', weekday: 5, start: '00:00', end: '01:00' })

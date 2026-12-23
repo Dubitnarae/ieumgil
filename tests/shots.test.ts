@@ -42,11 +42,12 @@ let server: Awaited<ReturnType<typeof startServer>>
 let screen: Awaited<ReturnType<typeof joinServer>>
 
 const soon = (look: () => void) => vi.waitFor(look, { timeout: 3000, interval: 10 })
-async function open() {
+async function open(more: Partial<Parameters<typeof createBroadcast>[0]> = {}) {
   broadcast = createBroadcast({
     ...{ db, settings, folder, now, ...pictures, subtitle: subtitle.showing },
     ...{ retry: () => 50, waitMs: 1500, readMs: 1500, retryMs: [0, 20, 40], tickMs: 3_600_000 },
     youtube: { openUrl: (url) => fetch(url), endpoints: fakeGoogle(yt.url) },
+    ...more,
   })
   server = await startServer({
     ...{ db, settings, broadcast, modules: [broadcast, subtitle], uiDir: folder, port: 0 },
@@ -165,6 +166,9 @@ test('대기 화면이면 저장하지 않고, 이음길을 껐다 켜도 이어
   await soon(() => expect(broadcast.air.onMain()).toBe(false))
   await pass(31_000)
   expect(files()).toHaveLength(1)
+  await press('sermonEnd')
+  expect((await press('sermon')).text).toContain('지금은 본 화면이 아니라')
+  expect(broadcast.status().metrics.find((m) => m.id === 'shots')?.sub).toContain('지금은 멈춤')
   await press('worship')
   screen.ws.close()
   server.close()
@@ -173,6 +177,39 @@ test('대기 화면이면 저장하지 않고, 이음길을 껐다 켜도 이어
   await soon(() => expect(broadcast.air.shooting()).toBe(true))
   await pass(1000)
   expect(files()).toHaveLength(2)
+})
+
+test('사진을 고르지 않고 만든 그림(사람 없이, 지난번 사람)도 유튜브에 올라간다', async () => {
+  await press('prepare', { sermon: '가상 설교' })
+  // 화면은 고른 사진이 없으면 undefined 를 보내고, JSON 을 거치며 null 이 된다
+  expect((await screen.call('setThumbnail', JPG, undefined)).error).toBeUndefined()
+  expect(await press('thumbnail')).toEqual({ ok: true, text: '썸네일을 올렸습니다.' })
+  expect([...yt.thumbnails.values()]).toHaveLength(1)
+})
+
+test('배경을 지우는 중에 송출이 시작되면 1초마다 도는 일이 저절로 그만두게 한다', async () => {
+  await worship()
+  await press('sermon')
+  await pass(1000)
+  await press('end')
+  const [{ id }] = await list()
+  screen.ws.close()
+  server.close()
+  subtitle = createSubtitle({ settings })
+  let cutting = false
+  await open({
+    tickMs: 20,
+    segment: (_, signal) =>
+      new Promise((_done, fail) => {
+        cutting = true
+        signal.addEventListener('abort', () => fail(signal.reason))
+      }),
+  })
+  await soon(() => expect(broadcast.choices()).not.toBeNull())
+  const job = screen.call('cutOut', id, BOX, 'isnet')
+  await soon(() => expect(cutting).toBe(true))
+  obs.startStream()
+  expect((await job).error).toContain('방송 중에는')
 })
 
 test('시험 때 누른 설교 시작이 진짜 예배까지 남지 않는다', async () => {

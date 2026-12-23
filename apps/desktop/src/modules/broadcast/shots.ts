@@ -1,13 +1,13 @@
 // 설교 캡처: [설교 시작]부터 [설교 끝]까지 30초마다 본 화면을 사진으로 저장한다. 썸네일의 후보가 된다.
 // 사람 얼굴이 들어 있으므로 저장소 밖(사진 폴더)에 두고, 4주가 지나면 썸네일로 쓴 것만 남기고 지운다.
-import { mkdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join, parse, resolve } from 'node:path'
 import type { ObsRef, ShotView } from '../../../../../packages/shared/api.ts'
 import type { Alert, Metric } from '../../../../../packages/shared/module.ts'
 import type { Db } from '../../db/db.ts'
 import { scrub, type Log } from '../../log.ts'
 import type { linkObs } from './obs.ts'
-import { kst, type Run } from './runs.ts'
+import { dayOf, kst, type Run } from './runs.ts'
 
 const EVERY_MS = 30_000
 const DAY_MS = 86_400_000
@@ -41,15 +41,24 @@ export function createShots(o: Options) {
   let sweptAt = -Infinity
   let fails = 0
   let failedAt = 0
+  /** 마지막 실패가 저장하다가 난 것인지. 아니면 OBS 가 화면을 주지 않은 것이다 */
+  let diskFail = false
   /** 상태판은 자주 만들어지므로 센 것을 외워 둔다 */
-  let count = { day: '', all: 0, clean: 0 }
+  let count = { of: '', all: 0, clean: 0 }
   let lastAt = db.lastShotAt()
 
+  /** 이 회차의 사진. 잘못 끝내고 다시 준비한 앞 회차의 것도 예배 날에 찍었으면 넣고, 전날 시험에서 찍은 것은 뺀다 */
+  function mine() {
+    const { key, day } = current()
+    // 시험하는 날과, 자정을 넘긴 예배에서는 찍은 날이 예배 날과 다르다
+    const other = dayOf(now()) !== day
+    return db.shots(day).filter((s) => dayOf(s.at) === day || (other && s.run === key))
+  }
   function counted() {
-    const { day } = current()
-    if (count.day !== day) {
-      const list = db.shots(day)
-      count = { day, all: list.length, clean: list.filter((s) => s.subtitle === 0).length }
+    const of = `${current().key} ${dayOf(now())}`
+    if (count.of !== of) {
+      const list = mine()
+      count = { of, all: list.length, clean: list.filter((s) => s.subtitle === 0).length }
     }
     return count
   }
@@ -68,24 +77,50 @@ export function createShots(o: Options) {
     const jpg = Buffer.from(String(imageData).replace(/^data:image\/jpe?g;base64,/, ''), 'base64')
     if (jpg.toString('hex', 0, 3) !== 'ffd8ff') throw new Error('OBS가 준 그림을 읽지 못했습니다.')
     const at = now()
-    const file = `${run.day}/${kst(at).slice(11, 19).replaceAll(':', '-')}.jpg`
+    // 전날 시험한 사진도 예배 날의 폴더에 들어가므로 이름에 찍은 날을 넣는다.
+    // 「사진」 폴더의 위치만 바꾸면 파일은 그대로 있으므로 전체 위치를 적는다. 파일까지 옮긴 것은 find 가 찾는다
+    const name = `${kst(at).slice(0, 19).replace('T', ' ').replaceAll(':', '-')}.jpg`
+    const file = join(folder, run.day, name)
     const small = o.small(jpg)
-    mkdirSync(join(folder, run.day), { recursive: true })
-    writeFileSync(join(folder, file), jpg)
-    const known = before ?? after
-    const subtitle = known === undefined ? null : before || after ? 1 : 0
-    db.addShot({ run: run.key, day: run.day, at, file, subtitle, small })
+    const subtitle = before || after ? 1 : before === false && after === false ? 0 : null
+    mkdirSync(dirname(file), { recursive: true })
+    try {
+      writeFileSync(file, jpg, { flag: 'wx' })
+      db.addShot({ run: run.key, day: run.day, at, file, subtitle, small })
+    } catch (e) {
+      // 적어 두지 못한 사진은 4주 뒤에도 지워지지 않으므로 남기지 않는다. 전부터 있던 파일은 건드리지 않는다
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') drop(file)
+      throw e
+    }
     // 다음에 볼 때 새로 센다
-    count.day = ''
+    count.of = ''
+  }
+
+  /** 적어 둔 자리에 없으면 지금 사진 폴더에서 찾는다(폴더를 파일째 옮겼을 때) */
+  function find(file: string) {
+    const path = resolve(folder, file)
+    const moved = join(folder, basename(dirname(file)), basename(file))
+    return !existsSync(path) && existsSync(moved) ? moved : path
+  }
+
+  function drop(file: string) {
+    try {
+      rmSync(file, { force: true })
+    } catch {
+      // 지우지 못해도 저장하지 못한 이유를 알리는 것이 먼저다
+    }
   }
 
   /** 오래된 사진을 지운다. 이음길이 저장했다고 적어 둔 파일만 지운다 */
   function sweep() {
     for (const { id, file } of db.oldShots(now() - KEEP_MS))
       try {
-        rmSync(join(folder, file), { force: true })
+        const path = find(file)
+        // 드라이브가 빠져 있으면 지운 것으로 치지 않고 다음에 다시 본다
+        if (!existsSync(parse(path).root)) continue
+        rmSync(path, { force: true })
         db.removeShot(id)
-        rmdirSync(dirname(join(folder, file)))
+        rmdirSync(dirname(path))
       } catch (e) {
         // 폴더에 다른 사진이 남아 있는 것은 정상이다
         const { code } = e as NodeJS.ErrnoException
@@ -117,6 +152,8 @@ export function createShots(o: Options) {
         fails = 0
       } catch (e) {
         if (++fails === FAILS) failedAt = now()
+        // 파일과 DB 의 오류는 code 가 글자이고, OBS 가 거절한 것은 숫자이거나 없다
+        diskFail = typeof (e as NodeJS.ErrnoException).code === 'string'
         log.add('shot-save-fail', { error: scrub((e as Error).message) })
       } finally {
         busy = false
@@ -130,26 +167,32 @@ export function createShots(o: Options) {
             {
               id: 'shots-fail',
               level: 'warn',
-              text: '설교 화면을 저장하지 못하고 있습니다. PC의 저장 공간을 확인해 주세요. 방송은 그대로 나갑니다.',
+              text: diskFail
+                ? '설교 사진을 저장하지 못하고 있습니다. PC의 저장 공간과 사진 폴더를 확인해 주세요. 방송은 그대로 나갑니다.'
+                : 'OBS에서 화면을 받지 못해 설교 사진을 저장하지 못하고 있습니다. 방송은 그대로 나갑니다.',
               at: failedAt,
             },
           ],
     metrics(): Metric[] {
       const { all, clean } = counted()
-      if (!all && !shooting()) return []
+      const { state, sermonAt, sermonEnd } = current()
+      const preaching = state === 'live' && sermonAt > 0 && !sermonEnd
+      if (!all && !preaching) return []
+      let how = '저장 끝'
+      if (shooting()) how = '30초마다 저장하는 중'
+      else if (preaching) how = '지금은 멈춤(본 화면이 나갈 때만 저장)'
       return [
         {
           id: 'shots',
           label: '설교 사진',
           value: `${all}장`,
-          sub: `${shooting() ? '30초마다 저장하는 중' : '저장 끝'} · 자막 없는 것 ${clean}장`,
+          sub: `${how} · 자막 없는 것 ${clean}장`,
         },
       ]
     },
-    /** 그날 찍은 것. 자막이 없던 것을 앞에, 저마다 찍은 차례로 */
+    /** 이 회차에 쓸 것. 자막이 없던 것을 앞에, 저마다 찍은 차례로 */
     list: (): ShotView[] =>
-      db
-        .shots(current().day)
+      mine()
         .map(({ id, at, subtitle, used }) => ({
           ...{ id, at, used: used === 1 },
           subtitle: subtitle === null ? null : subtitle === 1,
@@ -160,7 +203,7 @@ export function createShots(o: Options) {
     read(id: unknown): Buffer {
       const { file } = row(id)
       try {
-        return readFileSync(join(folder, file))
+        return readFileSync(find(file))
       } catch {
         throw new Error('사진 파일이 없습니다. 다른 사진을 골라 주세요.')
       }
