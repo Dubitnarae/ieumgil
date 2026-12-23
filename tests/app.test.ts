@@ -94,6 +94,11 @@ test('연습 모드에서 처음부터 끝까지 해도 실제 OBS·유튜브·�
   const demo = await switched(app.url, true)
   const before = { obs: obs.requests.length, yt: yt.requests.length }
   expect(app.busy()).toContain('연습 모드를 끝낸 뒤에')
+  // 시간표는 연습 예배의 시각에 맞춰 있고, 연습에서는 텔레그램을 바꾸지 못한다
+  const table = (await demo.call('automation')).value
+  expect(table).toMatchObject({ today: true })
+  expect(table.rules.filter((r: { mode: string }) => r.mode === 'ask')).toHaveLength(3)
+  expect((await demo.call('saveTelegram', '', '')).error).toContain('연습 모드')
 
   await vi.waitFor(() =>
     expect(demo.broadcast().actions.find((a) => a.next)).toMatchObject({ id: 'prepare' }),

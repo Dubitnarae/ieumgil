@@ -1,5 +1,15 @@
 // 앱 내부 서버와 화면이 주고받는 형식.
-import type { ActionResult, How, Level, ModuleInfo, ModuleStatus, Params, Role } from './module.ts'
+import type {
+  ActionResult,
+  Alert,
+  How,
+  Level,
+  ModuleInfo,
+  ModuleStatus,
+  Param,
+  Params,
+  Role,
+} from './module.ts'
 import type { Card } from './thumb.ts'
 
 export const PC_NAME = '방송실 PC'
@@ -31,6 +41,65 @@ export type JournalItem = {
   ok: boolean
 }
 
+/** 예배 버튼. id 는 방송 모듈의 동작과 같고, 그 동작은 늘 그 버튼의 묶음에 들어 있다 */
+export const BUTTONS = {
+  'obs.launch': 'OBS 켜기',
+  prepare: '방송 준비',
+  start: '방송 시작',
+  worship: '예배 시작',
+  sermon: '설교 시작',
+  sermonEnd: '설교 끝',
+  end: '방송 종료',
+}
+export type ButtonId = keyof typeof BUTTONS
+/** 버튼 묶음의 한 단계. label 은 그 프로그램이 연결되지 않았을 때도 보일 이름, must 면 실패했을 때 거기서 멈춘다 */
+export type Step = { module: string; action: string; label: string; params: Params; must: boolean }
+
+export const MODES = { off: '끄기', ask: '물어보기', auto: '자동 실행' }
+export type Mode = keyof typeof MODES
+/** 시간표 한 줄. 버튼마다 하나다. lateMin: 묻고 나서 답을 기다리는 시간이고,
+ *  이보다 늦게 켜졌으면 자동 실행도 묻기로 바뀐다 */
+export type Rule = { button: ButtonId; at: string; mode: Mode; lateMin: number }
+export type Automation = { rules: Rule[]; steps: Record<ButtonId, Step[]> }
+/** 오늘 어떻게 됐는지. later: 미룸 */
+export const RULE_RESULTS = {
+  later: '미룸',
+  running: '실행함',
+  done: '실행함',
+  skipped: '건너뜀',
+  missed: '놓침',
+  failed: '실패',
+}
+export type RuleResult = keyof typeof RULE_RESULTS
+export type AutomationView = Automation & {
+  /** 오늘이 시간표가 도는 날인지. 아니면 그 까닭이나 다음 날짜 */
+  today: boolean
+  when: string
+  results: Partial<Record<ButtonId, { result: RuleResult; at: number; text: string }>>
+}
+
+/** 시간표가 띄우는 물음. 모든 화면에 뜨고 먼저 누른 답만 받는다 */
+export type Prompt = {
+  id: number
+  button: ButtonId
+  /** 버튼 이름 */
+  label: string
+  at: string
+  mode: 'ask' | 'auto'
+  /** auto: 실행할 때까지 남은 초 */
+  left: number
+  /** 무엇을 하게 되는지 */
+  text: string
+  /** 지금 할 수 없는 이유 */
+  blocked: string
+  /** 앞서 눌렀는데 안 된 이유 */
+  problem: string
+  /** 미룰 수 있는 시간(분). 0 이면 미룰 수 없음 */
+  later: number
+  params?: Param[]
+}
+export type BoardAlert = Alert & { module: string; name: string }
+
 export type Board = {
   at: number
   version: string
@@ -40,6 +109,9 @@ export type Board = {
   newVersion: string
   overall: Overall
   modules: ModuleView[]
+  /** 지금 이어지는 경고 가운데 [괜찮음]을 누르지 않은 것 */
+  alerts: BoardAlert[]
+  prompts: Prompt[]
 }
 
 /** 새 버전. found: 있음, loading: 받는 중, ready: 다 받아 끌 때 설치함 */
@@ -71,6 +143,8 @@ export type SettingsView = {
   obs: ObsSettings & { passwordSet: boolean }
   subtitle: SubtitleSettings
 }
+/** 텔레그램. 토큰과 채팅 ID 는 넣어 두었는지만 알린다. problem: 마지막에 보내지 못한 이유 */
+export type TelegramView = { set: boolean; problem: string }
 export type ObsChoices = { scenes: ObsRef[]; inputs: (ObsRef & { kind: string })[] }
 
 /** picture 는 data URL. 못 받았으면 빈 글 */
@@ -259,6 +333,29 @@ export type Confirmed = boolean | string
 /** 화면이 부르는 서버 기능 */
 export type Api = {
   run: (module: string, action: string, params: Params, confirmed: Confirmed) => ActionResult
+  /** 예배 버튼을 누른다. 그 버튼에 묶어 둔 동작을 차례로 실행한다. params 는 방송 동작의 값 */
+  press: (button: ButtonId, params: Params, confirmed: Confirmed) => ActionResult
+  automation: () => AutomationView
+  /** 시간표와 버튼 묶음을 바꾼다. 관리자만 */
+  saveAutomation: (input: Automation) => AutomationView
+  /** 시간표의 물음에 답한다. skip: 이번에는 안 함(자동이면 멈추기) */
+  answerPrompt: (
+    id: number,
+    answer: 'run' | 'later' | 'skip',
+    params: Params,
+    confirmed: Confirmed,
+  ) => ActionResult
+  /** [괜찮음]: 같은 경고를 30분 동안 띄우지 않는다 */
+  hushAlert: (module: string, id: string) => void
+  telegram: () => TelegramView
+  /** 아래 둘은 방송실 PC 의 관리자만. 둘 다 빈 글이면 지운다 */
+  saveTelegram: (token: string, chat: string) => TelegramView
+  /** 시험 메시지. 띄울 글을 돌려준다 */
+  testTelegram: () => string
+  /** PC 를 켤 때 함께 켜는지. 설치한 앱이 아니면 null */
+  autoStart: () => boolean | null
+  /** 방송실 PC 의 관리자만 */
+  setAutoStart: (on: boolean) => boolean
   /** 최근 기록, 새것부터 */
   journal: (limit: number) => JournalItem[]
   /** 화면에서 난 오류를 기록에 남긴다 */

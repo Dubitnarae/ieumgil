@@ -1,0 +1,88 @@
+// 버튼 묶음: 예배 버튼 하나로 여러 프로그램의 동작을 차례로 실행한다. 단계마다 Hub.run 을 지난다.
+// 방송 모듈의 동작은 늘 들어 있고 뺄 수 없다. 다른 프로그램의 단계는 화면에서 더한다.
+import {
+  BUTTONS,
+  type ButtonId,
+  type Confirmed,
+  type Step,
+} from '../../../../packages/shared/api.ts'
+import type { ActionResult, By, Params } from '../../../../packages/shared/module.ts'
+import { asks, type Hub } from '../hub/hub.ts'
+
+const no = (text: string): ActionResult => ({ ok: false, need: 'no', text })
+
+export const isButton = (id: unknown): id is ButtonId =>
+  typeof id === 'string' && Object.hasOwn(BUTTONS, id)
+/** 그 버튼의 방송 단계인지 */
+export const isOwn = (button: ButtonId, s: Pick<Step, 'module' | 'action'>) =>
+  s.module === 'broadcast' && s.action === button
+
+export type Buttons = ReturnType<typeof createButtons>
+
+export function createButtons(hub: Hub, stepsOf: (button: ButtonId) => Step[]) {
+  const running = new Set<ButtonId>()
+  const find = (s: Step) => hub.action(s.module, s.action)
+  const own = (button: ButtonId) => hub.action('broadcast', button)
+  /** 이 버튼을 누르면 무엇을 하게 되는지. 물을 것이 없으면 빈 글 */
+  const confirm = (button: ButtonId) =>
+    stepsOf(button)
+      .flatMap((s) => find(s)?.confirm ?? [])
+      .join('\n\n')
+
+  return {
+    own,
+    confirm,
+    /** 사람 없이 실행해도 되는지. 연결되지 않은 프로그램은 어차피 건너뛰므로 보지 않는다 */
+    canAuto: (button: ButtonId) => stepsOf(button).every((s) => find(s)?.auto !== false),
+
+    async press(
+      button: ButtonId,
+      params: Params,
+      by: By,
+      confirmed: Confirmed = false,
+    ): Promise<ActionResult> {
+      let steps = stepsOf(button)
+      // 방송 단계를 할 수 없으면 앞의 단계도 하지 않는다. 왜 안 되는지는 Hub 가 답한다
+      if (by.role === 'viewer' || own(button)?.blocked)
+        steps = steps.filter((s) => isOwn(button, s))
+      const texts = steps.map((s) => find(s)?.confirm)
+      const all = texts.filter(Boolean).join('\n\n')
+      if (by.how === 'button' && by.role !== 'viewer' && asks(all, confirmed))
+        return { ok: false, need: 'confirm', text: all }
+      if (running.has(button)) return no('이미 실행하는 중입니다.')
+      running.add(button)
+      try {
+        const said: string[] = []
+        let ok = true
+        for (const [n, step] of steps.entries()) {
+          // 연결되지 않은 프로그램은 건너뛴다
+          const r = find(step)
+            ? await hub.run(
+                step.module,
+                step.action,
+                isOwn(button, step) ? params : step.params,
+                by,
+                texts[n] ?? false,
+              )
+            : no('연결 안 됨')
+          if (steps.length === 1) return r
+          // 앞 단계를 하는 사이에 묻는 글이 달라졌으면 사람이 보지 못한 일이다
+          const changed = !r.ok && r.need === 'confirm'
+          said.push(
+            `${step.label}: ${changed ? '확인할 내용이 달라져 실행하지 않았습니다. 다시 눌러 주세요.' : r.text}`,
+          )
+          if (!r.ok && step.must) {
+            ok = false
+            const left = steps.length - n - 1
+            if (left) said.push(`여기서 멈췄습니다. 남은 ${left}개는 하지 않았습니다.`)
+            break
+          }
+        }
+        const text = said.join('\n')
+        return ok ? { ok, text } : no(text)
+      } finally {
+        running.delete(button)
+      }
+    },
+  }
+}

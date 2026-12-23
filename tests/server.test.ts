@@ -170,3 +170,24 @@ test('기록을 저장하지 못해도 한 일은 한 일로 답한다', async (
   expect((await call('run', 'a', 'go', {})).value).toMatchObject({ ok: true })
   expect(log.read().at(-1)).toContain('journal-fail')
 })
+
+test('텔레그램과 함께 켜기는 방송실 PC의 관리자만 바꾸고, 경고는 보기 역할이 끄지 못한다', async () => {
+  const phone: Me = { name: '김가상', role: 'admin', local: false }
+  const viewer: Me = { name: '이가상', role: 'viewer', local: true }
+  for (const me of [phone, viewer]) {
+    expect(() => server.api.saveTelegram(me, '', '')).toThrow()
+    await expect(async () => server.api.testTelegram(me)).rejects.toThrow()
+    expect(() => server.api.setAutoStart(me, true)).toThrow()
+  }
+  expect(server.api.autoStart(phone)).toBeNull()
+  a.set({ level: 'bad', alerts: [{ id: 'x', level: 'bad', text: '끊김', at: 1 }] })
+  expect(server.popups()).toBe(1)
+  expect(() => server.api.hushAlert(viewer, 'a', 'x')).toThrow('보기만')
+  const { seen } = await join1()
+  await vi.waitFor(() => expect(seen.board?.alerts).toMatchObject([{ module: 'a', id: 'x' }]))
+  server.api.hushAlert(phone, 'a', 'x')
+  await vi.waitFor(() => expect(seen.board?.alerts).toEqual([]))
+  expect(server.popups()).toBe(0)
+  // 모듈의 상태에는 그대로 남는다
+  expect(seen.board?.overall.level).toBe('bad')
+})

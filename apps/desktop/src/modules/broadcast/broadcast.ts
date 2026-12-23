@@ -16,11 +16,12 @@ import type {
 import type { Db } from '../../db/db.ts'
 import { NO_LOG, scrub, type Log } from '../../log.ts'
 import type { Settings } from '../../settings.ts'
-import { toBar, toDb, Watch, type Channel } from './alerts.ts'
+import { holder, toBar, toDb, Watch, type Channel } from './alerts.ts'
 import { createCutout, type Images, type Segment } from './cutout.ts'
 import { linkObs, showing } from './obs.ts'
 import { createOnAir } from './onair.ts'
 import { createPrepare } from './prepare.ts'
+import type { Run } from './runs.ts'
 import { createShots } from './shots.ts'
 import { createStreamKey } from './streamkey.ts'
 import { createYoutube } from './youtube.ts'
@@ -33,6 +34,10 @@ const TICK_MS = 1000
 const LAUNCH: ActionInfo = { id: 'obs.launch', label: 'OBS 켜기', auto: true }
 /** 켠 뒤 OBS 가 다 떠서 연결을 받을 때까지 기다려 주는 시간 */
 const LAUNCH_WAIT_MS = 30_000
+/** 켰는데 이어지지 않는다는 경고를 두는 시간. 켰다가 이음길 몰래 닫은 것이 하루 종일 남지 않게 */
+const LAUNCH_ALERT_MS = 1_800_000
+/** PC 시계가 유튜브의 시각과 이만큼 넘게 다르면 알린다 */
+const CLOCK_MS = 30_000
 
 type Options = {
   db: Db
@@ -102,6 +107,8 @@ export function createBroadcast(o: Options) {
       child.unref()
     })
   let launchedAt = -Infinity
+  const hold = holder()
+  let moment: (what: 'on' | 'off', run: Run) => void = () => {}
   const watch = new Watch()
   let conf = settings.obs()
   let target = { url: conf.url, password: settings.obsPassword() }
@@ -117,6 +124,7 @@ export function createBroadcast(o: Options) {
       target,
       {
         change() {
+          if (link.seen.link === 'on') launchedAt = -Infinity
           onAir?.match()
           tell()
         },
@@ -188,6 +196,7 @@ export function createBroadcast(o: Options) {
     log,
     now,
     change: () => tell(),
+    moment: (what, run) => moment(what, run),
     replyMs: o.replyMs,
     waitMs: o.waitMs,
     readMs: o.readMs,
@@ -261,6 +270,28 @@ export function createBroadcast(o: Options) {
     return [all, ...names.map((n, i) => show(`sound${i}`, n, channels[i].peak, false))]
   }
 
+  /** OBS 나 유튜브가 아니라 이 PC 쪽의 문제 */
+  function pcAlerts(t: number): Alert[] {
+    const list: Alert[] = []
+    const since = t - launchedAt
+    if (link.seen.link !== 'on' && since >= LAUNCH_WAIT_MS && since < LAUNCH_ALERT_MS)
+      list.push({
+        id: 'obs-launch',
+        level: 'warn',
+        text: 'OBS를 켰는데 아직 이어지지 않습니다. 안전 모드를 묻는 창이 떠 있으면 [일반 모드로 실행]을 눌러 주세요.',
+        at: launchedAt,
+      })
+    const at = hold('clock', Math.abs(youtube.clock() - t) > CLOCK_MS, t)
+    if (at !== undefined)
+      list.push({
+        id: 'clock',
+        level: 'warn',
+        text: 'PC 시계가 30초 넘게 틀립니다. Windows 설정 → 시간 및 언어 → 날짜 및 시간에서 [지금 동기화]를 눌러 주세요. 시간표는 맞는 시각으로 돕니다.',
+        at,
+      })
+    return list
+  }
+
   function status(): ModuleStatus {
     const t = now()
     const s = link.seen
@@ -277,7 +308,7 @@ export function createBroadcast(o: Options) {
       onMain: main,
       hasAudio: !!conf.audioInput,
     })
-    const alerts = [...seen, ...flow.alerts, ...today.alerts, ...shots.alerts()]
+    const alerts = [...seen, ...flow.alerts, ...today.alerts, ...shots.alerts(), ...pcAlerts(t)]
     const more = [...shots.metrics(), today.metric, youtube.metric()]
     const worst: Level = alerts.some((a) => a.level === 'bad')
       ? 'bad'
@@ -287,8 +318,12 @@ export function createBroadcast(o: Options) {
     const rest = {
       alerts,
       actions: [
-        LAUNCH,
-        ...today.actions.map((a) => (a.id === flow.next ? { ...a, next: true } : a)),
+        { ...LAUNCH, ...(connected && { done: true }) },
+        ...today.actions.map((a) => ({
+          ...a,
+          ...(a.id === flow.next && { next: true }),
+          ...(a.id === 'prepare' && flow.prepared && { done: true }),
+        })),
         ...flow.actions,
       ],
       metrics: [...flow.metrics, ...more],
@@ -406,6 +441,8 @@ export function createBroadcast(o: Options) {
     air,
     shots,
     cutout,
+    /** 송출이 시작되거나 방송을 마쳤을 때 부른다 */
+    onMoment: (f: typeof moment) => void (moment = f),
     async cutPerson(shot: number, box: unknown, model: unknown) {
       const png = await cutout.cut(shots.read(shot), box, model)
       person = { shot, png }

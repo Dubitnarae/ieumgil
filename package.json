@@ -23,6 +23,7 @@
     "fake-obs": "node tools/fake-obs/main.ts",
     "fake-youtube": "node tools/fake-youtube/main.ts",
     "fake-propresenter": "node tools/fake-propresenter/main.ts",
+    "fake-telegram": "node tools/fake-telegram/main.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "oxlint",

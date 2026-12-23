@@ -53,6 +53,8 @@ export type ActionInfo = {
   blocked?: string
   /** 지금 누를 차례인 동작. 화면이 눈에 띄게 보인다. 모듈마다 많아야 하나 */
   next?: boolean
+  /** 이미 된 일이라 시간표가 묻지 않고 넘어가도 되는지. 적지 않으면 시간표는 정한 시각에 늘 묻거나 실행한다 */
+  done?: boolean
   params?: Param[]
 }
 

@@ -107,6 +107,8 @@ type Options = {
   log: Log
   now: () => number
   change: () => void
+  /** 회차의 송출이 시작되거나 방송을 마쳤을 때 */
+  moment: (what: 'on' | 'off', run: Run) => void
   /** 아래는 시험용 */
   waitMs?: number
   replyMs?: number
@@ -116,6 +118,8 @@ type Options = {
 type Action = Pick<ActionInfo, 'label' | 'auto'> & {
   blocked: () => string
   confirm?: () => string | undefined
+  /** 송출 중에 이미 된 일인지. 예배를 마친 회차에서는 부르지 않는다 */
+  done: () => boolean
   run: () => Promise<ActionResult>
 }
 
@@ -220,6 +224,7 @@ export function createOnAir(o: Options) {
       run.startedAt = youtube.clock() - (now() - sentAt)
       lookedAt = -Infinity
       log.add('on-air', { run: run.key })
+      o.moment('on', run)
       save(run)
     } else if (ours && run.state === 'live' && run.endedAt && !ending) {
       // 끝내려다 마감하지 못한 회차를 사람이 OBS 에서 다시 시작했다
@@ -276,6 +281,7 @@ export function createOnAir(o: Options) {
     log.add('off-air', { run: run.key })
     forget()
     keep(run)
+    o.moment('off', run)
   }
   const matchQuietly = () =>
     match().catch((e) => log.add('match-fail', { error: scrub((e as Error).message) }))
@@ -757,6 +763,7 @@ export function createOnAir(o: Options) {
         if (priv(run)) lines.push('시험 방송: 다른 사람은 볼 수 없습니다.')
         return lines.join('\n')
       },
+      done: () => onStream(),
       run() {
         // 제목을 고치는 중에 시작되지 않게 유튜브에 쓰는 다른 일과 한 줄로 선다
         const job = youtube.alone('방송 시작', start)
@@ -776,12 +783,16 @@ export function createOnAir(o: Options) {
       label: '예배 시작',
       auto: true,
       blocked: () => sceneBlocked('mainScene', '본 화면'),
+      // 본 화면이 한 번 나간 뒤에 다른 장면을 띄워 둔 것은 사람이 고른 것이다
+      done: () =>
+        onStream() && (onMain() || (current().mainAt > 0 && !showing(obs(), conf().waitingScene))),
       run: () => turnTo('mainScene', '본 화면'),
     },
     sermon: {
       label: '설교 시작',
       auto: true,
       blocked: airBlocked,
+      done: () => current().state === 'live' && current().sermonAt > 0,
       async run() {
         const run = current()
         const start = clockOf(run, 'start')
@@ -808,6 +819,7 @@ export function createOnAir(o: Options) {
         if (run.state !== 'live') return NOT_ON_AIR
         return run.sermonAt ? '' : '[설교 시작]을 누른 뒤에 누를 수 있습니다.'
       },
+      done: () => current().state === 'live' && current().sermonEnd > 0,
       async run() {
         const run = current()
         if (run.sermonEnd) return { ok: true, already: true, text: '이미 설교를 마쳤습니다.' }
@@ -821,6 +833,7 @@ export function createOnAir(o: Options) {
       // 예배 한가운데에 화면이 가려지면 안 되므로 사람만 누른다
       auto: false,
       blocked: () => sceneBlocked('waitingScene', '대기 화면'),
+      done: () => onStream() && showing(obs(), conf().waitingScene),
       confirm: () =>
         showing(obs(), conf().waitingScene)
           ? undefined
@@ -839,6 +852,8 @@ export function createOnAir(o: Options) {
           ? '이음길로 시작한 송출이 아닙니다. OBS에서 끝내 주세요.'
           : NOT_ON_AIR
       },
+      // 끝낼 것이 없다
+      done: () => actions.end.blocked() === NOT_ON_AIR,
       confirm: () =>
         lost()
           ? 'OBS와 끊겨 송출이 끝났는지 알 수 없습니다. 끝난 것으로 봅니다.'
@@ -851,9 +866,13 @@ export function createOnAir(o: Options) {
         }),
     },
   }
+  /** 이 회차의 방송이 나가고 있는지 */
+  function onStream() {
+    return current().state === 'live' && obs().link === 'on' && sending()
+  }
   function airBlocked() {
     if (obs().link !== 'on') return OBS_OFF
-    return current().state === 'live' && sending() ? '' : NOT_ON_AIR
+    return onStream() ? '' : NOT_ON_AIR
   }
   function sceneBlocked(which: 'mainScene' | 'waitingScene', name: string) {
     const why = airBlocked()
@@ -982,10 +1001,13 @@ export function createOnAir(o: Options) {
     /** 방송 모듈의 상태에 더할 것. DB 와 유튜브를 읽지 않는다 */
     status() {
       const turn = next()
+      const finished = over(current())
       return {
         alerts: alerts(),
         metrics: metrics(),
         next: turn,
+        /** [방송 준비]가 끝까지 됐는지 */
+        prepared: finished || ['ready', 'live'].includes(prepare.stateOf(current())),
         /** 송출 중이던 회차인데 OBS 가 보내지 않음 */
         stopped: resuming() && obs().link === 'on',
         actions: Object.entries(actions).map(([id, a]): ActionInfo => {
@@ -996,6 +1018,7 @@ export function createOnAir(o: Options) {
             auto: a.auto,
             ...(blocked ? { blocked } : { confirm: a.confirm?.() }),
             ...(turn === id ? { next: true } : {}),
+            ...(finished || a.done() ? { done: true } : {}),
           }
         }),
       }

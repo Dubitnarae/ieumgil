@@ -4,12 +4,13 @@ import { mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { findRef } from '../../../packages/shared/api.ts'
+import { findRef, type ButtonId } from '../../../packages/shared/api.ts'
 import { joinFakes } from '../../../tools/fake-join.ts'
 import { startFakeObs } from '../../../tools/fake-obs/obs.ts'
 import GOOGLE_KEY from '../../../tools/fake-youtube/fake-client.json'
 import { startFakeProPresenter } from '../../../tools/fake-propresenter/propresenter.ts'
 import { startFakeYoutube } from '../../../tools/fake-youtube/youtube.ts'
+import { RULES } from './automation/automation.ts'
 import { openDb, type Db } from './db/db.ts'
 import { NO_LOG, type Log } from './log.ts'
 import { createBroadcast } from './modules/broadcast/broadcast.ts'
@@ -139,6 +140,21 @@ async function makeDemo(log: Log, images: Images) {
       end: upTo(120 * MIN, '23:59'),
       privacy: 'public',
     })
+    // 시간표도 연습 예배의 시각에 맞춘다. 물음은 방송 시작, 예배 시작, 방송 종료 셋만 뜬다
+    const { start, end } = broadcast.prepare.service()
+    const early = kst(Date.parse(`${now.slice(0, 10)}T${start}:00+09:00`) - 10 * MIN)
+    const at: Partial<Record<ButtonId, string>> = {
+      start: early.slice(0, 10) === now.slice(0, 10) ? early.slice(11, 16) : start,
+      worship: start,
+      end,
+    }
+    broadcast.prepare.saveAutomation({
+      rules: RULES.map((r) => ({
+        ...r,
+        at: at[r.button] ?? r.at,
+        mode: at[r.button] ? 'ask' : 'off',
+      })),
+    })
     return { ...made, db, settings, close }
   } catch (e) {
     close()
@@ -147,7 +163,17 @@ async function makeDemo(log: Log, images: Images) {
 }
 
 export async function startApp(
-  options: Pick<Options, 'uiDir' | 'port' | 'version' | 'devOrigin' | 'updater' | 'openTunnel'> & {
+  options: Pick<
+    Options,
+    | 'uiDir'
+    | 'port'
+    | 'version'
+    | 'devOrigin'
+    | 'updater'
+    | 'openTunnel'
+    | 'telegramUrl'
+    | 'autoStart'
+  > & {
     db: Db
     settings: Settings
     log?: Log
@@ -252,6 +278,8 @@ export async function startApp(
   return {
     url: server.url,
     onAir,
+    /** 사람이 봐야 할 물음과 위험의 수 */
+    popups: () => server.popups(),
     /** 지금 새 버전을 받으면 안 되는 이유 */
     busy: () =>
       demo ? '연습 모드를 끝낸 뒤에 받아 주세요.' : onAir() ? '방송이 끝난 뒤에 받아 주세요.' : '',

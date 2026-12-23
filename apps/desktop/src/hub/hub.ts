@@ -40,6 +40,12 @@ export class Hub {
   views = (): ModuleView[] =>
     [...this.#modules.values()].map((m) => ({ info: m.info, status: m.status() }))
 
+  action = (module: string, action: string) =>
+    this.#modules
+      .get(module)
+      ?.status()
+      .actions.find((a) => a.id === action)
+
   async run(
     id: string,
     actionId: string,
@@ -48,7 +54,7 @@ export class Hub {
     confirmed: Confirmed = false,
   ): Promise<ActionResult> {
     const module = this.#modules.get(id)
-    const action = module?.status().actions.find((a) => a.id === actionId)
+    const action = this.action(id, actionId)
     if (!module || !action) return no('지금은 할 수 없는 동작입니다.')
     const refuse = (text: string) => {
       // 사람이 보고 있지 않을 때 막힌 것은 나중에 알 수 있게 남긴다

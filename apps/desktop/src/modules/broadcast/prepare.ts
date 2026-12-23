@@ -763,6 +763,8 @@ export function createPrepare(o: Options) {
     },
 
     service: runs.service,
+    automation: runs.automation,
+    saveAutomation: runs.saveAutomation,
     saveService(raw: unknown) {
       const changed = runs.saveService(raw)
       change()

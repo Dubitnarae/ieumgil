@@ -202,7 +202,8 @@ function check(raw: unknown, id: string): ServiceSettings {
 
 export type Runs = ReturnType<typeof openRuns>
 
-type Kept = { settings: ServiceSettings }
+/** automation: 이 예배의 시간표와 버튼 묶음. automation.ts 가 검사하고 쓴다 */
+type Kept = { settings: ServiceSettings; automation?: unknown }
 
 export function openRuns(db: Db, now: () => number) {
   const saved = JSON.parse(db.getService(SUNDAY2.id) ?? '{}') as Partial<Kept>
@@ -245,6 +246,9 @@ export function openRuns(db: Db, now: () => number) {
       if (changed.length) keep({ settings: next })
       return changed.map((k) => NAMES[k])
     },
+
+    automation: () => kept.automation,
+    saveAutomation: (automation: unknown) => keep({ automation }),
 
     all: () => [...runs.values()],
     /** 그날의 마지막 회차 */

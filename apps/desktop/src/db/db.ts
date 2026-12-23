@@ -28,6 +28,20 @@ export type ShotRow = {
   used: number
 }
 
+/** 시간표 한 줄이 그날 어떻게 됐는지 */
+export type RuleRow = {
+  /** 예배 날과 예배 종류 */
+  run: string
+  rule: string
+  result: string
+  at: number
+  /** 그때 시간표에 적혀 있던 시각 */
+  due: string
+  /** 미룬 것이면 다시 물을 때 */
+  until: number
+  text: string
+}
+
 export function openDb(path: string) {
   const sql = new DatabaseSync(path)
   sql.exec(`
@@ -50,6 +64,10 @@ export function openDb(path: string) {
       file TEXT NOT NULL, subtitle INTEGER, small BLOB NOT NULL, used INTEGER NOT NULL DEFAULT 0
     ) STRICT;
     CREATE INDEX IF NOT EXISTS shots_day ON shots (day);
+    CREATE TABLE IF NOT EXISTS rule_runs (
+      run TEXT NOT NULL, rule TEXT NOT NULL, result TEXT NOT NULL, at INTEGER NOT NULL,
+      due TEXT NOT NULL, until INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY (run, rule)
+    ) STRICT;
   `)
   const get = sql.prepare('SELECT value FROM settings WHERE key = ?')
   const put = sql.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)')
@@ -74,6 +92,10 @@ export function openDb(path: string) {
   const oldShots = sql.prepare('SELECT id, file FROM shots WHERE at < ? AND used = 0')
   const useShot = sql.prepare('UPDATE shots SET used = 1 WHERE id = ?')
   const removeShot = sql.prepare('DELETE FROM shots WHERE id = ?')
+  const ruleRuns = sql.prepare('SELECT * FROM rule_runs WHERE run = ?')
+  const putRuleRun = sql.prepare(
+    'INSERT OR REPLACE INTO rule_runs (run, rule, result, at, due, until, text) VALUES (?, ?, ?, ?, ?, ?, ?)',
+  )
   return {
     sql,
     getSetting: (key: string) => get.get(key)?.value as string | undefined,
@@ -100,6 +122,9 @@ export function openDb(path: string) {
     oldShots: (before: number) => oldShots.all(before) as unknown as Pick<ShotRow, 'id' | 'file'>[],
     useShot: (id: number) => void useShot.run(id),
     removeShot: (id: number) => void removeShot.run(id),
+    ruleRuns: (run: string) => ruleRuns.all(run) as unknown as RuleRow[],
+    putRuleRun: (r: RuleRow) =>
+      void putRuleRun.run(r.run, r.rule, r.result, r.at, r.due, r.until, r.text),
     close: () => sql.close(),
   }
 }

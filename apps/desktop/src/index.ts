@@ -117,6 +117,14 @@ else {
           shotFolder: fake ? join(app.getPath('userData'), 'shots') : pictures(),
           images,
           segment: segmentWith(join(import.meta.dirname, 'cutter.js')),
+          // 가상으로 시험할 때 진짜 텔레그램으로 나가지 않게 한다
+          telegramUrl: fake && (process.env.IEUMGIL_FAKE_TELEGRAM ?? 'http://127.0.0.1:4490'),
+          autoStart: app.isPackaged
+            ? {
+                get: () => app.getLoginItemSettings().openAtLogin,
+                set: (on) => app.setLoginItemSettings({ openAtLogin: on }),
+              }
+            : undefined,
           uiDir: join(import.meta.dirname, '../renderer'),
           port: PORT,
           version: app.getVersion(),

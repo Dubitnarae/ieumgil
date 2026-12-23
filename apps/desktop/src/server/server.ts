@@ -17,17 +17,22 @@ import {
   type ServerMessage,
 } from '../../../../packages/shared/api.ts'
 import type { Module } from '../../../../packages/shared/module.ts'
+import { createAutomation } from '../automation/automation.ts'
+import { isButton } from '../automation/buttons.ts'
 import type { Db } from '../db/db.ts'
 import { Hub } from '../hub/hub.ts'
 import { overall } from '../hub/overall.ts'
 import { NO_LOG, scrub, type Log } from '../log.ts'
 import type { BroadcastModule } from '../modules/broadcast/broadcast.ts'
 import type { Done } from '../modules/broadcast/youtube.ts'
+import { createNotify } from '../notify/notify.ts'
+import { createTelegram } from '../notify/telegram.ts'
 import type { Settings } from '../settings.ts'
 import type { Updater } from '../updater.ts'
 import { cleanParams, createSupport, type Guest, type OpenTunnel } from './support.ts'
 
 const FLUSH_MS = 100 // 바뀐 상태를 모아서 보내는 간격
+const TICK_MS = 1000 // 시간표와 경고를 보는 간격
 const JOURNAL_MAX = 500
 /** 원격 지원 링크로 붙어 열쇠를 내지 않는 화면을 두는 시간. 자리가 정해져 있어 진짜 지원이 못 들어온다 */
 const ENTER_MS = 10_000
@@ -44,6 +49,7 @@ const TYPES: Record<string, string> = {
 }
 
 const ADMIN_ONLY = '설정은 관리자만 바꿀 수 있습니다.'
+const VIEW_ONLY = '보기만 할 수 있는 역할입니다.'
 
 /** 원격 지원으로 들어온 개발자가 부를 수 있는 기능. 여기 없는 것은 모두 막는다 */
 export const SUPPORT_CAN: ReadonlySet<string> = new Set<keyof Api>([
@@ -73,6 +79,12 @@ export type Options = {
   updater?: Updater
   /** 원격 지원 때 인터넷 주소를 얻는 법. 없으면 원격 지원을 쓸 수 없다 */
   openTunnel?: OpenTunnel
+  /** 가상 텔레그램의 주소. 없으면 진짜 텔레그램 */
+  telegramUrl?: string
+  /** PC 를 켤 때 함께 켜기. 설치한 앱에만 있다 */
+  autoStart?: { get: () => boolean; set: (on: boolean) => void }
+  /** 시험용: 경고와 텔레그램이 보는 시계 */
+  now?: () => number
 }
 
 const parsed = (text: string): unknown => {
@@ -92,6 +104,7 @@ export function uiFile(uiDir: string, address: string, { join, sep } = nodePath)
 
 export async function startServer(o: Options) {
   const { db, log = NO_LOG, uiDir, version = '', devOrigin, settings, demo = false, updater } = o
+  const { now = Date.now, autoStart } = o
   const peers = new Set<Peer>()
   /** 원격 지원 화면으로 가는 것은 모두 여기서 가린다 */
   const send = ({ ws, guest }: Peer, msg: ServerMessage) => {
@@ -125,6 +138,10 @@ export async function startServer(o: Options) {
   function adminOnly(me: Me) {
     if (me.role !== 'admin') throw new Error(ADMIN_ONLY)
   }
+  function pcAdmin(me: Me, what: string) {
+    adminOnly(me)
+    if (!me.local) throw new Error(`${what} 방송실 PC에서만 바꿀 수 있습니다.`)
+  }
   function onAir() {
     if (!o.broadcast) throw new Error('방송 모듈이 없습니다.')
     return o.broadcast
@@ -156,12 +173,66 @@ export async function startServer(o: Options) {
   const service = () => o.broadcast?.prepare.runKey() ?? ''
   const hub = new Hub({ journal, onChange: () => void (changed = true), service })
   for (const m of o.modules) hub.add(m)
+  const telegram = createTelegram({
+    settings,
+    log,
+    now,
+    url: o.telegramUrl,
+    failed: (problem) => addNote('이음길', `텔레그램: ${problem}`, service(), 'automation'),
+  })
+  /** 늦게 닿아도 언제 일인지 알게 시각을 적는다 */
+  const tell = (text: string) => {
+    const at = new Date(now()).toLocaleTimeString('sv', { timeZone: 'Asia/Seoul' })
+    telegram.send(`[이음길 ${at.slice(0, 5)}] ${text}`)
+  }
+  const notify = createNotify({ hub, journal, service, now, send: tell })
+  const automation =
+    o.broadcast &&
+    createAutomation({
+      hub,
+      db,
+      broadcast: o.broadcast,
+      log,
+      journal,
+      tell: (t) => tell(`🟡 ${t}`),
+    })
+  if (automation) hub.add(automation.module)
+  o.broadcast?.onMoment((what) => {
+    const made = o.broadcast!.prepare.today().broadcast
+    tell(
+      what === 'on'
+        ? `▶️ 방송이 나가기 시작했습니다.${made ? ` ${made.title}\n${made.url}` : ''}`
+        : '⏹️ 방송을 마쳤습니다.',
+    )
+  })
+  function timetable() {
+    if (!automation) throw new Error('방송 모듈이 없습니다.')
+    return automation
+  }
+  /** 하나가 잘못돼도 다른 것은 계속 돈다 */
+  function tick() {
+    for (const job of [() => automation?.tick(), () => notify.tick(), () => void telegram.pump()])
+      try {
+        job()
+      } catch (e) {
+        log.add('tick-fail', { error: scrub((e as Error).message) })
+      }
+  }
   const deaf = updater?.onChange(() => void (changed = true))
 
   const board = (): Board => {
     const modules = hub.views()
     const newVersion = updater?.state()?.version ?? ''
-    return { at: Date.now(), version, demo, newVersion, overall: overall(modules), modules }
+    return {
+      at: Date.now(),
+      version,
+      demo,
+      newVersion,
+      overall: overall(modules),
+      modules,
+      alerts: notify.alerts(),
+      prompts: automation?.prompts() ?? [],
+    }
   }
 
   const files = async (req: IncomingMessage, res: ServerResponse) => {
@@ -234,6 +305,55 @@ export async function startServer(o: Options) {
         { name: me.name, role: me.role, how: 'button' },
         seenText(confirmed),
       ),
+    press(me, button, params, confirmed) {
+      if (!isButton(button)) throw new Error('모르는 버튼입니다.')
+      const by = { name: me.name, role: me.role, how: 'button' } as const
+      return timetable().press(button, cleanParams(params), by, seenText(confirmed))
+    },
+    automation: () => timetable().view(),
+    saveAutomation(me, input) {
+      adminOnly(me)
+      const names = timetable().save(input)
+      if (names.length) noteSetting(me, `시간표 ${names.join(', ')}을(를) 바꿨습니다`)
+      return timetable().view()
+    },
+    answerPrompt(me, id, what, params, confirmed) {
+      if (me.role === 'viewer') throw new Error(VIEW_ONLY)
+      return timetable().answer(me, id, what, cleanParams(params), seenText(confirmed))
+    },
+    hushAlert(me, module, id) {
+      if (me.role === 'viewer') throw new Error(VIEW_ONLY)
+      const text = notify.hush(String(module), String(id))
+      if (text === undefined) return
+      changed = true
+      addNote(
+        me.name,
+        `[괜찮음]을 눌러 30분 동안 띄우지 않습니다: ${text}`,
+        service(),
+        String(module),
+      )
+    },
+    telegram: () => telegram.view(),
+    saveTelegram(me, token, chat) {
+      pcAdmin(me, '텔레그램은')
+      if (demo) throw new Error('연습 모드에서는 텔레그램을 바꿀 수 없습니다.')
+      telegram.save(token, chat)
+      noteSetting(me, telegram.view().set ? '텔레그램을 넣었습니다' : '텔레그램을 지웠습니다')
+      return telegram.view()
+    },
+    async testTelegram(me) {
+      pcAdmin(me, '텔레그램은')
+      await telegram.test('[이음길] 시험 메시지입니다. 이 글이 보이면 알림을 받을 수 있습니다.')
+      return '시험 메시지를 보냈습니다. 텔레그램을 확인해 주세요.'
+    },
+    autoStart: () => autoStart?.get() ?? null,
+    setAutoStart(me, on) {
+      pcAdmin(me, '함께 켜기는')
+      if (!autoStart) throw new Error('설치한 이음길에서만 쓸 수 있습니다.')
+      autoStart.set(on === true)
+      noteSetting(me, `PC를 켤 때 이음길도 함께 켜기를 ${on === true ? '켰습니다' : '껐습니다'}`)
+      return autoStart.get()
+    },
     journal: (_me, limit) => db.journal(Math.min(Math.max(Number(limit) || 50, 1), JOURNAL_MAX)),
     logError: (me, text) => log.add('ui-error', { who: me.name, error: scrub(text) }),
     settings: () => settings.view(),
@@ -302,7 +422,7 @@ export async function startServer(o: Options) {
     today: () => onAir().prepare.today(),
     checks: () => onAir().air.checks(),
     recheck(me) {
-      if (me.role === 'viewer') throw new Error('보기만 할 수 있는 역할입니다.')
+      if (me.role === 'viewer') throw new Error(VIEW_ONLY)
       return onAir().air.recheck()
     },
     setDemo(me, on) {
@@ -319,17 +439,17 @@ export async function startServer(o: Options) {
       small === true ? onAir().shots.small(id) : onAir().shots.big(id),
     cutState: () => onAir().cutout.view(),
     loadCutter(me, model) {
-      if (me.role === 'viewer') throw new Error('보기만 할 수 있는 역할입니다.')
+      if (me.role === 'viewer') throw new Error(VIEW_ONLY)
       return onAir().cutout.load(model)
     },
     cutOut(me, shot, box, model) {
-      if (me.role === 'viewer') throw new Error('보기만 할 수 있는 역할입니다.')
+      if (me.role === 'viewer') throw new Error(VIEW_ONLY)
       return onAir().cutPerson(shot, box, model)
     },
     lastPerson: () => onAir().lastPerson(),
     thumbnail: (me) => (me.support?.names === false ? null : onAir().prepare.picture()),
     setThumbnail(me, image, shot) {
-      if (me.role === 'viewer') throw new Error('보기만 할 수 있는 역할입니다.')
+      if (me.role === 'viewer') throw new Error(VIEW_ONLY)
       const { prepare } = onAir()
       const { uploaded } = prepare.today()
       const done = image === '' ? '뺐습니다' : '넣었습니다'
@@ -346,11 +466,11 @@ export async function startServer(o: Options) {
       return support.start(String(problem ?? ''), names === true, me.name)
     },
     stopSupport(me) {
-      if (me.role === 'viewer') throw new Error('보기만 할 수 있는 역할입니다.')
+      if (me.role === 'viewer') throw new Error(VIEW_ONLY)
       support.stop('현장에서 끝냄', false, me.name)
     },
     answerSupport(me, id, yes, confirmed) {
-      if (me.role === 'viewer') throw new Error('보기만 할 수 있는 역할입니다.')
+      if (me.role === 'viewer') throw new Error(VIEW_ONLY)
       return support.answer(me, id, yes === true, seenText(confirmed))
     },
     enter: () => true,
@@ -429,14 +549,21 @@ export async function startServer(o: Options) {
     changed = false
     broadcast({ t: 'board', board: board() })
   }, FLUSH_MS)
+  const ticking = setInterval(tick, TICK_MS)
 
   return {
     url,
     hub,
     /** 시험용: 휴대폰처럼 다른 사람으로 불러 볼 때 */
     api,
+    /** 시험용: 시계를 돌린 뒤에 1초마다 하는 일을 바로 한다 */
+    tick,
+    /** 사람이 봐야 할 물음과 위험의 수. 이음길 창이 가려져 있으면 작은 창을 띄운다 */
+    popups: () =>
+      (automation?.prompts().length ?? 0) + notify.alerts().filter((a) => a.level === 'bad').length,
     close() {
       clearInterval(flush)
+      clearInterval(ticking)
       deaf?.()
       support.stop('이음길을 끄거나 연습 모드를 바꿈', true)
       hub.close()
