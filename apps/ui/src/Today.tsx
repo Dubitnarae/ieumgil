@@ -1,16 +1,20 @@
 // 방송 화면의 「오늘 방송」 칸: 설교 제목을 적어 방송을 준비하고, 어디까지 됐는지 보고, 썸네일 그림을 넣는다.
+// 시작하기 전에는 점검한 것을, 끝난 뒤에는 할 일을 보인다.
 // 유튜브에 쓰는 일은 모두 방송 모듈의 동작(Hub.run)이고, 여기서는 값을 모아 보내고 결과를 보이기만 한다.
 import { useEffect, useRef, useState } from 'react'
 import {
+  CHECKS,
   PRIVACIES,
   RUN_STATES,
   STEPS,
+  type Check,
+  type ChecksView,
   type Privacy,
   type RunView,
 } from '../../../packages/shared/api.ts'
 import type { ActionInfo } from '../../../packages/shared/module.ts'
 import { makeTitle, TITLE_MAX, titleProblem } from '../../../packages/shared/title.ts'
-import { Actions, usePoll } from './parts.tsx'
+import { Actions, clock, usePoll } from './parts.tsx'
 import { api, run as start, toast, useStore } from './store.ts'
 
 const LOAD_MS = 1000
@@ -21,6 +25,7 @@ const STEP_STATES: Record<RunView['steps'][number]['state'], string> = {
   doing: '하는 중',
   left: '남음',
 }
+const CHECK_STATES: Record<Check['state'], string> = { ok: '됨', warn: '주의', bad: '안 됨' }
 const WIDTH = 1920
 const HEIGHT = 1080
 /** 서버는 한 번에 1 MB 까지만 받고, 넘으면 연결이 끊긴다 */
@@ -62,7 +67,14 @@ async function shrink(file: Blob) {
   throw new Error('그림이 너무 큽니다. 더 작은 그림을 골라 주세요.')
 }
 
-export function Today({ module, actions }: { module: string; actions: ActionInfo[] }) {
+type Props = {
+  module: string
+  actions: ActionInfo[]
+  /** 늘어나면 설교 제목 칸으로 간다 */
+  fill: number
+}
+
+export function Today(props: Props) {
   const [run, setRun] = useState<RunView | null>(null)
   // 연결이 끊긴 것은 화면 맨 위에 보이므로 여기서는 마지막에 읽은 것을 둔다
   const load = () => api.today().then(setRun, () => {})
@@ -72,7 +84,7 @@ export function Today({ module, actions }: { module: string; actions: ActionInfo
       <h2>오늘 방송</h2>
       {/* 회차가 바뀌면(자정) 적던 글을 버리고 새 회차로 시작한다 */}
       {run ? (
-        <Run key={run.key} run={run} load={load} module={module} actions={actions} />
+        <Run key={run.key} run={run} load={load} {...props} />
       ) : (
         <p className="empty">방송 정보를 읽는 중입니다.</p>
       )}
@@ -80,13 +92,12 @@ export function Today({ module, actions }: { module: string; actions: ActionInfo
   )
 }
 
-function Run(p: {
-  run: RunView
-  load: () => Promise<void>
-  module: string
-  actions: ActionInfo[]
-}) {
-  const { run, load, module, actions } = p
+function Run(p: Props & { run: RunView; load: () => Promise<void> }) {
+  const { run, load, module, actions, fill } = p
+  const first = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (fill) first.current?.focus()
+  }, [fill])
   /** 적는 중인 글. 1초마다 새로 읽는 값으로 덮지 않는다 */
   const [draft, setDraft] = useState<{ sermon?: string; passage?: string }>({})
   const admin = useStore((s) => s.me?.role === 'admin')
@@ -104,6 +115,7 @@ function Run(p: {
         </b>{' '}
         {run.service} · <b className={`run-${run.state}`}>{RUN_STATES[run.state]}</b>
       </p>
+      {run.state === 'done' ? <After run={run} /> : run.state !== 'live' && <Checks />}
       <div className="today">
         <form
           className="form"
@@ -118,6 +130,7 @@ function Run(p: {
           <label>
             <span>설교 제목</span>
             <input
+              ref={first}
               required
               value={sermon}
               onChange={(e) => setDraft({ ...draft, sermon: e.target.value })}
@@ -139,7 +152,7 @@ function Run(p: {
           </div>
           <div className="action">
             <button className="primary" disabled={!!blocked || !!problem}>
-              {run.state === 'planned' ? '방송 준비' : '다시 준비'}
+              {run.state === 'planned' || run.state === 'done' ? '방송 준비' : '다시 준비'}
             </button>
             {blocked && <small>{blocked}</small>}
           </div>
@@ -161,6 +174,57 @@ function Run(p: {
       {/* 유튜브에서 지우는 일이라 봉사자에게는 보이지 않는다 */}
       {admin && <Actions module={module} list={only('cleanup')} />}
     </>
+  )
+}
+
+/** 시작 전 점검. 본체가 저절로 다시 보고, 여기서는 마지막 결과를 보인다 */
+function Checks() {
+  const [view, setView] = useState<ChecksView | null>(null)
+  usePoll(() => void api.checks().then(setView, () => {}), LOAD_MS)
+  if (!view?.at) return null
+  const wrong = view.list.filter((c) => c.state !== 'ok')
+  const again = () => void api.recheck().then(setView, (e: Error) => toast(e.message))
+  return (
+    // 걸린 것이 있으면 펼쳐서, 없으면 한 줄로 보인다
+    <details className="checks" key={String(!!wrong.length)} open={!!wrong.length}>
+      <summary>
+        시작 전 점검 · {wrong.length ? `살펴볼 것 ${wrong.length}개` : '모두 됨'}{' '}
+        <small>{clock(view.at)}에 봄</small>
+      </summary>
+      <ul className="steps">
+        {view.list.map((c) => (
+          <li key={c.id} className={`c-${c.state}`}>
+            <span>{CHECKS[c.id]}</span>
+            <b>{CHECK_STATES[c.state]}</b>
+            <small>{c.text}</small>
+          </li>
+        ))}
+      </ul>
+      <button type="button" disabled={view.busy} onClick={again}>
+        {view.busy ? '점검하는 중' : '다시 점검'}
+      </button>
+    </details>
+  )
+}
+
+/** 예배 후 할 일 */
+function After({ run }: { run: RunView }) {
+  const minutes = Math.round((run.endedAt - run.startedAt) / 60_000)
+  return (
+    <div className="preview">
+      <p>
+        <b>방송을 마쳤습니다.</b> {clock(run.startedAt).slice(0, 5)}–
+        {clock(run.endedAt).slice(0, 5)} ({minutes}분) · 가장 많을 때 {run.peak}명
+      </p>
+      {run.broadcast && (
+        <>
+          <p>남은 일: 썸네일을 고르고, 스튜디오에서 부제와 설명을 넣어 주세요.</p>
+          <a href={run.broadcast.edit} target="_blank" rel="noreferrer">
+            스튜디오에서 이 영상 열기
+          </a>
+        </>
+      )}
+    </div>
   )
 }
 

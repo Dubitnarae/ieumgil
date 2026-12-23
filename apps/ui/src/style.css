@@ -172,6 +172,42 @@ small {
   font-weight: 400;
 }
 
+/* 예배 버튼 줄. 이름이 바뀌어도(방송 시작 ↔ 방송 다시 잇기) 칸의 크기와 자리는 그대로다 */
+.flow-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+}
+.flow button {
+  min-height: 60px;
+  padding: 0 8px;
+  border-radius: 12px;
+  font-size: 17px;
+  font-weight: 650;
+}
+/* 방송 종료는 옆 버튼을 누르다 눌리지 않게 떨어뜨린다 */
+.flow .last {
+  margin-left: 24px;
+}
+.flow [aria-disabled='true'] {
+  color: #7d7d7d;
+}
+.flow [aria-current='step'] {
+  background: var(--accent);
+  border-color: #9cc9fa;
+  box-shadow: 0 0 0 2px #9cc9fa;
+  color: #fff;
+}
+/* 누를 차례인데 막혀 있으면 자리는 알리되 누르라고는 하지 않는다 */
+.flow [aria-current='step'][aria-disabled='true'] {
+  background: var(--surface2);
+  color: var(--text2);
+}
+.flow p {
+  margin-top: 8px;
+  color: var(--text2);
+}
+
 /* 프로그램·장비 타일 */
 .tiles {
   display: grid;
@@ -398,6 +434,35 @@ small {
 .s-doing b {
   color: #6cb0f5;
 }
+.checks {
+  display: grid;
+  padding: 10px 12px;
+  background: var(--surface2);
+  border-radius: 8px;
+}
+.checks summary {
+  min-height: 28px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.checks .steps li {
+  border-color: var(--line);
+}
+.checks button {
+  margin-top: 10px;
+}
+.c-ok b {
+  color: #4fd163;
+}
+.c-warn b {
+  color: var(--warn);
+}
+.c-bad b {
+  color: #ff8a8a;
+}
+a {
+  color: #6cb0f5;
+}
 .s-left,
 .s-skipped b {
   color: var(--text2);
@@ -580,8 +645,13 @@ footer {
   .hero h1 {
     font-size: 21px;
   }
-  .tiles {
+  .tiles,
+  .flow-row {
     grid-template-columns: 1fr 1fr;
+  }
+  .flow .last {
+    grid-column: 1 / -1;
+    margin: 10px 0 0;
   }
   .journal li {
     grid-template-columns: 72px 1fr;

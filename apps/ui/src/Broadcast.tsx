@@ -1,15 +1,16 @@
 // 방송 전용 화면: 지금 장면을 크게, 송출 상태와 시간, 작은 화면 미리보기, 빠진 프레임과 소리 막대. 아래에 「오늘 방송」 칸
 import { useState } from 'react'
 import type { ModuleView } from '../../../packages/shared/api.ts'
+import { FLOW } from './Flow.tsx'
 import { Actions, Alerts, Metrics, usePoll } from './parts.tsx'
 import { api } from './store.ts'
 import { Today } from './Today.tsx'
 
 const SHOT_MS = 5000
-/** 위의 큰 칸과 「오늘 방송」 칸에 보이므로 숫자 칸과 버튼 줄에서는 뺀다 */
-const ELSEWHERE = new Set(['scene', 'time', 'prepare', 'thumbnail', 'cleanup'])
+/** 위의 큰 칸, 예배 버튼 줄, 「오늘 방송」 칸에 보이므로 숫자 칸과 버튼 줄에서는 뺀다 */
+const ELSEWHERE = new Set(['scene', 'time', ...FLOW, 'thumbnail', 'cleanup'])
 
-export function Broadcast({ m }: { m: ModuleView }) {
+export function Broadcast({ m, fill }: { m: ModuleView; fill: number }) {
   const { status, info } = m
   const [shot, setShot] = useState<string | null>(null)
   // 상태판에 넣기엔 그림이 커서 이 화면이 보이는 동안만 받는다
@@ -34,10 +35,17 @@ export function Broadcast({ m }: { m: ModuleView }) {
             <div className="shot empty">미리보기 없음</div>
           )}
         </div>
-        <Metrics list={status.metrics.filter((x) => !ELSEWHERE.has(x.id))} />
+        <Metrics
+          list={status.metrics.filter(
+            // 왼쪽과 오른쪽이 따로 보이면 둘 가운데 큰 쪽은 되풀이다
+            (x) =>
+              !ELSEWHERE.has(x.id) &&
+              !(x.id === 'sound' && status.metrics.some((y) => y.id === 'sound0')),
+          )}
+        />
         <Actions module={info.id} list={status.actions.filter((a) => !ELSEWHERE.has(a.id))} />
       </section>
-      <Today module={info.id} actions={status.actions} />
+      <Today module={info.id} actions={status.actions} fill={fill} />
     </>
   )
 }

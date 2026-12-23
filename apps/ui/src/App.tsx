@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { JournalItem, ModuleView, Overall } from '../../../packages/shared/api.ts'
 import { HOWS, type Level } from '../../../packages/shared/module.ts'
 import { Broadcast } from './Broadcast.tsx'
+import { Flow } from './Flow.tsx'
 import { Actions, Alerts, Bar, clock, Metrics } from './parts.tsx'
 import { Settings } from './Settings.tsx'
 import { useStore } from './store.ts'
@@ -119,14 +120,24 @@ function Ask() {
   const question = useStore((s) => s.ask)
   if (!question) return null
   return (
-    <div className="modal" role="dialog" aria-modal="true" aria-label="확인">
+    <div
+      className="modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label="확인"
+      onKeyDown={(e) => e.key === 'Escape' && question.answer(false)}
+    >
       <div className="dialog">
         <p>{question.text}</p>
         <div className="actions">
-          <button className="primary" autoFocus onClick={() => question.answer(true)}>
+          {/* 앞의 버튼을 두 번 누른 것의 두 번째는 확인으로 받지 않는다 */}
+          <button className="primary" onClick={(e) => e.detail < 2 && question.answer(true)}>
             실행
           </button>
-          <button onClick={() => question.answer(false)}>취소</button>
+          {/* 엔터를 두 번 눌러 방송이 끝나지 않게 처음에는 취소에 둔다 */}
+          <button autoFocus onClick={() => question.answer(false)}>
+            취소
+          </button>
         </div>
       </div>
     </div>
@@ -138,7 +149,13 @@ export function App() {
   const online = useStore((s) => s.online)
   const journal = useStore((s) => s.journal)
   const toast = useStore((s) => s.toast)
-  const [tab, setTab] = useState('pc')
+  const [tab, setTab] = useState('broadcast')
+  /** 줄에서 [방송 준비]를 누른 횟수. 늘어나면 설교 제목 칸으로 간다 */
+  const [fill, setFill] = useState(0)
+  const go = (to: string) => {
+    setFill(0)
+    setTab(to)
+  }
   const modules = board?.modules ?? []
   const picked = modules.find((m) => m.info.id === tab)
   return (
@@ -156,29 +173,31 @@ export function App() {
       {board && (
         <main>
           <Hero overall={board.overall} modules={modules} />
+          <Flow
+            modules={modules}
+            fill={() => {
+              setFill(fill + 1)
+              setTab('broadcast')
+            }}
+          />
           <nav className="tiles" aria-label="프로그램과 장비">
             {modules.map((m) => (
-              <Tile
-                key={m.info.id}
-                m={m}
-                open={m.info.id === tab}
-                onOpen={() => setTab(m.info.id)}
-              />
+              <Tile key={m.info.id} m={m} open={m.info.id === tab} onOpen={() => go(m.info.id)} />
             ))}
           </nav>
           <div className="tabs">
-            <button aria-pressed={!!picked} onClick={() => setTab(picked?.info.id ?? 'pc')}>
+            <button aria-pressed={!!picked} onClick={() => go(picked?.info.id ?? 'broadcast')}>
               자세히
             </button>
-            <button aria-pressed={tab === JOURNAL} onClick={() => setTab(JOURNAL)}>
+            <button aria-pressed={tab === JOURNAL} onClick={() => go(JOURNAL)}>
               기록
             </button>
-            <button aria-pressed={tab === SETTINGS} onClick={() => setTab(SETTINGS)}>
+            <button aria-pressed={tab === SETTINGS} onClick={() => go(SETTINGS)}>
               설정
             </button>
           </div>
           {/* 전용 화면이 필요한 모듈만 따로 두고, 나머지는 공통 화면으로 본다 */}
-          {picked?.info.id === 'broadcast' && <Broadcast m={picked} />}
+          {picked?.info.id === 'broadcast' && <Broadcast m={picked} fill={fill} />}
           {picked && picked.info.id !== 'broadcast' && <ModulePanel m={picked} />}
           {tab === SETTINGS && <Settings />}
           {tab === JOURNAL && (
