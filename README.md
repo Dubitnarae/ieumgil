@@ -7,6 +7,7 @@
 - 세부 계획: [docs/PLAN.md](docs/PLAN.md)
 - 다른 프로그램을 잇는 규격: [docs/MODULES.md](docs/MODULES.md)
 - 처음 한 번 하는 설정: [docs/SETUP.md](docs/SETUP.md)
+- 원격 지원: [docs/SUPPORT.md](docs/SUPPORT.md)
 - Claude Code 작업 규칙: [CLAUDE.md](CLAUDE.md)
 - 개발: `npm install` 후 `npm run dev`(앱), `npm run demo`(가상 장비로 연습), `npm run check`(검사와 테스트), `npm run dist`(설치 파일)
 - 개발자: KIM YEONGDO
