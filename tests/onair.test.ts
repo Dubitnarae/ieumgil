@@ -4,6 +4,7 @@
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import OBSWebSocket from 'obs-websocket-js/json'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { openDb, type Db } from '../apps/desktop/src/db/db.ts'
 import { Hub } from '../apps/desktop/src/hub/hub.ts'
@@ -867,4 +868,75 @@ test('준비를 고치는 사이에 다른 키로 송출이 시작되면 고쳤�
   })
   yt.scenario = 'normal'
   expect(made()[0].snippet.title).toBe(before)
+})
+
+test('토요일 밤 시험이 자정을 넘겨도, 예배 뒤에 켠 시험도 시작한 때부터 재서 켜 둔 것을 알린다', async () => {
+  await goTo('2026-12-26T20:00')
+  await ready({ privacy: 'private' })
+  expect(await press('start')).toMatchObject({ ok: true })
+  await goTo('2026-12-26T23:59')
+  expect(alert('too-long')).toBeDefined()
+  await goTo('2026-12-27T00:01')
+  expect(alert('too-long')).toBeDefined()
+  expect(next()).toEqual(['end'])
+  expect(await press('end')).toMatchObject({ ok: true })
+
+  await goTo('2026-12-27T15:00')
+  expect(await press('prepare', { sermon: '오후 시험' })).toMatchObject({ ok: true })
+  expect(await press('start')).toMatchObject({ ok: true })
+  await pass(MIN)
+  expect(alert('too-long')).toBeUndefined()
+  expect(next()).not.toContain('end')
+  await goTo('2026-12-27T17:30')
+  expect(alert('too-long')).toBeDefined()
+})
+
+test('유튜브와 이어지지 않아 어느 키인지 모르면, 사람이 시작하는 송출은 멈추지 않는다', async () => {
+  otherKey()
+  broadcast.youtube.disconnect()
+  obs.startMs = 500
+  const person = new OBSWebSocket()
+  await person.connect(obs.url, PW)
+  await person.call('StartStream')
+  await soon(() => expect(action('end').blocked).toBeFalsy())
+  expect(await press('end')).toMatchObject({
+    ok: false,
+    text: expect.stringContaining('확인하지 못해'),
+  })
+  expect(obs.streaming).toBe(true)
+  expect(count('StopStream')).toBe(0)
+  await person.disconnect()
+})
+
+test('다른 키로 송출하던 OBS 가 닫히면, 사람이 끝난 것으로 정해 준비를 이어 갈 수 있다', async () => {
+  otherKey()
+  obs.startStream()
+  await soon(() => expect(action('start').blocked).toContain('다른'))
+  expect(action('end').blocked).toBeTruthy()
+  await obs.kill()
+  await soon(() => expect(status().headline).toBe('OBS 연결 끊김'))
+  expect(broadcast.air.onAir()).toBe(true)
+  expect(action('end')).toMatchObject({ confirm: expect.stringContaining('끝난 것으로') })
+  expect(await press('end')).toMatchObject({ ok: true })
+  expect(broadcast.air.onAir()).toBe(false)
+  expect(action('end').blocked).toBeTruthy()
+  expect(count('StopStream')).toBe(0)
+})
+
+test('아침에 잘못 켜졌다가 다시 이어 예배까지 한 방송은 마친 것으로 본다', async () => {
+  await goTo('2026-12-27T09:00')
+  await ready()
+  obs.startStream()
+  await soon(() => expect(life()).toEqual(['live']))
+  await goTo('2026-12-27T10:00')
+  obs.stopStream()
+  await soon(() => expect(alert('stopped')).toBeDefined())
+  await goTo('2026-12-27T11:20')
+  expect(await press('start')).toMatchObject({ ok: true })
+  await pass(5000)
+  expect(await press('worship')).toMatchObject({ ok: true })
+  await goTo('2026-12-27T12:50')
+  expect(await press('end')).toMatchObject({ ok: true })
+  await pass(1000)
+  expect(next()).toEqual([])
 })

@@ -151,7 +151,18 @@ export function createOnAir(o: Options) {
   const over = (run: Run) =>
     run.state === 'done' &&
     run.endedAt >= clockOf(run, 'start') &&
-    run.startedAt >= clockOf(run, 'start') - OTHER_MS
+    // 일찍 켜졌어도 예배 무렵에 [예배 시작]을 누른 것은 그 예배를 한 것이다
+    Math.max(run.startedAt, run.mainAt) >= clockOf(run, 'start') - OTHER_MS
+  /** 방송이 끝날 때. 다른 날이나 예배 뒤에 켠 시험은 그 예배의 끝 시각이 맞지 않아 시작한 때부터 잰다 */
+  const overAt = (run: Run) => {
+    const end = clockOf(run, 'end')
+    return dayOf(run.startedAt) === run.day && run.startedAt < end
+      ? end
+      : run.startedAt + end - clockOf(run, 'start')
+  }
+  /** 이음길의 방송이 아닌 것이 나가다가 OBS 와 끊겨, 끝났는지 알 수 없는지 */
+  const lost = () =>
+    !starting && current().state !== 'live' && obs().link !== 'on' && obs().streaming
   const sameRun = (run: Run) => (seen?.id === run.broadcastId ? seen : undefined)
   /** 방금 읽은 유튜브 상태. 오래됐으면 모르는 것이다 */
   function fresh(run: Run) {
@@ -591,7 +602,8 @@ export function createOnAir(o: Options) {
     }
     return !!(await until(look, left))
   }
-  async function stopObs(): Promise<string> {
+  /** mine: 이음길이 시작시킨 송출이라 어느 키인지 몰라도 멈춘다 */
+  async function stopObs(mine: boolean): Promise<string> {
     // 멈추라고 하지 않으면, 끝냈다고 답한 뒤에 방송이 나간다
     if (!(await settled())) return ` OBS가 아직 송출을 시작하는 중입니다. ${STOP_BY_HAND}`
     // 다른 키인지 읽는 중이면 끝나기를 기다린다. 사람이 다른 키로 하는 방송을 멈추지 않게
@@ -603,6 +615,8 @@ export function createOnAir(o: Options) {
     }
     if (!sending())
       return obs().streaming ? ' OBS가 다른 키로 보내는 송출은 그대로 두었습니다.' : ''
+    if (ours === undefined && !mine && current().state !== 'live')
+      return ` OBS가 어느 키로 보내는지 확인하지 못해 그대로 두었습니다. ${STOP_BY_HAND}`
     try {
       await ask('StopStream')
     } catch (e) {
@@ -614,6 +628,12 @@ export function createOnAir(o: Options) {
     return stopped ? '' : ` OBS가 아직 송출을 멈추지 않았습니다. ${STOP_BY_HAND}`
   }
   async function end(): Promise<ActionResult> {
+    if (lost()) {
+      forget()
+      change()
+      return { ok: true, text: `송출이 끝난 것으로 보았습니다. ${STOP_BY_HAND}` }
+    }
+    const mine = !!starting
     ending = true
     change()
     try {
@@ -622,7 +642,7 @@ export function createOnAir(o: Options) {
       // 스스로 그만둔 것이다
       failed = undefined
       const { stops } = obs()
-      const note = await stopObs()
+      const note = await stopObs(mine)
       const was = obs().stops !== stops
       const run = current()
       if (closed) throw new Error(CLOSING)
@@ -757,13 +777,16 @@ export function createOnAir(o: Options) {
       blocked() {
         if (ending) return '방송을 끝내는 중입니다.'
         // 시작하는 중에도 누를 수 있다. 잘못 눌렀을 때 나가기 전에 그만두게
-        if (starting || current().state === 'live' || (obs().streaming && ours)) return ''
+        if (starting || current().state === 'live' || (obs().streaming && ours) || lost()) return ''
         if (!obs().streaming && obs().link === 'on' && connecting()) return ''
         return obs().streaming
           ? '이음길로 시작한 송출이 아닙니다. OBS에서 끝내 주세요.'
           : NOT_ON_AIR
       },
-      confirm: () => '방송을 끝냅니다. 유튜브 방송도 끝나서 다시 이어서 할 수 없습니다.',
+      confirm: () =>
+        lost()
+          ? 'OBS와 끊겨 송출이 끝났는지 알 수 없습니다. 끝난 것으로 봅니다.'
+          : '방송을 끝냅니다. 유튜브 방송도 끝나서 다시 이어서 할 수 없습니다.',
       run: () =>
         early(end(), replyMs, '방송을 끝내는 중입니다. 유튜브 마감까지 이어서 합니다.', (r) => {
           // 마감하지 못한 회차는 스스로 경고가 뜬다
@@ -784,7 +807,7 @@ export function createOnAir(o: Options) {
     const t = youtube.clock()
     if (ending || starting || prepare.preparing()) return ''
     if (run.state === 'live') {
-      const nearEnd = t >= clockOf(run, 'end') - LONG_MS
+      const nearEnd = t >= overAt(run) - LONG_MS
       if (run.endedAt || gone(run) || nearEnd) return 'end'
       if (!sending() && prepare.stale(run)) return 'end'
       if (obs().link !== 'on') return ''
@@ -851,12 +874,7 @@ export function createOnAir(o: Options) {
       'bad',
       `${short(run.day)} ${start} 예배로 준비한 방송이 벌써 나가고 있습니다. 다른 예배를 보내려던 것이면 [방송 종료]를 누르고, 설정 → 유튜브에서 [원래 키로 되돌리기]를 누른 뒤 보내 주세요.`,
     )
-    // 다른 날에 하는 시험은 그 예배의 끝 시각이 오지 않으므로 시작한 때부터 잰다
-    const long = clockOf(run, 'end') - clockOf(run, 'start')
-    const overAt = isDay(run)
-      ? clockOf(run, 'end')
-      : Math.min(clockOf(run, 'end'), run.startedAt + long)
-    after('too-long', live && air && clock >= overAt + LONG_MS, 0, 'warn', TEXT.tooLong)
+    after('too-long', live && air && clock >= overAt(run) + LONG_MS, 0, 'warn', TEXT.tooLong)
     const login = youtube.view().state
     after('yt-login', login === 'expired' || login === 'other', 0, 'bad', youtube.trouble())
     after('private', priv(run) && (live || (startable(run) && isDay(run))), 0, 'warn', TEXT.private)
