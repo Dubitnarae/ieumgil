@@ -649,6 +649,13 @@ test('시간표가 할 수 있는 것과 사람만 하는 것이 나뉘고, 보�
   obs.startStream()
   await soon(() => expect(broadcast.air.onAir()).toBe(true))
   await expect(api.youtubeDisconnect(admin)).rejects.toThrow('방송이 끝난 뒤에')
+  await expect(api.saveGoogleKey(admin, KEY)).rejects.toThrow('방송이 끝난 뒤에')
+  // 그 로그인을 이미 쓸 수 없으면 끊고 새로 시작하는 길을 막지 않는다
+  yt.scenario = 'logged-out'
+  yt.expireTokens()
+  await pass(15_000)
+  expect(broadcast.youtube.view().state).toBe('expired')
+  await expect(api.youtubeDisconnect(admin)).resolves.toBeTruthy()
   expect(() => api.recheck(me)).toThrow('보기만 할 수 있는 역할입니다.')
   expect(api.checks(me)).toMatchObject({ list: expect.any(Array) })
 })
@@ -843,4 +850,21 @@ test('PC 시계가 뒤로 맞춰져도 유튜브를 계속 읽는다', async () 
   await pass(-60 * MIN)
   await pass(15_000)
   expect(metric('viewers')).toMatchObject({ value: '77명' })
+})
+
+test('준비를 고치는 사이에 다른 키로 송출이 시작되면 고쳤다고 하지 않는다', async () => {
+  await ready()
+  otherKey()
+  const before = made()[0].snippet.title
+  yt.scenario = 'slow'
+  yt.slowMs = 100
+  const again = press('prepare', { sermon: '고친 설교' })
+  obs.startStream()
+  await soon(() => expect(broadcast.air.onAir()).toBe(true))
+  expect(await again).toMatchObject({
+    ok: false,
+    text: expect.stringContaining('고치지 않았습니다'),
+  })
+  yt.scenario = 'normal'
+  expect(made()[0].snippet.title).toBe(before)
 })

@@ -168,11 +168,11 @@ export function createPrepare(o: Options) {
     const live = runs.all().findLast((r) => r.state === 'live' && !foreign(r))
     if (live) return live
     const service = runs.service()
-    const day = runDay(youtube.clock(), service, (d) => {
-      const run = runs.get(d)
-      // 답을 못 받은 만들기도 방송이 생겼을 수 있다
-      return !!run && !foreign(run) && !!(run.broadcastId || run.attempt)
-    })
+    // 하나 더 만드는 중이면 마지막 회차에는 아직 방송이 없으므로 그날 것을 모두 본다.
+    // 답을 못 받은 만들기도 방송이 생겼을 수 있다
+    const day = runDay(youtube.clock(), service, (d) =>
+      runs.all().some((r) => r.day === d && !foreign(r) && !!(r.broadcastId || r.attempt)),
+    )
     return runs.get(day) ?? newRun(service.id, day)
   }
   function save(run: Run) {
@@ -389,9 +389,9 @@ export function createPrepare(o: Options) {
       if (!found) throw new YoutubeError('liveStreams.list', 404, 'liveStreamNotFound')
       if (!sameKey(found.key)) throw new Error(KEY_CHANGED)
       // PC 시계가 크게 틀렸으면 유튜브의 답을 하나 받은 지금에야 날짜를 바로 안다
-      if (!run.broadcastId && !run.attempt && current().day !== run.day) {
+      if (current().day !== run.day) {
         run.pressedAt = 0
-        throw new Error('PC 시계가 맞지 않아 날짜를 다시 확인했습니다. 한 번 더 눌러 주세요.')
+        throw new Error('예배 날짜를 다시 확인했습니다. 화면의 날짜를 보고 한 번 더 눌러 주세요.')
       }
       return done()
     },
@@ -425,8 +425,11 @@ export function createPrepare(o: Options) {
         }
       }
       if (j.mine) {
-        // 준비하는 사이에 사람이 OBS 에서 시작했다
-        if (streaming()) return skipped(STARTED)
+        // 준비하는 사이에 사람이 OBS 에서 시작했다. 어느 키인지 아직 모르므로 고치지 않고, 고쳤다고 하지도 않는다
+        if (streaming())
+          throw new Error(
+            '그사이 OBS가 송출을 시작해 제목과 시각을 고치지 않았습니다. 송출이 끝난 뒤 다시 눌러 주세요.',
+          )
         mark(run, j.mine)
         look(run, j.mine)
         if (run.state === 'done') throw new Error(FINISHED)

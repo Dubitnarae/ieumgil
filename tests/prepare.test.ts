@@ -1052,7 +1052,10 @@ test('PC 시계가 크게 틀린 채 켜고 바로 누르면 틀린 날짜로 �
   clock.off = -7 * DAY
   restart()
   expect(today().day).toBe('2026-12-20')
-  expect(await press()).toMatchObject({ ok: false, text: expect.stringContaining('PC 시계') })
+  expect(await press()).toMatchObject({
+    ok: false,
+    text: expect.stringContaining('날짜를 다시 확인'),
+  })
   expect(made()).toEqual([])
   expect(today().day).toBe('2026-12-27')
   expect(await press()).toMatchObject({ ok: true })
@@ -1082,4 +1085,36 @@ test('날짜가 지난 예약이라도 스튜디오에서 앞날로 미룬 것�
   await act('cleanup')
   expect(made().map((x) => x.id)).toEqual([b.id])
   expect(log.read().length).toBeGreaterThan(0)
+})
+
+test('예배 끝 시각이 지난 뒤에도 같은 날 방송을 하나 더 만들 수 있다', async () => {
+  await ready()
+  clock.t = at('2026-12-27T10:00')
+  await press()
+  yt.studio.turn(made()[0].id, 'live')
+  yt.studio.turn(made()[0].id, 'complete')
+  clock.t = at('2026-12-27T14:00')
+  // 이음길이 꺼진 사이 끝난 것을 먼저 알게 된다
+  await press()
+  expect(today().state).toBe('done')
+  expect(await press('오후 설교')).toMatchObject({ ok: true })
+  expect(today().day).toBe('2026-12-27')
+  expect(made().at(-1)!.snippet.title).toBe('오후 설교｜2026.12.27 주일2부예배')
+  expect(made()).toHaveLength(2)
+})
+
+test('PC 시계가 틀린 채 켜져 지난주 회차를 골랐어도, 그 예약을 고치지 않고 다시 누르게 한다', async () => {
+  await ready()
+  await press()
+  const before = structuredClone(made()[0].snippet)
+  clock.t = at('2027-01-02T10:00')
+  clock.off = -7 * DAY
+  restart()
+  expect(today().day).toBe('2026-12-27')
+  expect(await press('다음 설교')).toMatchObject({
+    ok: false,
+    text: expect.stringContaining('날짜를 다시 확인'),
+  })
+  expect(made().map((b) => b.snippet)).toEqual([before])
+  expect(today().day).toBe('2027-01-03')
 })

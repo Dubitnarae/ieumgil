@@ -139,6 +139,12 @@ export async function startServer(o: Options) {
     return text
   }
 
+  /** 방송을 마감하려면 로그인이 있어야 한다. 이미 쓸 수 없는 로그인이면 막지 않는다(끊고 새로 시작하는 길) */
+  function keepLogin(b: BroadcastModule) {
+    if (b.air.onAir() && !['expired', 'other'].includes(b.youtube.view().state))
+      throw new Error('방송이 끝난 뒤에 바꿔 주세요. 지금 바꾸면 유튜브 방송을 끝낼 수 없습니다.')
+  }
+
   function updates(me: Me) {
     adminOnly(me)
     if (!me.local) throw new Error('업데이트는 방송실 PC에서만 할 수 있습니다.')
@@ -252,13 +258,17 @@ export async function startServer(o: Options) {
         : (o.modules.find((m) => m.info.id === String(id))?.preview?.() ?? null),
     youtube: () => onAir().youtube.view(),
     streamKey: () => onAir().streamKey.view(),
-    saveGoogleKey: (me, file) => setUp(me, (b) => b.youtube.saveKey(file)),
+    saveGoogleKey: (me, file) =>
+      setUp(me, (b) => {
+        keepLogin(b)
+        return b.youtube.saveKey(file)
+      }),
     youtubeLogin: (me) => setUp(me, (b) => b.youtube.login()),
     youtubeCancel: (me) => setUp(me, (b) => b.youtube.cancel()),
     youtubeConfirm: (me, id) => setUp(me, (b) => b.youtube.confirm(id)),
     youtubeDisconnect: (me) =>
       setUp(me, (b) => {
-        if (b.air.onAir()) throw new Error('방송이 끝난 뒤에 끊어 주세요.')
+        keepLogin(b)
         return b.youtube.disconnect()
       }),
     makeStreamKey: (me, again) => setUp(me, (b) => b.streamKey.make(again === true)),

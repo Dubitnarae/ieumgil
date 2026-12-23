@@ -104,10 +104,11 @@ function Run(p: Props & { run: RunView; load: () => Promise<void> }) {
   }, [fill])
   /** 적는 중인 글. 1초마다 새로 읽는 값으로 덮지 않는다 */
   const id = useStore((s) => `${s.board?.demo} ${run.key}`)
-  const [draft, show] = useState(drafts.get(id) ?? {})
+  const draft = drafts.get(id) ?? {}
+  const [, redraw] = useState(0)
   const setDraft = (next: Draft) => {
     drafts.set(id, next)
-    show(next)
+    redraw((n) => n + 1)
   }
   const admin = useStore((s) => s.me?.role === 'admin')
   const { sermon, passage } = { ...run, ...draft }
@@ -130,10 +131,11 @@ function Run(p: Props & { run: RunView; load: () => Promise<void> }) {
           className="form"
           onSubmit={(e) => {
             e.preventDefault()
+            const sent = drafts.get(id)
             void start(module, 'prepare', { sermon, passage }).then(async (ok) => {
               await load()
               // 준비하는 사이에 더 적은 것은 지우지 않는다
-              if (ok && (drafts.get(id) ?? draft) === draft) setDraft({})
+              if (ok && drafts.get(id) === sent) setDraft({})
             })
           }}
         >

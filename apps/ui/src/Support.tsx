@@ -138,12 +138,12 @@ function Say() {
 /** 지원 쪽에서 버튼을 눌렀을 때 이유를 적는 창 */
 export function Why() {
   const why = useStore((s) => s.why)
+  return why && <Reason why={why} />
+}
+/** 창이 닫히면 함께 사라져, 적다 만 이유가 다음 제안에 남지 않는다 */
+function Reason({ why }: { why: { label: string; answer: (reason: string) => void } }) {
   const [text, setText] = useState('')
-  if (!why) return null
-  const done = (reason: string) => {
-    setText('')
-    why.answer(reason)
-  }
+  const done = why.answer
   return (
     <Modal label="제안" about={why} cancel={() => done('')}>
       <form
