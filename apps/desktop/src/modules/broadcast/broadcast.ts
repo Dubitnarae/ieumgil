@@ -363,6 +363,12 @@ export function createBroadcast(o: Options) {
     streamKey,
     prepare,
     air,
+    /** 원격 지원에서 고르지 않으면 보내지 않는 이름과 ID */
+    names() {
+      const { channel, found } = youtube.view()
+      const all = [channel?.name, channel?.id, found?.name, found?.id, ...prepare.names()]
+      return all.filter((n) => n !== undefined)
+    },
     /** 설정 화면에서 고를 장면과 입력. 연결 전이면 null(오류가 아니라 상태라서 기록에 남기지 않는다) */
     choices(): ObsChoices | null {
       const s = link.seen

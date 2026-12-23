@@ -10,7 +10,7 @@ export type Level = 'ok' | 'warn' | 'bad' | 'off'
 export type Role = 'admin' | 'volunteer' | 'viewer'
 export const ROLES: Record<Role, string> = { admin: '관리자', volunteer: '봉사자', viewer: '보기' }
 
-/** button: 사람이 버튼을 누름 / ask: 시간표가 물었고 사람이 승인함 / auto: 사람 없이 실행 */
+/** button: 사람이 버튼을 누름 / ask: 시간표나 원격 지원이 물었고 사람이 승인함 / auto: 사람 없이 실행 */
 export type How = 'button' | 'ask' | 'auto'
 export const HOWS: Record<How, string> = { button: '버튼', ask: '승인', auto: '자동' }
 export type By = { name: string; role: Role; how: How }

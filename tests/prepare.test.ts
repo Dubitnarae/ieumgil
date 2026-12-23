@@ -125,7 +125,7 @@ test('방송 준비: 비공개 방송을 만들어 전용 키에 걸고, 재생�
   broadcast.prepare.putPicture(jpg(1))
   expect(await press(' 가상 설교 ', ' 가상복음 1:1 ')).toEqual({
     ok: true,
-    text: `방송을 준비했습니다: ${TITLE}. 비공개라 다른 사람은 볼 수 없습니다.`,
+    text: `방송을 준비했습니다: 「${TITLE}」. 비공개라 다른 사람은 볼 수 없습니다.`,
   })
   const b = one()
   expect(b).toMatchObject({
@@ -411,7 +411,7 @@ test('공개 범위: 설정을 바꾸고 다시 준비하면 바뀌고, 스튜�
   const b = one()
   set({ privacy: 'public' })
   expect(b.status.privacyStatus).toBe('private')
-  expect(await press()).toEqual({ ok: true, text: `방송을 준비했습니다: ${TITLE}.` })
+  expect(await press()).toEqual({ ok: true, text: `방송을 준비했습니다: 「${TITLE}」.` })
   expect(b.status.privacyStatus).toBe('public')
   expect(step('make').text).toContain('공개 범위를 「공개」로')
   yt.studio.share(b.id, 'unlisted')
@@ -551,13 +551,13 @@ test('지난 회차 정리: 이음길이 만들고 한 번도 송출하지 않�
   const { confirm, blocked, auto } = action('cleanup')
   expect({ blocked, auto }).toEqual({ blocked: undefined, auto: false })
   expect(confirm).toContain('지난 예약 방송 4개를 유튜브에서 지웁니다')
-  expect(confirm).toContain('· 가상 설교 none｜2026.12.27 주일2부예배')
+  expect(confirm).toContain('· 「가상 설교 none｜2026.12.27 주일2부예배」')
   expect(confirm).not.toContain('이번 주')
 
   const { text, ok } = await act('cleanup')
   expect(ok).toBe(true)
   expect(text).toContain(
-    '지난 방송 1개를 지웠습니다: 가상 설교 none｜2026.12.27 주일2부예배(12/27)',
+    '지난 방송 1개를 지웠습니다: 「가상 설교 none｜2026.12.27 주일2부예배」(12/27)',
   )
   expect(text).toContain('송출한 방송 2개는 그대로 두었습니다')
   expect(yt.writes.filter((w) => w.op === 'liveBroadcasts.delete').map((w) => w.id)).toEqual([
@@ -580,7 +580,7 @@ test('지난 회차 정리: 지우다 실패하면 거기까지 한 것을 답�
   yt.failNext('liveBroadcasts.delete', 'drop', 1)
   const half = await act('cleanup')
   expect(half.ok).toBe(false)
-  expect(half.text).toContain('지난 방송 1개를 지웠습니다: 가상 설교 1')
+  expect(half.text).toContain('지난 방송 1개를 지웠습니다: 「가상 설교 1')
   expect(half.text).toContain('잠깐 답하지 않습니다')
   expect(await act('cleanup')).toMatchObject({ ok: true })
   expect(made()).toEqual([])
@@ -966,7 +966,7 @@ test('기록에 회차가 적히고, 평일에 다른 일을 한 것은 다음 �
   expect(last()).toMatchObject({
     service: '2026-12-27 sunday2',
     kind: 'action',
-    text: `방송 준비: 방송을 준비했습니다: ${TITLE}.`,
+    text: `방송 준비: 방송을 준비했습니다: 「${TITLE}」.`,
   })
   // 준비를 누르지 않았어도 예배 날이면 그 회차다
   clock.t = at('2027-01-03T09:00')

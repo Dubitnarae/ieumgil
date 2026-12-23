@@ -309,7 +309,7 @@ export function createOnAir(o: Options) {
           state: 'warn',
           text: '「자동 종료」가 켜져 있어 인터넷이 잠깐 끊기면 방송이 끝날 수 있습니다. 스튜디오에서 꺼 주세요.',
         })
-      else list.push({ id: 'youtube', state: 'ok', text: b.title })
+      else list.push({ id: 'youtube', state: 'ok', text: `「${b.title}」` })
     }
     list.push({ id: 'clash', state: clash ? 'bad' : 'ok', text: clash || '없습니다' })
     return list

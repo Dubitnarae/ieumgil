@@ -12,6 +12,7 @@ import {
 import { Demo, Update } from './About.tsx'
 import { Services } from './Services.tsx'
 import { api, toast, useStore } from './store.ts'
+import { Support } from './Support.tsx'
 import { Youtube } from './Youtube.tsx'
 
 const CHOICES_MS = 5000
@@ -52,6 +53,7 @@ export const Settings = () => (
     <Obs />
     <Youtube />
     <Services />
+    <Support />
     <Demo />
     <Update />
   </>

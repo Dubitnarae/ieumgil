@@ -483,7 +483,7 @@ export function createPrepare(o: Options) {
         ? { ok: true, already: true, text: '이미 송출을 시작한 방송입니다.' }
         : no(STARTED)
     const only = run.seen?.privacy === 'private' ? ' 비공개라 다른 사람은 볼 수 없습니다.' : ''
-    return { ok: true, text: `방송을 준비했습니다: ${title}.${only}` }
+    return { ok: true, text: `방송을 준비했습니다: 「${title}」.${only}` }
   }
 
   // ── 썸네일, 정리 ─────────────────────────────────────────
@@ -516,13 +516,13 @@ export function createPrepare(o: Options) {
           // 켜졌던 방송이 다시 ready 로 보이는 일은 없지만, 그래도 지울 것으로 되돌리지 않는다
           if (run.state === 'planned') run.state = 'done'
           save(run)
-          kept.push(b.title)
+          kept.push(`「${b.title}」`)
           continue
         }
         if (b) await api.deleteBroadcast(b.id)
         Object.assign(run, noBroadcast(), { state: 'removed' })
         save(run)
-        if (b) removed.push(`${b.title}(${short(run.day)})`)
+        if (b) removed.push(`「${b.title}」(${short(run.day)})`)
       }
     } catch (e) {
       return no(`${report()}${(e as Error).message}`)
@@ -571,7 +571,7 @@ export function createPrepare(o: Options) {
       confirm: () =>
         [
           `지난 예약 방송 ${past().length}개를 유튜브에서 지웁니다. 이음길이 만들고 한 번도 송출하지 않은 것만 지웁니다. 송출한 것은 유튜브에서 다시 확인해 그대로 둡니다.`,
-          ...past().map((r) => `· ${r.title}`),
+          ...past().map((r) => `· 「${r.title}」`),
         ].join('\n'),
       run: cleanup,
       late: '지난 방송을 지우는 중입니다. 잠시 뒤 다시 확인해 주세요.',
@@ -655,6 +655,17 @@ export function createPrepare(o: Options) {
     /** 방송 준비를 하는 중인지 */
     preparing: () => !!doing,
     stateOf,
+
+    /** 교회나 사람이 드러나는 말. 원격 지원에 보내지 않는다. 제목은 앞의 것도 가려지게 글에서 늘 「」 안에 적는다 */
+    names: () => [
+      runs.service().preacher,
+      ...runs
+        .all()
+        .flatMap((r) => [
+          ...[r.title, r.attempt?.title, r.sermon, r.preacher],
+          ...[r.broadcastId, r.channelId, r.streamId],
+        ]),
+    ],
 
     /** 기록에 적을 회차. 준비를 시작했거나 오늘이 그 예배 날일 때만 적어, 평일에 해 본 것이 다음 주일 요약에 섞이지 않게 한다 */
     runKey() {

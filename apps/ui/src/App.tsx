@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react'
-import type { JournalItem, ModuleView, Overall } from '../../../packages/shared/api.ts'
+import {
+  SUPPORT_NAME,
+  type JournalItem,
+  type ModuleView,
+  type Overall,
+} from '../../../packages/shared/api.ts'
 import { HOWS, type Level } from '../../../packages/shared/module.ts'
 import { setDemo } from './About.tsx'
 import { Broadcast } from './Broadcast.tsx'
@@ -7,6 +12,7 @@ import { Flow } from './Flow.tsx'
 import { Actions, Alerts, Bar, clock, Metrics } from './parts.tsx'
 import { Settings } from './Settings.tsx'
 import { useStore } from './store.ts'
+import { SupportBar, SupportCards, Why } from './Support.tsx'
 
 const ICONS: Record<Overall['level'], string> = { ok: '✅', warn: '⚠️', bad: '⛔' }
 const LABELS: Record<Level, string> = { ok: '정상', warn: '주의', bad: '위험', off: '연결 안 됨' }
@@ -150,6 +156,8 @@ export function App() {
   const online = useStore((s) => s.online)
   const journal = useStore((s) => s.journal)
   const toast = useStore((s) => s.toast)
+  const ended = useStore((s) => s.ended)
+  const me = useStore((s) => s.me)
   const [tab, setTab] = useState('broadcast')
   /** 줄에서 [방송 준비]를 누른 횟수. 늘어나면 설교 제목 칸으로 간다 */
   const [fill, setFill] = useState(0)
@@ -159,6 +167,14 @@ export function App() {
   }
   const modules = board?.modules ?? []
   const picked = modules.find((m) => m.info.id === tab)
+  if (ended)
+    return (
+      <main>
+        <p className="card">
+          원격 지원이 끝났거나 링크가 맞지 않습니다. 교회에서 새 링크를 받아 주세요.
+        </p>
+      </main>
+    )
   return (
     <>
       <header>
@@ -171,12 +187,15 @@ export function App() {
           이음길 본체와 연결이 끊겼습니다. 다시 연결하는 중입니다.
         </p>
       )}
-      {board?.demo && (
-        <p className="demo" role="status">
-          <b>연습 모드 — 실제 방송이 아닙니다.</b> OBS와 유튜브로 아무것도 나가지 않습니다.
-          <button onClick={() => void setDemo(false)}>연습 끝내기</button>
-        </p>
-      )}
+      <div className="bars">
+        {board?.demo && (
+          <p className="demo" role="status">
+            <b>연습 모드 — 실제 방송이 아닙니다.</b> OBS와 유튜브로 아무것도 나가지 않습니다.
+            {me?.local && <button onClick={() => void setDemo(false)}>연습 끝내기</button>}
+          </p>
+        )}
+        <SupportBar />
+      </div>
       {board && (
         // 연습과 실제가 바뀌면 화면에 남아 있던 값(적던 글, 읽어 둔 설정)을 버린다
         <main key={String(board.demo)}>
@@ -188,6 +207,8 @@ export function App() {
               setTab('broadcast')
             }}
           />
+          {/* 예배 버튼 아래에 두어, 카드가 떠도 누르려던 버튼의 자리가 밀리지 않게 한다 */}
+          <SupportCards />
           <nav className="tiles" aria-label="프로그램과 장비">
             {modules.map((m) => (
               <Tile key={m.info.id} m={m} open={m.info.id === tab} onOpen={() => go(m.info.id)} />
@@ -200,9 +221,11 @@ export function App() {
             <button aria-pressed={tab === JOURNAL} onClick={() => go(JOURNAL)}>
               기록
             </button>
-            <button aria-pressed={tab === SETTINGS} onClick={() => go(SETTINGS)}>
-              설정
-            </button>
+            {!me?.support && (
+              <button aria-pressed={tab === SETTINGS} onClick={() => go(SETTINGS)}>
+                설정
+              </button>
+            )}
           </div>
           {/* 전용 화면이 필요한 모듈만 따로 두고, 나머지는 공통 화면으로 본다 */}
           {picked?.info.id === 'broadcast' && <Broadcast m={picked} fill={fill} />}
@@ -211,7 +234,12 @@ export function App() {
           {tab === JOURNAL && (
             <Journal
               items={journal}
-              names={new Map(modules.map((m) => [m.info.id, m.info.name]))}
+              names={
+                new Map([
+                  ['support', SUPPORT_NAME],
+                  ...modules.map(({ info }) => [info.id, info.name] as const),
+                ])
+              }
             />
           )}
         </main>
@@ -221,6 +249,7 @@ export function App() {
         {board?.newVersion && ` · 새 버전 ${board.newVersion}이 있습니다(설정 → 업데이트)`}
       </footer>
       <Ask />
+      <Why />
       {toast && (
         <div className="toast" role="status">
           {toast}

@@ -1,9 +1,20 @@
 import { useSyncExternalStore } from 'react'
-import type { Api, Board, JournalItem, Me, ServerMessage } from '../../../packages/shared/api.ts'
-import type { Params } from '../../../packages/shared/module.ts'
+import type {
+  Api,
+  Board,
+  JournalItem,
+  Me,
+  ServerMessage,
+  SupportState,
+} from '../../../packages/shared/api.ts'
+import type { ActionResult, Params } from '../../../packages/shared/module.ts'
 
 const PORT = 8940
 const JOURNAL = 100
+/** 서버가 원격 지원을 끝냄 */
+const ENDED = 4001
+/** 원격 지원 링크의 열쇠. # 뒤의 글은 브라우저가 주소에 실어 보내지 않아 중간 기록에 남지 않는다 */
+const supportKey = location.hash.slice(1)
 
 type Store = {
   /** 앱 내부 서버와 이어져 있는지 */
@@ -14,8 +25,16 @@ type Store = {
   toast: string
   /** 사람에게 묻는 중인 확인창 */
   ask: { text: string; answer: (yes: boolean) => void } | null
+  support: SupportState | null
+  /** 지원 쪽: 끝났거나 링크가 맞지 않음 */
+  ended: boolean
+  /** 지원 쪽: 누른 버튼을 제안하는 이유를 적는 중 */
+  why: { label: string; answer: (reason: string) => void } | null
 }
-let store: Store = { online: false, me: null, board: null, journal: [], toast: '', ask: null }
+let store: Store = {
+  ...{ online: false, me: null, board: null, journal: [], toast: '', ask: null },
+  ...{ support: null, ended: false, why: null },
+}
 const listeners = new Set<() => void>()
 function set(patch: Partial<Store>) {
   store = { ...store, ...patch }
@@ -51,11 +70,17 @@ export const api = new Proxy(
 function open() {
   const page = import.meta.env.DEV ? `http://127.0.0.1:${PORT}` : location.origin
   ws = new WebSocket(page.replace('http', 'ws'))
-  ws.onclose = () => {
-    set({ online: false })
+  if (supportKey)
+    ws.onopen = () =>
+      void api.enter(supportKey).then(
+        (ok) => ok || set({ ended: true }),
+        () => {},
+      )
+  ws.onclose = (e) => {
+    set({ online: false, ...(e.code === ENDED && { ended: true }) })
     for (const c of calls.values()) c.fail(new Error(LOST))
     calls.clear()
-    setTimeout(open, 1000)
+    if (!store.ended) setTimeout(open, 1000)
   }
   ws.onmessage = (e) => {
     const m: ServerMessage = JSON.parse(e.data)
@@ -66,6 +91,7 @@ function open() {
         () => {},
       )
     } else if (m.t === 'board') set({ board: m.board })
+    else if (m.t === 'support') set({ support: m.support })
     else if (m.t === 'journal') set({ journal: [m.item, ...store.journal].slice(0, JOURNAL) })
     else {
       const c = calls.get(m.id)
@@ -105,13 +131,43 @@ export function ask(text: string): Promise<boolean> {
   )
 }
 
-/** 동작 하나 실행. 확인이 필요하면 묻고, 결과를 아래쪽에 잠깐 보여 준다 */
-export async function run(module: string, action: string, params: Params = {}) {
+/** 지원 쪽에서 누른 버튼은 실행하지 않고 이유를 적어 제안한다 */
+async function suggest(module: string, action: string, params: Params) {
+  const actions = store.board?.modules.find((m) => m.info.id === module)?.status.actions
+  const label = actions?.find((a) => a.id === action)?.label ?? action
+  const reason = await new Promise<string>((done) =>
+    set({
+      why: {
+        label,
+        answer: (text) => {
+          set({ why: null })
+          done(text)
+        },
+      },
+    }),
+  )
+  if (!reason) return false
   try {
-    let r = await api.run(module, action, params, false)
+    await api.suggest(module, action, params, reason)
+    toast('제안을 보냈습니다. 현장에서 [실행]을 눌러야 실행됩니다.')
+    return true
+  } catch (e) {
+    toast((e as Error).message)
+    return false
+  }
+}
+
+/** 동작 하나 실행. 확인이 필요하면 묻고, 결과를 아래쪽에 잠깐 보여 준다 */
+export const run = (module: string, action: string, params: Params = {}) =>
+  store.me?.support
+    ? suggest(module, action, params)
+    : settle((confirmed) => api.run(module, action, params, confirmed))
+export async function settle(call: (confirmed: boolean) => Promise<ActionResult>) {
+  try {
+    let r = await call(false)
     if (!r.ok && r.need === 'confirm') {
       if (!(await ask(r.text))) return false
-      r = await api.run(module, action, params, true)
+      r = await call(true)
     }
     toast(r.text)
     return r.ok

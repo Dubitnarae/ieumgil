@@ -3,7 +3,14 @@ import type { ActionResult, How, Level, ModuleInfo, ModuleStatus, Params, Role }
 
 export const PC_NAME = '방송실 PC'
 /** local: 방송실 PC 의 창인지(휴대폰·태블릿이 아닌지) */
-export type Me = { name: string; role: Role; local: boolean }
+export type Me = {
+  name: string
+  role: Role
+  local: boolean
+  /** 원격 지원 링크로 들어온 개발자. names: 이름과 그림도 보기로 했는지 */
+  support?: { names: boolean }
+}
+export const SUPPORT_NAME = '원격 지원'
 
 export type ModuleView = { info: ModuleInfo; status: ModuleStatus }
 
@@ -194,6 +201,38 @@ export const findRef = <T extends ObsRef>(list: T[], want: ObsRef | null | undef
       list.find((r) => r.name === want.name))
     : undefined
 
+/** 지원 쪽이 보낸 글(say) 또는 제안. 제안은 현장에서 [실행]을 눌러야 실행된다 */
+export type SupportItem = {
+  id: number
+  at: number
+  /** 글, 또는 제안하는 이유 */
+  text: string
+  suggestion?: {
+    module: string
+    action: string
+    /** 버튼 이름 */
+    label: string
+    params: Params
+    /** 넣을 값을 화면에 보일 글 */
+    values: { label: string; value: string }[]
+    /** closed: 답하지 않은 채 시간이 지남 */
+    state: 'open' | 'running' | 'done' | 'failed' | 'refused' | 'closed'
+    result: string
+  }
+}
+export type SupportState = {
+  /** retrying: 한 번에 열리지 않아 다시 하는 중 */
+  stage: 'starting' | 'retrying' | 'on'
+  /** 개발자에게 보낼 링크. 방송실 PC 의 창에만 보낸다 */
+  url: string
+  until: number
+  /** 보고 있는 개발자 화면의 수 */
+  watching: number
+  /** 요청할 때 적은 문제 */
+  problem: string
+  items: SupportItem[]
+}
+
 /** 화면이 부르는 서버 기능 */
 export type Api = {
   run: (module: string, action: string, params: Params, confirmed: boolean) => ActionResult
@@ -247,6 +286,17 @@ export type Api = {
   /** 썸네일 그림(data URL, jpg·png, 2 MB 까지)을 넣어 둔다. 빈 글이면 뺀다. 보기 역할은 못 한다.
    *  유튜브에 올리는 것은 방송 모듈의 동작 prepare 와 thumbnail 이다 */
   setThumbnail: (image: string) => string
+  /** 원격 지원을 연다. 방송실 PC 에서만. 열리거나 실패할 때까지 기다린다.
+   *  names 가 true 면 사람·채널 이름과 화면 그림도 보낸다 */
+  startSupport: (problem: string, names: boolean) => void
+  /** 보기 역할만 빼고 누구나 끝낼 수 있다 */
+  stopSupport: () => void
+  /** 제안에 답한다. yes 면 누른 사람의 이름과 역할로 실행한다 */
+  answerSupport: (id: number, yes: boolean, confirmed: boolean) => ActionResult
+  /** 아래 셋은 지원 쪽만 쓴다. 링크의 열쇠로 들어온다 */
+  enter: (key: string) => boolean
+  say: (text: string) => void
+  suggest: (module: string, action: string, params: Params, reason: string) => void
 }
 
 /** 서버 → 화면 */
@@ -254,6 +304,8 @@ export type ServerMessage =
   | { t: 'me'; me: Me }
   | { t: 'board'; board: Board }
   | { t: 'journal'; item: JournalItem }
+  /** 원격 지원 중이 아니면 null */
+  | { t: 'support'; support: SupportState | null }
   | { t: 'reply'; id: number; value?: unknown; error?: string }
 /** 화면 → 서버 */
 export type ClientMessage = { id: number; name: keyof Api; args: unknown[] }

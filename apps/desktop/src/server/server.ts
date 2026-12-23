@@ -1,5 +1,6 @@
 // 앱 내부 서버: 화면 파일을 내주고, 상태판을 WebSocket 으로 보낸다.
-// 방송실 PC 창은 이 PC 에서만 닿는 문(127.0.0.1)으로만 들어온다. 휴대폰용 문은 Phase 6 에서 따로 연다.
+// 방송실 PC 창은 이 PC 에서만 닿는 문(127.0.0.1)으로만 들어온다. 원격 지원의 문은 요청한 동안만 따로 연다(support.ts).
+// 휴대폰용 문은 Phase 6 에서 따로 연다.
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -15,7 +16,7 @@ import {
   type ObsInput,
   type ServerMessage,
 } from '../../../../packages/shared/api.ts'
-import type { Module, Params } from '../../../../packages/shared/module.ts'
+import type { Module } from '../../../../packages/shared/module.ts'
 import type { Db } from '../db/db.ts'
 import { Hub } from '../hub/hub.ts'
 import { overall } from '../hub/overall.ts'
@@ -24,9 +25,13 @@ import type { BroadcastModule } from '../modules/broadcast/broadcast.ts'
 import type { Done } from '../modules/broadcast/youtube.ts'
 import type { Settings } from '../settings.ts'
 import type { Updater } from '../updater.ts'
+import { cleanParams, createSupport, type Guest, type OpenTunnel } from './support.ts'
 
 const FLUSH_MS = 100 // 바뀐 상태를 모아서 보내는 간격
 const JOURNAL_MAX = 500
+/** 원격 지원에서 처음 훑을 때 보내는 기록과 문제 기록의 줄 수 */
+const REPORT_JOURNAL = 30
+const REPORT_LOG = 40
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
@@ -38,7 +43,13 @@ const TYPES: Record<string, string> = {
 
 const ADMIN_ONLY = '설정은 관리자만 바꿀 수 있습니다.'
 
-type Peer = { ws: WebSocket; me: Me }
+/** 원격 지원으로 들어온 개발자가 부를 수 있는 기능. 여기 없는 것은 모두 막는다 */
+export const SUPPORT_CAN: ReadonlySet<string> = new Set<keyof Api>([
+  ...(['journal', 'today', 'checks', 'preview', 'thumbnail', 'say', 'suggest'] as const),
+])
+
+/** guest: 원격 지원 링크로 붙은 화면. 열쇠를 내기 전에는 me 가 없다 */
+type Peer = { ws: WebSocket; me?: Me; guest?: Guest }
 
 export type Options = {
   db: Db
@@ -58,15 +69,17 @@ export type Options = {
   setDemo?: (on: boolean) => string
   /** 설치한 앱에만 있다 */
   updater?: Updater
+  /** 원격 지원 때 인터넷 주소를 얻는 법. 없으면 원격 지원을 쓸 수 없다 */
+  openTunnel?: OpenTunnel
 }
 
-/** 밖에서 온 값은 글자만 남긴다 */
-const cleanParams = (raw: unknown): Params =>
-  Object.fromEntries(
-    Object.entries(raw && typeof raw === 'object' ? raw : {})
-      .slice(0, 20)
-      .map(([k, v]) => [k, String(v ?? '').slice(0, 500)]),
-  )
+const parsed = (text: string): unknown => {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return text // 적는 도중에 PC 가 꺼진 줄
+  }
+}
 
 /** 주소가 가리키는 화면 파일. Windows 에서는 주소에 역슬래시를 섞어 화면 폴더 밖을 가리킬 수 있어 끝에서 한 번 더 확인한다 */
 export function uiFile(uiDir: string, address: string, { join, sep } = nodePath) {
@@ -78,28 +91,29 @@ export function uiFile(uiDir: string, address: string, { join, sep } = nodePath)
 export async function startServer(o: Options) {
   const { db, log = NO_LOG, uiDir, version = '', devOrigin, settings, demo = false, updater } = o
   const peers = new Set<Peer>()
-  const send = (ws: WebSocket, msg: ServerMessage) => {
-    if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg))
+  /** 원격 지원 화면으로 가는 것은 모두 여기서 가린다 */
+  const send = ({ ws, guest }: Peer, msg: ServerMessage) => {
+    if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(guest ? guest.hide(msg) : msg))
   }
   const broadcast = (msg: ServerMessage) => {
-    for (const p of peers) send(p.ws, msg)
+    for (const p of peers) if (p.me) send(p, msg)
   }
   const journal = (item: Omit<JournalItem, 'id'>) =>
     broadcast({ t: 'journal', item: db.addJournal(item) })
 
   /** 동작(Hub.run) 말고 사람이 바꾼 것의 기록. service 는 어느 회차의 일인지 */
-  const addNote = (me: Me, text: string, service = '') =>
+  const addNote = (who: string, text: string, service = '', module = 'broadcast') =>
     journal({
       at: Date.now(),
       service,
       kind: 'note',
-      module: 'broadcast',
-      who: me.name,
+      module,
+      who,
       how: '',
       text,
       ok: true,
     })
-  const noteSetting = (me: Me, text: string) => addNote(me, `설정: ${text}`)
+  const noteSetting = (me: Me, text: string) => addNote(me.name, `설정: ${text}`)
   function adminOnly(me: Me) {
     if (me.role !== 'admin') throw new Error(ADMIN_ONLY)
   }
@@ -125,11 +139,8 @@ export async function startServer(o: Options) {
   }
 
   let changed = false
-  const hub = new Hub({
-    journal,
-    onChange: () => void (changed = true),
-    service: () => o.broadcast?.prepare.runKey() ?? '',
-  })
+  const service = () => o.broadcast?.prepare.runKey() ?? ''
+  const hub = new Hub({ journal, onChange: () => void (changed = true), service })
   for (const m of o.modules) hub.add(m)
   const deaf = updater?.onChange(() => void (changed = true))
 
@@ -155,6 +166,32 @@ export async function startServer(o: Options) {
     }
   }
   const http = createServer(files)
+  const support = createSupport({
+    openTunnel: o.openTunnel,
+    hub,
+    log,
+    page: files,
+    join(ws, guest) {
+      serve({ ws, guest })
+    },
+    watching: () => [...peers].filter((p) => p.guest && p.me).length,
+    names: () => o.broadcast?.names() ?? [],
+    report: () => ({
+      app: 'ieumgil-support',
+      ...board(),
+      at: new Date().toLocaleString('sv'),
+      checks: o.broadcast?.air.checks(),
+      today: o.broadcast?.prepare.today(),
+      scenes: o.broadcast?.choices()?.scenes.map((s) => s.name) ?? null,
+      journal: db.journal(REPORT_JOURNAL),
+      log: log.read().slice(-REPORT_LOG).map(parsed),
+    }),
+    note: (who, text) => void addNote(who, text, service(), 'support'),
+    tell: tellSupport,
+  })
+  function tellSupport() {
+    for (const p of peers) if (p.me) send(p, { t: 'support', support: support.state(p.me) })
+  }
   http.listen(o.port, '127.0.0.1')
   await once(http, 'listening')
   const url = `http://127.0.0.1:${(http.address() as { port: number }).port}`
@@ -201,7 +238,10 @@ export async function startServer(o: Options) {
       return settings.view()
     },
     obsChoices: () => o.broadcast?.choices() ?? null,
-    preview: (_me, id) => o.modules.find((m) => m.info.id === String(id))?.preview?.() ?? null,
+    preview: (me, id) =>
+      me.support?.names === false
+        ? null
+        : (o.modules.find((m) => m.info.id === String(id))?.preview?.() ?? null),
     youtube: () => onAir().youtube.view(),
     streamKey: () => onAir().streamKey.view(),
     saveGoogleKey: (me, file) => setUp(me, (b) => b.youtube.saveKey(file)),
@@ -242,19 +282,68 @@ export async function startServer(o: Options) {
     update: () => updater?.state() ?? null,
     checkUpdate: (me) => updates(me).check(),
     downloadUpdate: (me) => updates(me).download(),
-    thumbnail: () => onAir().prepare.picture(),
+    thumbnail: (me) => (me.support?.names === false ? null : onAir().prepare.picture()),
     setThumbnail(me, image) {
       if (me.role === 'viewer') throw new Error('보기만 할 수 있는 역할입니다.')
       const done = image === '' ? '뺐습니다' : '넣었습니다'
-      addNote(me, `썸네일 그림을 ${done}`, onAir().prepare.putPicture(image))
+      addNote(me.name, `썸네일 그림을 ${done}`, onAir().prepare.putPicture(image))
       return `썸네일 그림을 ${done}.`
+    },
+    startSupport(me, problem, names) {
+      if (!me.local || me.role === 'viewer')
+        throw new Error('원격 지원은 방송실 PC에서만 요청할 수 있습니다.')
+      return support.start(String(problem ?? ''), names === true, me.name)
+    },
+    stopSupport(me) {
+      if (me.role === 'viewer') throw new Error('보기만 할 수 있는 역할입니다.')
+      support.stop(`${me.name}에서 끝냄`)
+    },
+    answerSupport(me, id, yes, confirmed) {
+      if (me.role === 'viewer') throw new Error('보기만 할 수 있는 역할입니다.')
+      return support.answer(me, id, yes === true, confirmed === true)
+    },
+    enter: () => true,
+    say(me, text) {
+      if (!me.support) throw new Error('원격 지원 쪽에서만 쓰는 기능입니다.')
+      support.say(text)
+    },
+    suggest(me, module, action, params, reason) {
+      if (!me.support) throw new Error('원격 지원 쪽에서만 쓰는 기능입니다.')
+      support.suggest(String(module), String(action), cleanParams(params), reason)
     },
   }
 
-  wss.on('connection', (ws) => {
-    const peer: Peer = { ws, me: { name: PC_NAME, role: 'admin', local: true } }
+  /** 누구인지 정해졌으니 화면에 필요한 것을 모두 보낸다 */
+  function welcome(peer: Peer, me: Me) {
+    peer.me = me
+    send(peer, { t: 'me', me })
+    send(peer, { t: 'board', board: board() })
+    if (me.support) tellSupport()
+    else send(peer, { t: 'support', support: support.state(me) })
+  }
+  /** 화면이 부른 기능 하나 */
+  function answer(peer: Peer, msg: ClientMessage): unknown {
+    const { me, guest } = peer
+    guest?.check()
+    if (!Array.isArray(msg.args) || !Object.hasOwn(api, msg.name))
+      throw new Error('모르는 요청입니다.')
+    if (guest && !me) {
+      if (msg.name !== 'enter') throw new Error('원격 지원 링크로만 들어올 수 있습니다.')
+      if (!guest.ok(msg.args[0])) return false
+      welcome(peer, guest.me)
+      return true
+    }
+    if (guest && !SUPPORT_CAN.has(msg.name))
+      throw new Error('원격 지원에서는 보기와 제안만 할 수 있습니다.')
+    return (api[msg.name] as (me: Me, ...args: unknown[]) => unknown)(me!, ...msg.args)
+  }
+  function serve(peer: Peer) {
+    const { ws } = peer
     peers.add(peer)
-    ws.on('close', () => peers.delete(peer))
+    ws.on('close', () => {
+      peers.delete(peer)
+      if (peer.guest) tellSupport()
+    })
     ws.on('error', () => {})
     ws.on('message', async (raw) => {
       let msg: ClientMessage
@@ -265,21 +354,22 @@ export async function startServer(o: Options) {
       }
       if (typeof msg?.id !== 'number') return
       try {
-        if (!Array.isArray(msg.args) || !Object.hasOwn(api, msg.name))
-          throw new Error('모르는 요청입니다.')
-        const call = api[msg.name] as (me: Me, ...args: unknown[]) => unknown
-        send(ws, { t: 'reply', id: msg.id, value: await call(peer.me, ...msg.args) })
+        send(peer, { t: 'reply', id: msg.id, value: await answer(peer, msg) })
       } catch (e) {
         const error = (e as Error).message
         log.add('error', { name: String(msg.name).slice(0, 40), error: scrub(error) })
-        send(ws, { t: 'reply', id: msg.id, error })
+        send(peer, { t: 'reply', id: msg.id, error })
       }
     })
-    send(ws, { t: 'me', me: peer.me })
-    send(ws, { t: 'board', board: board() })
+  }
+  wss.on('connection', (ws) => {
+    const peer: Peer = { ws }
+    serve(peer)
+    welcome(peer, { name: PC_NAME, role: 'admin', local: true })
   })
 
   const flush = setInterval(() => {
+    support.expire()
     if (!changed) return
     changed = false
     broadcast({ t: 'board', board: board() })
@@ -293,6 +383,7 @@ export async function startServer(o: Options) {
     close() {
       clearInterval(flush)
       deaf?.()
+      support.stop('이음길을 끄거나 연습 모드를 바꿈', true)
       hub.close()
       for (const ws of wss.clients) ws.terminate()
       wss.close()

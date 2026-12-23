@@ -6,6 +6,7 @@ import { startApp } from './app.ts'
 import { openDb } from './db/db.ts'
 import { openLog, scrub } from './log.ts'
 import { fakeGoogle } from './modules/broadcast/youtube.ts'
+import { localTunnel, tunnelWith } from './server/support.ts'
 import { openSettings } from './settings.ts'
 import { createUpdater } from './updater.ts'
 
@@ -89,6 +90,12 @@ else {
           settings,
           updater,
           demoOnly,
+          // 가상 장비로 시험할 때는 인터넷에 열지 않는다
+          openTunnel: fake
+            ? localTunnel
+            : tunnelWith(
+                join(app.isPackaged ? process.resourcesPath : 'vendor', 'cloudflared.exe'),
+              ),
           folder: app.getPath('userData'),
           uiDir: join(import.meta.dirname, '../renderer'),
           port: PORT,

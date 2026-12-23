@@ -114,7 +114,7 @@ async function makeDemo(log: Log) {
 }
 
 export async function startApp(
-  options: Pick<Options, 'uiDir' | 'port' | 'version' | 'devOrigin' | 'updater'> & {
+  options: Pick<Options, 'uiDir' | 'port' | 'version' | 'devOrigin' | 'updater' | 'openTunnel'> & {
     db: Db
     settings: Settings
     log?: Log

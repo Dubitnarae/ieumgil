@@ -629,10 +629,14 @@ body > #root > .alert {
   border-radius: 10px;
 }
 /* 연습 모드 띠. 어느 화면에서도, 내려 읽는 중에도 보인다 */
-.demo {
+/* 연습 모드와 원격 지원의 띠. 둘 다 떠 있어도 겹치지 않게 함께 붙어 다닌다 */
+.bars {
   position: sticky;
   top: 0;
   z-index: 6;
+}
+.demo,
+.helping {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -641,7 +645,11 @@ body > #root > .alert {
   background: #6b3fa0;
   color: #fff;
 }
-.demo button {
+.helping {
+  background: #0b57a4;
+}
+.demo button,
+.helping button {
   margin-left: auto;
   background: rgb(0 0 0 / 30%);
   border-color: rgb(255 255 255 / 50%);
@@ -650,11 +658,40 @@ body > #root > .alert {
   min-height: 100vh;
   border: 4px solid #6b3fa0;
 }
-#root:has(.demo) header {
+#root:has(.demo, .helping) header {
   position: static;
 }
 .notes {
   white-space: pre-line;
+}
+
+.support {
+  display: grid;
+  gap: 10px;
+  list-style: none;
+}
+.support li {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  background: var(--surface2);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.form .check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.check input {
+  flex: none;
+  width: 22px;
+  min-height: 22px;
+}
+.qr {
+  width: 220px;
+  background: #fff;
+  border-radius: 8px;
 }
 
 footer {
