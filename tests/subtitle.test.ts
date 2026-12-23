@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { openDb } from '../apps/desktop/src/db/db.ts'
 import { createSubtitle } from '../apps/desktop/src/modules/subtitle.ts'
+import { mask } from '../apps/desktop/src/server/support.ts'
 import { openSettings, type Settings } from '../apps/desktop/src/settings.ts'
 import {
   startFakeProPresenter,
@@ -71,6 +72,33 @@ test('주소를 지우면 그만 읽는다', async () => {
   const { length } = fake.requests
   await new Promise((r) => setTimeout(r, 100))
   expect(fake.requests).toHaveLength(length)
+})
+
+test('닫은 뒤에는 주소가 바뀌어도 다시 읽지 않는다', async () => {
+  connect()
+  await headline('자막 없음')
+  subtitle.close()
+  await new Promise((r) => setTimeout(r, 60))
+  const { length } = fake.requests
+  settings.saveSubtitle({ host: 'localhost', port: fake.port })
+  connect()
+  await new Promise((r) => setTimeout(r, 100))
+  expect(fake.requests).toHaveLength(length)
+})
+
+test('자막 속의 괄호가 짝이 맞지 않거나 잘려도 원격 지원에는 글이 나가지 않는다', async () => {
+  connect()
+  await headline('자막 없음')
+  for (const text of [
+    '홍길동 간증 「은혜의 강가로',
+    '강가로」 홍길동 간증',
+    `홍길동 「${'가'.repeat(120)}」`,
+  ]) {
+    Object.assign(fake, { slide: true, text })
+    const start = text.replace(/[「」]/g, "'").slice(0, 8)
+    await vi.waitFor(() => expect(subtitle.status().detail).toContain(start), { timeout: 3000 })
+    expect(JSON.stringify(mask(subtitle.status(), ['다른 이름']))).not.toMatch(/홍길동|강가로|가가/)
+  }
 })
 
 test('주소는 이름이나 IP만, 포트는 숫자만 받는다', () => {

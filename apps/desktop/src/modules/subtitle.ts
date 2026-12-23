@@ -37,6 +37,7 @@ export function createSubtitle(o: Options) {
   /** 주소가 바뀌면 늘어난다. 앞 주소에서 늦게 온 답을 버리게 */
   let turn = 0
   let said = ''
+  let closed = false
 
   async function get(path: string) {
     const { host, port } = settings.subtitle()
@@ -61,7 +62,12 @@ export function createSubtitle(o: Options) {
     return {
       version: version.slice(0, 40),
       layers: on,
-      text: text.replace(/\s+/g, ' ').trim().slice(0, TEXT_MAX),
+      // 「」는 원격 지원에서 가릴 곳을 알리는 표시라, 자막 속의 것은 다른 따옴표로 바꾼다
+      text: text
+        .replace(/[「」]/g, "'")
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, TEXT_MAX),
     }
   }
   async function poll() {
@@ -85,6 +91,8 @@ export function createSubtitle(o: Options) {
     timer = setTimeout(poll, next ? everyMs : retryMs)
   }
   function restart() {
+    // 연습 모드를 오가면 닫힌 모듈도 설정이 바뀐 것을 듣는다
+    if (closed) return
     turn++
     clearTimeout(timer)
     seen = undefined
@@ -137,6 +145,7 @@ export function createSubtitle(o: Options) {
     onChange: (f) => void (tell = f),
     run: async () => ({ ok: false, need: 'no', text: '할 수 있는 동작이 없습니다.' }),
     close() {
+      closed = true
       turn++
       clearTimeout(timer)
     },
