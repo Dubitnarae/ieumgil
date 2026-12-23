@@ -48,6 +48,6 @@
 ## 릴리스 (Phase 3부터)
 
 1. package.json 버전을 올리고 `npm run dist`. 깨졌다고 나오면 다시 한다.
-2. 설치해 보고 앱이 켜지는지 확인한다.
+2. 설치해 보고 dist/win-unpacked와 설치 폴더의 파일을 전부 대조하고(설치 검사를 통과하고도 덜 깔린 일이 있었음), 앱이 켜지는지 확인한다.
 3. `gh release create vX.Y.Z`에 exe, exe.blockmap, latest.yml 세 개를 올린다. 설명은 앱 안에 그대로 보인다.
 4. `verify_release.ps1 -Repo Dubitnarae/ieumgil -Tag vX.Y.Z -Files ...`로 올라간 파일을 대조한다.
