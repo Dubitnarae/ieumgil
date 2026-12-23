@@ -14,6 +14,8 @@ import {
 } from '../../../packages/shared/api.ts'
 import type { ActionInfo } from '../../../packages/shared/module.ts'
 import { makeTitle, TITLE_MAX, titleProblem } from '../../../packages/shared/title.ts'
+import { HEIGHT, sheet, toJpg, WIDTH } from './draw.ts'
+import { Maker } from './Maker.tsx'
 import { Actions, clock, usePoll } from './parts.tsx'
 import { api, run as start, toast, useStore } from './store.ts'
 
@@ -26,10 +28,6 @@ const STEP_STATES: Record<RunView['steps'][number]['state'], string> = {
   left: '남음',
 }
 const CHECK_STATES: Record<Check['state'], string> = { ok: '됨', warn: '주의', bad: '안 됨' }
-const WIDTH = 1920
-const HEIGHT = 1080
-/** 서버는 한 번에 1 MB 까지만 받고, 넘으면 연결이 끊긴다 */
-const IMAGE_MAX = 900_000
 
 const longDay = (day: string) =>
   new Date(`${day}T00:00`).toLocaleDateString('ko-KR', {
@@ -55,20 +53,13 @@ async function shrink(file: Blob) {
     throw new Error('그림을 읽지 못했습니다. JPG나 PNG 파일을 골라 주세요.')
   })
   const scale = Math.min(1, WIDTH / image.width, HEIGHT / image.height)
-  const canvas = document.createElement('canvas')
-  canvas.width = Math.round(image.width * scale)
-  canvas.height = Math.round(image.height * scale)
-  const g = canvas.getContext('2d')!
+  const [canvas, g] = sheet(Math.round(image.width * scale), Math.round(image.height * scale))
   // JPG 에는 투명한 곳이 없어, 두면 검게 나온다
   g.fillStyle = '#fff'
   g.fillRect(0, 0, canvas.width, canvas.height)
   g.drawImage(image, 0, 0, canvas.width, canvas.height)
   image.close()
-  for (let quality = 9; quality > 0; quality--) {
-    const url = canvas.toDataURL('image/jpeg', quality / 10)
-    if (url.length <= IMAGE_MAX) return url
-  }
-  throw new Error('그림이 너무 큽니다. 더 작은 그림을 골라 주세요.')
+  return toJpg(canvas)
 }
 
 type Props = {
@@ -111,6 +102,7 @@ function Run(p: Props & { run: RunView; load: () => Promise<void> }) {
     redraw((n) => n + 1)
   }
   const admin = useStore((s) => s.me?.role === 'admin')
+  const [making, setMaking] = useState(false)
   const { sermon, passage } = { ...run, ...draft }
   const title = makeTitle(sermon, run.day, run.service)
   const problem = titleProblem(title)
@@ -180,9 +172,29 @@ function Run(p: Props & { run: RunView; load: () => Promise<void> }) {
               </li>
             ))}
           </ol>
-          <Thumbnail run={run} load={load} module={module} actions={only('thumbnail')} />
+          <Thumbnail
+            {...{ run, load, module, making }}
+            actions={only('thumbnail')}
+            make={() => setMaking(!making)}
+          />
         </div>
       </div>
+      {making && (
+        <Maker
+          {...{ run, sermon, passage }}
+          use={async (image, shot) => {
+            try {
+              toast(await api.setThumbnail(image, shot))
+              setMaking(false)
+              await load()
+            } catch (e) {
+              return toast((e as Error).message)
+            }
+            // 준비한 방송이 있으면 바로 올린다. 없으면 [방송 준비]가 함께 올린다
+            if (run.broadcast) await start(module, 'thumbnail')
+          }}
+        />
+      )}
       {/* 유튜브에서 지우는 일이라 봉사자에게는 보이지 않는다 */}
       {admin && <Actions module={module} list={only('cleanup')} />}
     </>
@@ -286,10 +298,13 @@ function Thumbnail(p: {
   load: () => Promise<void>
   module: string
   actions: ActionInfo[]
+  making: boolean
+  make: () => void
 }) {
-  const { run, load, module, actions } = p
+  const { run, load, module, actions, making, make } = p
   const [image, setImage] = useState<string | null>(null)
   const viewer = useStore((s) => s.me?.role === 'viewer')
+  const support = useStore((s) => !!s.me?.support)
   const picker = useRef<HTMLInputElement>(null)
   // 그림은 크므로 바뀌었을 때만 다시 받는다
   useEffect(() => {
@@ -309,7 +324,7 @@ function Thumbnail(p: {
   }
   let note = viewer
     ? '아직 그림을 넣지 않았습니다.'
-    : '그림을 여기로 끌어다 놓거나 [그림 고르기]를 눌러 주세요.'
+    : '[썸네일 만들기]로 만들거나, 만들어 둔 그림을 여기로 끌어다 놓아 주세요.'
   if (run.uploaded) note = '유튜브에 올렸습니다.'
   else if (run.picture)
     note = run.broadcast
@@ -328,6 +343,12 @@ function Thumbnail(p: {
       <p>{note}</p>
       {!viewer && (
         <div className="actions">
+          {/* 설교 사진은 원격 지원으로 보내지 않는다 */}
+          {!support && (
+            <button type="button" aria-expanded={making} onClick={make}>
+              {making ? '만들기 닫기' : '썸네일 만들기'}
+            </button>
+          )}
           <button type="button" onClick={() => picker.current?.click()}>
             그림 고르기
           </button>

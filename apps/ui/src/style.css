@@ -410,6 +410,75 @@ small {
 .drop {
   border-style: dashed;
 }
+/* 썸네일 만들기 */
+.maker .shot {
+  width: 100%;
+}
+.maker [aria-pressed='true'] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.colors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  gap: 8px;
+}
+.colors button {
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+  font-size: 13px;
+}
+.colors i {
+  height: 24px;
+  border-radius: 4px;
+}
+/* 30초마다 한 장이라 40분이면 80장이다. 칸 안에서만 넘겨 보게 한다 */
+.photos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 8px;
+  max-height: 340px;
+  overflow: auto;
+  padding: 2px;
+  list-style: none;
+}
+.photos button {
+  display: grid;
+  width: 100%;
+  padding: 6px;
+  text-align: left;
+  font-size: 13px;
+}
+.photos img,
+.photos .blank {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: #000;
+  border-radius: 4px;
+}
+.frame {
+  position: relative;
+  overflow: hidden;
+  border-radius: 8px;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+.frame:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.frame img {
+  display: block;
+  width: 100%;
+}
+.frame i {
+  position: absolute;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 9999px rgb(0 0 0 / 55%);
+  pointer-events: none;
+}
 .steps {
   display: grid;
   gap: 2px;

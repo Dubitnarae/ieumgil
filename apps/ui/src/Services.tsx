@@ -125,6 +125,34 @@ function Service() {
         />
       </label>
       <fieldset>
+        <legend>썸네일에 쓰는 글</legend>
+        <div className="row">
+          <label>
+            <span>교회 이름</span>
+            <input
+              maxLength={30}
+              value={s.church}
+              onChange={(e) => set({ church: e.target.value })}
+            />
+          </label>
+          <label>
+            <span>예배 이름</span>
+            <input
+              maxLength={30}
+              value={s.cardName}
+              onChange={(e) => set({ cardName: e.target.value })}
+            />
+          </label>
+          <label>
+            <span>설교자 직분</span>
+            <input maxLength={20} value={s.role} onChange={(e) => set({ role: e.target.value })} />
+          </label>
+        </div>
+        <small>
+          이름표에는 직분을 작게, 위에 적은 설교자를 크게 씁니다. 같은 말을 두 번 적지 마세요.
+        </small>
+      </fieldset>
+      <fieldset>
         <legend>지난 방송과 같게 하는 것</legend>
         <div className="actions">
           <button type="button" disabled={busy} onClick={() => void bring()}>
