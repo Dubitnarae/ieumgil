@@ -2,7 +2,7 @@
 // 연습에서 한 일이 실제 기록에 섞이거나 실제 OBS·유튜브로 나가지 않는다.
 import { mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { findRef } from '../../../packages/shared/api.ts'
 import { joinFakes } from '../../../tools/fake-join.ts'
@@ -36,7 +36,8 @@ type BroadcastOptions = Parameters<typeof createBroadcast>[0]
 
 /** 서버를 닫으면 모듈도 닫히므로 서버를 열 때마다 새로 만든다 */
 function makeModules(folder: string, options: Omit<BroadcastOptions, 'pc' | 'folder'>) {
-  const pc = createPc({ folder })
+  // 사진의 폴더는 처음 저장할 때 생기므로 그 위 폴더를 본다
+  const pc = createPc({ folders: [folder, dirname(options.shotFolder)] })
   const subtitle = createSubtitle({ settings: options.settings, log: options.log })
   const broadcast = createBroadcast({
     ...options,

@@ -1,6 +1,7 @@
 // 방송실 PC 상태. 한 대에서 OBS·소리지기·빛길이 함께 돌므로, 버거워지는 것을 먼저 알아챈다.
 import { statfs } from 'node:fs/promises'
 import { cpus, freemem, totalmem } from 'node:os'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { PC_NAME } from '../../../../packages/shared/api.ts'
 import type { Alert, Level, Module, ModuleStatus } from '../../../../packages/shared/module.ts'
 
@@ -12,33 +13,56 @@ const GB = 1024 ** 3
 const DISK_WARN = 10 * GB
 const DISK_BAD = 2 * GB
 const MEM_WARN = 0.08
+const DISK_MS = 1000
 
 export type Sample = { idle: number; total: number; free: number; memory: number; disk: number }
 
-async function readSample(folder: string): Promise<Sample> {
+/** 답을 기다리는 중인 것. 네트워크 드라이브가 답하지 않을 때 자꾸 물으면 파일과 인터넷을 쓰는 다른 일까지 밀린다 */
+const asking = new Map<string, Promise<number>>()
+function freeOf(folder: string) {
+  const job =
+    asking.get(folder) ??
+    statfs(folder)
+      .then((s) => s.bavail * s.bsize)
+      .finally(() => asking.delete(folder))
+  asking.set(folder, job)
+  const late = sleep(DISK_MS, undefined, { ref: false }).then(() => {
+    throw new Error('저장 공간을 묻는데 답이 없습니다.')
+  })
+  return Promise.race([job, late])
+}
+
+/** 이음길이 저장하는 곳 가운데 적게 남은 쪽. 하나를 읽지 못하면(빠졌거나 답이 없는 드라이브) 나머지로 본다 */
+async function freeDisk(folders: string[]) {
+  const all = await Promise.allSettled(folders.map(freeOf))
+  const left = all.flatMap((r) => (r.status === 'fulfilled' ? r.value : []))
+  if (!left.length) throw new Error('저장 공간을 읽지 못했습니다.')
+  return Math.min(...left)
+}
+
+async function readSample(folders: string[]): Promise<Sample> {
   const all = cpus().map((c) => c.times)
   const sum = (f: (t: (typeof all)[number]) => number) => all.reduce((n, t) => n + f(t), 0)
-  const { bavail, bsize } = await statfs(folder)
   return {
     idle: sum((t) => t.idle),
     total: sum((t) => t.user + t.nice + t.sys + t.idle + t.irq),
     free: freemem(),
     memory: totalmem(),
-    disk: bavail * bsize,
+    disk: await freeDisk(folders),
   }
 }
 
 type Options = {
-  /** 캡처를 저장할 드라이브의 폴더 */
-  folder: string
+  /** 이음길이 저장하는 폴더들(기록, 설교 사진). 드라이브가 다를 수 있다 */
+  folders: string[]
   /** 시험용 */
   read?: () => Promise<Sample>
   now?: () => number
   everyMs?: number
 }
 
-export function createPc({ folder, read, now = Date.now, everyMs = EVERY_MS }: Options) {
-  const sample = read ?? (() => readSample(folder))
+export function createPc({ folders, read, now = Date.now, everyMs = EVERY_MS }: Options) {
+  const sample = read ?? (() => readSample(folders))
   let last: Sample | undefined
   let busy = 0
   let busySince: number | undefined
@@ -108,7 +132,13 @@ export function createPc({ folder, read, now = Date.now, everyMs = EVERY_MS }: O
           sub: `전체 ${Math.round(last.memory / GB)} GB`,
           main: true,
         },
-        { id: 'disk', label: '남은 저장 공간', value: disk, sub: '캡처를 저장하는 곳', main: true },
+        {
+          id: 'disk',
+          label: '남은 저장 공간',
+          value: disk,
+          sub: '사진과 기록을 저장하는 곳',
+          main: true,
+        },
       ],
       alerts: list,
       actions: [],

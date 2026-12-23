@@ -1,5 +1,17 @@
-import { afterEach, expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 import { createPc, type Sample } from '../apps/desktop/src/modules/pc.ts'
+
+/** 답이 없는 네트워크 드라이브에 물은 횟수 */
+const silent = vi.hoisted(() => ({ asked: 0 }))
+vi.mock('node:fs/promises', async (load) => {
+  const fs = await load<typeof import('node:fs/promises')>()
+  const statfs = (folder: string) => {
+    if (folder !== '답 없음') return fs.statfs(folder)
+    silent.asked++
+    return new Promise(() => {})
+  }
+  return { ...fs, statfs }
+})
 
 const GB = 1024 ** 3
 let pc: ReturnType<typeof createPc>
@@ -10,7 +22,7 @@ function make(first: Partial<Sample> & { busy?: number } = {}) {
   const set = { busy: 0.1, free: 8 * GB, memory: 16 * GB, disk: 200 * GB, ...first }
   const t = { idle: 0, total: 0, now: 0 }
   pc = createPc({
-    folder: '.',
+    folders: ['.'],
     everyMs: 1e9,
     now: () => t.now,
     read: async () => {
@@ -58,13 +70,26 @@ test('저장 공간이 모자라면 주의, 거의 없으면 위험이고 시작
 })
 
 test('값을 읽지 못해도 멈추지 않는다', async () => {
-  pc = createPc({ folder: '.', everyMs: 1e9, read: () => Promise.reject(new Error('없음')) })
+  pc = createPc({ folders: ['.'], everyMs: 1e9, read: () => Promise.reject(new Error('없음')) })
   await pc.tick()
   expect(pc.status().headline).toBe('확인하는 중')
 })
 
+test('저장하는 곳 하나가 없어도(빠진 드라이브) 나머지로 읽는다', async () => {
+  pc = createPc({ folders: ['.', './없는 폴더'], everyMs: 1e9 })
+  await pc.tick()
+  expect(pc.status().metrics).toHaveLength(3)
+})
+
+test('답이 없는 드라이브는 한 번만 묻고, 나머지로 읽는다', async () => {
+  pc = createPc({ folders: ['.', '답 없음'], everyMs: 1e9 })
+  await Promise.all([pc.tick(), pc.tick()])
+  expect(pc.status().metrics).toHaveLength(3)
+  expect(silent.asked).toBe(1)
+})
+
 test('실제 PC 값도 읽힌다', async () => {
-  pc = createPc({ folder: '.', everyMs: 1e9 })
+  pc = createPc({ folders: ['.'], everyMs: 1e9 })
   await pc.tick()
   expect(pc.status().metrics).toHaveLength(3)
 })
