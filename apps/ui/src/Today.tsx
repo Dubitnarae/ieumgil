@@ -189,7 +189,9 @@ function Run(p: Props & { run: RunView; load: () => Promise<void> }) {
       </div>
       {work.open && (
         <Maker
-          {...{ run, sermon, passage, work, change }}
+          {...{ run, passage, work, change }}
+          // 준비하면 본체가 앞뒤 빈칸을 뺀다. 그것을 제목이 바뀐 것으로 보지 않게 미리 뺀다
+          sermon={sermon.trim()}
           use={async (image, shot) => {
             try {
               toast(await api.setThumbnail(image, shot))
