@@ -132,6 +132,14 @@ test('방송 중에는 받지도 지우지도 않고, 하는 중에 방송이 �
   await expect(c.cut(JPG, BOX, 'isnet')).rejects.toThrow('방송 중에는')
   expect(segment).not.toHaveBeenCalled()
   onAir = false
+  // 해시를 확인하는 사이에 시작돼도 일을 맡기지 않는다
+  const again = make(segment)
+  const checking = expect(again.cut(JPG, BOX, 'isnet')).rejects.toThrow('방송 중에는')
+  onAir = true
+  again.tick()
+  await checking
+  expect(segment).not.toHaveBeenCalled()
+  onAir = false
   const cutting = expect(c.cut(JPG, BOX, 'isnet')).rejects.toThrow('방송 중에는')
   await vi.waitFor(() => expect(segment).toHaveBeenCalled())
   onAir = true

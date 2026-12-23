@@ -180,6 +180,8 @@ export function createCutout(o: Options) {
         const timer = setTimeout(() => c.abort(), CUT_MS)
         let alpha
         try {
+          // 해시를 확인하는 사이에 방송이 시작됐을 수 있다
+          c.signal.throwIfAborted()
           alpha = await o.segment({ model, file, image }, c.signal)
         } catch (e) {
           log.add('cut-fail', { model, error: scrub((e as Error).message) })

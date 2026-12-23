@@ -1,6 +1,7 @@
 // Electron 이 있어야 되는 그림 일. 시험에서는 가짜로 바꿔 끼운다.
 import { once } from 'node:events'
 import { nativeImage, utilityProcess } from 'electron'
+import type { CutReply } from './cutter.ts'
 import type { Images, Segment } from './modules/broadcast/cutout.ts'
 
 export const images: Images = {
@@ -20,14 +21,16 @@ export const segmentWith =
     const child = utilityProcess.fork(cutter, [], { serviceName: '이음길 배경 지우기' })
     try {
       child.postMessage(job)
-      const [alpha] = await Promise.race([
+      const [reply]: CutReply[] = await Promise.race([
         once(child, 'message', { signal }),
         once(child, 'exit', { signal }).then(([code]) => {
           throw new Error(`배경을 지우는 프로그램이 멈췄습니다(${code}).`)
         }),
       ])
-      return alpha as Float32Array
+      if ('error' in reply) throw new Error(reply.error)
+      return reply
     } finally {
-      child.kill()
+      // 다 뜨기 전에는 닫히지 않는다. 뜨는 대로 닫는다
+      if (!child.kill()) child.once('spawn', () => child.kill())
     }
   }
