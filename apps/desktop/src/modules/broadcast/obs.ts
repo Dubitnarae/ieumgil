@@ -5,7 +5,7 @@ import OBSWebSocket, {
   type OBSRequestTypes,
   type OBSResponseTypes,
 } from 'obs-websocket-js/json'
-import type { ObsRef } from '../../../../../packages/shared/api.ts'
+import { findRef, type ObsRef } from '../../../../../packages/shared/api.ts'
 import { NO_LOG, scrub, type Log } from '../../log.ts'
 import type { FrameKind } from './alerts.ts'
 
@@ -20,9 +20,14 @@ export const READS = new Set<keyof OBSRequestTypes>([
   // 답에 스트림 키가 들어 있다. 기록과 오류 글에 옮기지 않는다
   'GetStreamServiceSettings',
 ])
-/** 보내도 되는 쓰기. Phase 3 에서 SetCurrentProgramScene, StartStream, StopStream 을 더한다.
+/** 보내도 되는 쓰기. StopStream 은 [방송 종료](onair.ts) 하나만 보낸다(절대 규칙 4).
  *  장면과 소스의 구성을 바꾸는 요청은 넣지 않는다 */
-export const WRITES = new Set<keyof OBSRequestTypes>(['SetStreamServiceSettings'])
+export const WRITES = new Set<keyof OBSRequestTypes>([
+  'SetStreamServiceSettings',
+  'SetCurrentProgramScene',
+  'StartStream',
+  'StopStream',
+])
 // 소리 값(InputVolumeMeters)은 자주 와서 따로 구독해야 온다
 const SUBSCRIBE = EventSubscription.All | EventSubscription.InputVolumeMeters
 const AUTH_FAILED = 4009
@@ -51,6 +56,10 @@ export type ObsState = {
   /** 송출 시간(ms)과 그것을 읽은 때 */
   duration: number
   durationAt: number
+  /** OBS 가 송출을 시작하려고 연결하는 중이면 그때, 아니면 0 */
+  startingAt: number
+  /** 송출이 멈췄다는(STOPPED) 말을 들은 횟수. 시작에 실패해도 온다 */
+  stops: number
 }
 export type Hooks = {
   change: () => void
@@ -68,6 +77,11 @@ const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >=
 const list = (v: unknown, max = 500) =>
   (Array.isArray(v) ? v.slice(0, max) : []) as Record<string, unknown>[]
 const ref = (name: unknown, uuid: unknown): ObsRef => ({ name: text(name), uuid: text(uuid, 64) })
+/** 지금 OBS 에 떠 있는 장면이 설정에서 고른 장면인지 */
+export function showing(s: ObsState, want: ObsRef | null) {
+  const r = findRef(s.scenes, want)
+  return !!r && !!s.scene && (r.uuid ? r.uuid === s.scene.uuid : r.name === s.scene.name)
+}
 const why = (e: unknown) => scrub((e as Error)?.message ?? e)
 
 async function limit<T>(job: Promise<T>, ms: number): Promise<T> {
@@ -110,6 +124,8 @@ export function linkObs(
     reconnecting: false,
     duration: 0,
     durationAt: 0,
+    startingAt: 0,
+    stops: 0,
   }
   let obs: OBSWebSocket | undefined
   let tries = 0
@@ -178,8 +194,15 @@ export function linkObs(
     me.on('StreamStateChanged', (d) => {
       // 유튜브로 다시 연결하는 동안 OBS 는 outputActive 를 false 로, 다시 시도할 때마다 또 보낸다.
       // 송출은 이어지는 중이므로(GetStreamStatus 는 true) 송출 중으로 본다. 아니면 5초 세기가 처음으로 돌아간다
-      const reconnecting = d.outputState === 'OBS_WEBSOCKET_OUTPUT_RECONNECTING'
-      seen.streaming = d.outputActive === true || reconnecting
+      const is = (state: string) => d.outputState === `OBS_WEBSOCKET_OUTPUT_${state}`
+      const reconnecting = is('RECONNECTING')
+      // 멈추는 중(STOPPING)에도 false 로 온다. 스트림 지연을 켜 두었으면 STOPPED 까지 한참 더 나간다
+      const stopping = is('STOPPING') && seen.streaming
+      seen.streaming = d.outputActive === true || reconnecting || stopping
+      seen.startingAt = is('STARTING') ? now() : 0
+      if (is('STOPPED')) seen.stops++
+      // 앞 송출의 시간이 잠깐 이어서 보이지 않게
+      if (is('STARTED')) Object.assign(seen, { duration: 0, durationAt: now() })
       // RECONNECTED·STARTED·STOPPED 가 오면 풀린다
       seen.reconnecting = reconnecting
       hooks.change()
@@ -212,7 +235,8 @@ export function linkObs(
     // 끊은 연결에서 늦게 오는 이벤트는 받지 않는다
     old?.removeAllListeners()
     void old?.disconnect().catch(() => {})
-    Object.assign(seen, { link, scene: undefined, scenes: [], inputs: [], reconnecting: false })
+    Object.assign(seen, { link, scene: undefined, scenes: [], inputs: [] })
+    Object.assign(seen, { reconnecting: false, startingAt: 0 })
     hooks.change()
     if (!closed && link === 'off') wait = setTimeout(attempt, retry(tries++))
   }

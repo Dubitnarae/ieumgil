@@ -1,6 +1,6 @@
 import { release } from 'node:os'
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, dialog, powerSaveBlocker, safeStorage, shell } from 'electron'
 import { openDb } from './db/db.ts'
 import { openLog, scrub } from './log.ts'
 import { createBroadcast } from './modules/broadcast/broadcast.ts'
@@ -11,6 +11,38 @@ import { startServer } from './server/server.ts'
 import { openSettings } from './settings.ts'
 
 const PORT = 8940
+const AWAKE_MS = 5000
+
+/** 방송 중에 창을 닫으면 한 번 묻는다. Windows 를 끄거나 로그아웃할 때는 막지 않는다 */
+function askBeforeClose(win: BrowserWindow, onAir: () => boolean) {
+  let sure = false
+  let asking = false
+  win.on('query-session-end', () => void (sure = true))
+  win.on('close', (e) => {
+    if (sure || !onAir()) return
+    e.preventDefault()
+    if (asking) return
+    asking = true
+    void dialog
+      .showMessageBox(win, {
+        type: 'question',
+        title: '이음길',
+        message: '아직 방송을 끝내지 않았습니다. 이음길을 닫을까요?',
+        detail:
+          '닫아도 OBS가 보내는 방송은 계속 나갑니다. 방송을 끝내려면 [취소]를 누르고 [방송 종료]를 눌러 주세요.',
+        buttons: ['닫기', '취소'],
+        defaultId: 1,
+        cancelId: 1,
+        noLink: true,
+      })
+      .then(({ response }) => {
+        asking = false
+        if (response !== 0) return
+        sure = true
+        win.close()
+      })
+  })
+}
 
 app.setAppUserModelId('com.dubitnarae.ieumgil')
 // 가상 유튜브(npm run fake-youtube)의 주소. 개발 모드에서만 보고, 설치한 앱에서는 무시한다
@@ -42,11 +74,13 @@ else {
         seal: (text) => safeStorage.encryptString(text).toString('base64'),
         open: (sealed) => safeStorage.decryptString(Buffer.from(sealed, 'base64')),
       })
+      const pc = createPc({ folder: app.getPath('userData') })
       const broadcast = createBroadcast({
         db,
         settings,
         folder: join(app.getPath('userData'), 'thumbnails'),
         log,
+        pc: () => pc.status().alerts,
         // 가상 유튜브는 사람이 계정을 고른 것처럼 바로 돌려보내므로 브라우저를 열지 않는다
         youtube: fake
           ? { endpoints: fakeGoogle(fake), openUrl: (url) => fetch(url) }
@@ -61,14 +95,21 @@ else {
         port: PORT,
         version: app.getVersion(),
         devOrigin: dev && new URL(dev).origin,
-        modules: [
-          broadcast,
-          ...WAITING.map(createWaiting),
-          createPc({ folder: app.getPath('userData') }),
-        ],
+        modules: [broadcast, ...WAITING.map(createWaiting), pc],
       })
+      // 방송 중에는 PC 가 절전에 들어가거나 화면이 꺼지지 않게 한다. 창을 닫거나 이음길이 꺼지면 저절로 풀린다
+      let awake: number | undefined
+      const keepAwake = setInterval(() => {
+        const on = broadcast.air.onAir()
+        if (on) awake ??= powerSaveBlocker.start('prevent-display-sleep')
+        else if (awake !== undefined) {
+          powerSaveBlocker.stop(awake)
+          awake = undefined
+        }
+      }, AWAKE_MS)
       app.on('will-quit', () => {
         log.add('quit')
+        clearInterval(keepAwake)
         server.close()
         db.close()
       })
@@ -83,6 +124,7 @@ else {
       })
       win.webContents.on('render-process-gone', (_e, d) => log.add('window-gone', { ...d }))
       win.on('unresponsive', () => log.add('window-stuck'))
+      askBeforeClose(win, broadcast.air.onAir)
       win.webContents.setWindowOpenHandler(({ url }) => {
         if (url.startsWith('https://')) void shell.openExternal(url)
         return { action: 'deny' }

@@ -134,12 +134,40 @@ export type RunView = {
   passage: string
   steps: { id: StepId; state: StepResult['state'] | 'doing' | 'left'; text: string }[]
   /** 이음길이 만든 유튜브 방송. privacy 는 readAt 때 유튜브에서 읽은 것이다 */
-  broadcast: { title: string; url: string; privacy: string; readAt: number } | null
+  broadcast: {
+    title: string
+    url: string
+    /** 유튜브 스튜디오의 이 영상 수정 화면 */
+    edit: string
+    privacy: string
+    readAt: number
+  } | null
   /** 넣어 둔 썸네일 그림의 지문. 바뀌었을 때만 그림을 다시 받게. 없으면 빈 글 */
   picture: string
   /** 그 그림을 유튜브에 올렸는지 */
   uploaded: boolean
+  /** 송출을 시작한 때와 끝낸 때. 아직이면 0 */
+  startedAt: number
+  endedAt: number
+  /** 가장 많을 때 본 사람 수 */
+  peak: number
 }
+
+/** 시작 전 점검 항목. bad 는 [방송 시작]을 막고 warn 은 알리기만 한다. text 는 고치는 법 */
+export const CHECKS = {
+  obs: 'OBS 연결',
+  scene: 'OBS 장면',
+  key: '스트림 키',
+  today: '오늘 방송',
+  login: '유튜브 로그인',
+  youtube: '유튜브 방송',
+  clash: '같은 키의 다른 방송',
+  privacy: '공개 범위',
+  pc: '방송실 PC',
+}
+export type Check = { id: keyof typeof CHECKS; state: 'ok' | 'warn' | 'bad'; text: string }
+/** at 은 점검한 때. 아직이면 0 */
+export type ChecksView = { at: number; busy: boolean; list: Check[] }
 
 /** 저장한 장면·입력을 OBS 목록에서 찾는다. 이름을 바꿔도 찾게 UUID 먼저, 다시 만든 것도 찾게 다음은 이름 */
 export const findRef = <T extends ObsRef>(list: T[], want: ObsRef | null | undefined) =>
@@ -184,6 +212,10 @@ export type Api = {
   /** 가장 최근에 방송한 영상을 유튜브에서 읽어 온다. 저장은 하지 않는다 */
   lastBroadcast: () => LastBroadcast
   today: () => RunView
+  /** 마지막 시작 전 점검의 결과 */
+  checks: () => ChecksView
+  /** 지금 다시 점검한다. 보기 역할은 못 한다. 송출 중에는 하지 않고 마지막 결과를 준다 */
+  recheck: () => ChecksView
   /** 지금 회차에 넣어 둔 썸네일 그림(data URL). 없으면 null */
   thumbnail: () => string | null
   /** 썸네일 그림(data URL, jpg·png, 2 MB 까지)을 넣어 둔다. 빈 글이면 뺀다. 보기 역할은 못 한다.

@@ -267,7 +267,7 @@ test('본 화면에서 송출 중 소리가 60초 없으면 위험, 소리가 �
   await up('송출 중')
   // 대기 화면에서는 소리가 없어도 알리지 않는다
   fake.scenario = 'silent'
-  await vi.waitFor(() => expect(metric('sound0')).toMatchObject({ value: '-100 dB', main: true }))
+  await vi.waitFor(() => expect(metric('sound')).toMatchObject({ value: '-100 dB', main: true }))
   clock.t += 61_000
   expect(status().alerts).toEqual([])
   fake.setScene('본 화면')

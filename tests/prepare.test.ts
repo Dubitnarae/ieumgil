@@ -163,9 +163,13 @@ test('방송 준비: 비공개 방송을 만들어 전용 키에 걸고, 재생�
     broadcast: {
       title: TITLE,
       url: `https://www.youtube.com/watch?v=${b.id}`,
+      edit: `https://studio.youtube.com/video/${b.id}/edit`,
       privacy: 'private',
       readAt: clock.t,
     },
+    startedAt: 0,
+    endedAt: 0,
+    peak: 0,
     picture: expect.stringMatching(/^[0-9a-f]{64}$/),
     uploaded: true,
   })
@@ -212,7 +216,8 @@ test.each(CASES)(
     expect(first).toMatchObject({ ok: false, text: expect.stringContaining('에서 멈췄습니다. ') })
     expect(today().state).toBe('stopped')
     expect(today().steps.find((s) => s.state === 'failed')?.id).toBe(at)
-    expect(broadcast.status().alerts).toMatchObject([{ id: 'prepare-failed', level: 'warn' }])
+    // 구글이 로그인을 거절했으면 그 경고도 함께 있다
+    expect(broadcast.status().alerts.at(-1)).toMatchObject({ id: 'prepare-failed', level: 'warn' })
     // 구글이 로그인을 거절한 것(4xx)으로 보이면 다시 로그인해야 한다
     if (op === 'token' && typeof how === 'object') await broadcast.youtube.login()
     clock.t += 31_000
@@ -499,18 +504,30 @@ test('유튜브에서 지워진 방송은 새로 만들고, 읽지 못한 것을
   expect(yt.thumbnails.has(one().id)).toBe(true)
 })
 
-test('토요일에 비공개로 끝까지 시험하고 스튜디오에서 지우면, 주일 아침에 다시 준비할 수 있다', async () => {
+test('토요일에 비공개로 끝까지 시험했으면, 주일 아침에 한 번 더 확인하고 새 방송을 하나 더 만든다', async () => {
   await ready()
+  broadcast.prepare.putPicture(jpg(1))
   await press('시험')
-  yt.studio.turn(made()[0].id, 'live')
-  yt.studio.turn(made()[0].id, 'complete')
+  const [test] = made()
+  yt.studio.turn(test.id, 'live')
+  yt.studio.turn(test.id, 'complete')
   clock.t = at('2026-12-27T10:00')
-  expect((await press()).text).toContain('스튜디오의 콘텐츠 → 라이브에서 지운 뒤 다시')
+  // 이음길은 끝난 것을 모르고 있다가 유튜브에서 읽고 안다. 말없이 하나 더 만들지 않는다
+  expect((await press()).text).toContain('한 번 더 누르면 새 방송을 하나 더')
   expect(made()).toHaveLength(1)
-  yt.studio.remove(made()[0].id)
-  yt.items.clear()
+  expect(action('prepare')).toMatchObject({
+    confirm: expect.stringContaining('새 방송을 하나 더 만듭니다'),
+    next: true,
+  })
   expect(await press()).toMatchObject({ ok: true })
-  expect(one().snippet.title).toBe(TITLE)
+  expect(today()).toMatchObject({ key: '2026-12-27 sunday2 2', state: 'ready', uploaded: true })
+  expect(made().map((b) => b.snippet.title)).toEqual(['시험｜2026.12.27 주일2부예배', TITLE])
+  expect(test.status.lifeCycleStatus).toBe('complete')
+  // 껐다 켜도 나중 것이 지금 회차이고, 다시 눌러도 더 만들지 않는다
+  restart()
+  expect(today().key).toBe('2026-12-27 sunday2 2')
+  expect(await press()).toMatchObject({ ok: true })
+  expect(made()).toHaveLength(2)
 })
 
 test('지난 회차 정리: 이음길이 만들고 한 번도 송출하지 않은 것만 지우고, 무엇을 지웠는지 답한다', async () => {
@@ -714,6 +731,7 @@ test('준비할 수 없을 때는 이유가 보이고, OBS 가 꺼져 있어도 
     id: 'prepare',
     label: '방송 준비',
     auto: false,
+    next: true,
     params: [
       { id: 'sermon', label: '설교 제목', type: 'text' },
       { id: 'passage', label: '성경 본문', type: 'text', optional: true },

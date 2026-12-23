@@ -301,7 +301,7 @@ test('껐다 켜도 전용 키와 원래 설정을 기억한다', async () => {
   expect(obs.service.settings.key).toBe(OLD)
 })
 
-test('OBS 에 쓰는 요청은 SetStreamServiceSettings 하나뿐이고, 허용하지 않은 요청은 보내지 않는다', async () => {
+test('전용 키를 다루는 동안 OBS 에 쓰는 요청은 SetStreamServiceSettings 하나뿐이고, 허용하지 않은 요청은 보내지 않는다', async () => {
   const streamKey = await ready()
   await streamKey.make(false)
   await streamKey.put()
@@ -311,7 +311,12 @@ test('OBS 에 쓰는 요청은 SetStreamServiceSettings 하나뿐이고, 허용�
   const asked = new Set(obs.requests)
   for (const r of READS) asked.delete(r)
   expect([...asked]).toEqual(['SetStreamServiceSettings'])
-  expect([...WRITES]).toEqual(['SetStreamServiceSettings'])
+  expect([...WRITES]).toEqual([
+    'SetStreamServiceSettings',
+    'SetCurrentProgramScene',
+    'StartStream',
+    'StopStream',
+  ])
   const none = () => {}
   const link = linkObs(
     { url: obs.url, password: PW },
@@ -319,11 +324,13 @@ test('OBS 에 쓰는 요청은 SetStreamServiceSettings 하나뿐이고, 허용�
   )
   try {
     await vi.waitFor(() => expect(link.seen.link).toBe('on'), { timeout: 2000 })
-    await expect(link.ask('StartStream')).rejects.toThrow('보내지 않는 요청')
+    await expect(link.ask('RemoveScene', { sceneName: '본 화면' })).rejects.toThrow(
+      '보내지 않는 요청',
+    )
   } finally {
     link.close()
   }
-  expect(obs.requests).not.toContain('StartStream')
+  expect(obs.requests).not.toContain('RemoveScene')
 })
 
 test('스트림 키는 전용 키도 사람의 키도 저장한 것(잠긴 글)·로그·화면·오류 글에 그대로 나오지 않는다', async () => {

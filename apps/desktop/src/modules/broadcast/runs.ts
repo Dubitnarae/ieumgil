@@ -56,7 +56,7 @@ export type Attempt = {
   privacy: Privacy
 }
 export type Run = {
-  /** '2026-12-27 sunday2' */
+  /** '2026-12-27 sunday2'. 끝난 뒤 같은 날 방송을 또 만들면 '2026-12-27 sunday2 2' */
   key: string
   service: string
   /** '2026-12-27' */
@@ -89,6 +89,16 @@ export type Run = {
   preacher: string
   /** 넣어 둔 썸네일 그림의 파일 이름과 지문 */
   thumbnail?: { file: string; sha: string }
+  /** 송출을 시작한 때와 [방송 종료]를 누른 때(유튜브 시계). 아직이면 0.
+   *  송출 중인데 endedAt 이 있으면 OBS 만 멈추고 유튜브는 마감하지 못한 것이다 */
+  startedAt: number
+  endedAt: number
+  /** 가장 많을 때 본 사람 수 */
+  peak: number
+  /** 본 화면이 처음 나간 때. 아직이면 0 */
+  mainAt: number
+  /** 마지막에 본 화면이 나가고 있었는지. 송출이 끊겼다 다시 이을 때 그 화면부터 보낸다 */
+  onMain: boolean
   /** 마지막으로 저장한 때 */
   at: number
 }
@@ -103,6 +113,11 @@ export const noBroadcast = () => ({
   privacy: '' as const,
   seen: undefined,
   uploaded: '',
+  startedAt: 0,
+  endedAt: 0,
+  peak: 0,
+  mainAt: 0,
+  onMain: false,
 })
 export const newRun = (service: string, day: string): Run => ({
   key: `${day} ${service}`,
@@ -194,12 +209,21 @@ export function openRuns(db: Db, now: () => number) {
       {
         ...newRun(r.service, r.day),
         ...JSON.parse(r.data),
+        key: r.key,
         state: r.state,
         broadcastId: r.broadcast_id,
         at: r.at,
       },
     ]),
   )
+  /** 그날의 회차 key 를 차례대로. n 은 1부터 */
+  const keyOf = (day: string, n: number) => `${day} ${kept.settings.id}${n > 1 ? ` ${n}` : ''}`
+  /** 그날 만든 회차의 수 */
+  function count(day: string) {
+    let n = 0
+    while (runs.has(keyOf(day, n + 1))) n++
+    return n
+  }
   return {
     service: () => kept.settings,
     /** 검사해서 저장하고, 바뀐 것의 이름을 돌려준다 */
@@ -217,7 +241,14 @@ export function openRuns(db: Db, now: () => number) {
     setPlaylist: (playlist: NonNullable<Kept['playlist']>) => keep({ playlist }),
 
     all: () => [...runs.values()],
-    get: (day: string) => runs.get(`${day} ${kept.settings.id}`),
+    /** 그날의 마지막 회차 */
+    get: (day: string) => runs.get(keyOf(day, count(day))),
+    /** 방송이 끝난 날에 방송을 하나 더 하는 새 회차. 저장하지 않은 것이다 */
+    again: ({ service, day, thumbnail }: Run): Run => ({
+      ...newRun(service, day),
+      key: keyOf(day, count(day) + 1),
+      thumbnail,
+    }),
     put(run: Run) {
       run.at = now()
       // 저장하지 못해도 켜져 있는 동안은 기억한다. 방금 만든 방송의 ID 를 잊으면 방송이 둘 생긴다

@@ -415,10 +415,11 @@ export function createYoutube(o: Options) {
     /** 유튜브를 쓸 수 없는 이유. 쓸 수 있으면 빈 글 */
     trouble: () => TROUBLES[state] ?? '',
     /** 확인한 채널로 유튜브를 부르는 도우미. 쓸 수 없으면 이유를 던진다.
-     *  여러 단계를 이어서 할 때는 처음에 한 번만 불러, 도중에 로그인이 바뀌어도 같은 채널에 이어서 한다 */
-    api() {
+     *  여러 단계를 이어서 할 때는 처음에 한 번만 불러, 도중에 로그인이 바뀌어도 같은 채널에 이어서 한다.
+     *  quiet: 몇 초마다 되풀이해 읽는 일. 인터넷이 끊긴 동안의 실패로 기록이 넘치지 않게 적지 않는다 */
+    api(quiet = false) {
       if (!client || TROUBLES[state]) throw new Error(TROUBLES[state] ?? EXPIRED)
-      return apiOf(client)
+      return apiOf(client, quiet)
     },
     /** 유튜브 기준 지금 시각. 마지막 답의 시각으로 PC 시계가 틀린 만큼 고친다 */
     clock: () => now() + skew,

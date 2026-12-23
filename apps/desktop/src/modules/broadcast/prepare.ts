@@ -57,24 +57,46 @@ const NO_KEY = '이음길 전용 스트림 키가 없습니다. 설정 → 유�
 const NOT_YET =
   '방금 만든 방송이 유튜브 목록에 아직 안 보일 수 있습니다. 30초 뒤에 다시 눌러 주세요.'
 const STARTED = '송출을 시작한 방송이라 제목은 스튜디오에서 바꿔 주세요.'
-const FINISHED =
-  '이 회차의 방송은 이미 끝났습니다. 시험 방송이었으면 스튜디오의 콘텐츠 → 라이브에서 지운 뒤 다시 눌러 주세요.'
+const FINISHED = '이 회차의 방송은 이미 끝났습니다. 한 번 더 누르면 새 방송을 하나 더 만듭니다.'
+const AGAIN =
+  '이 회차의 방송은 이미 끝났습니다. 새 방송을 하나 더 만듭니다. 끝난 방송은 그대로 둡니다.'
 
 const no = (text: string): ActionResult => ({ ok: false, need: 'no', text })
 const done = (text = ''): StepResult => ({ state: 'done', text })
 const skipped = (text: string): StepResult => ({ state: 'skipped', text })
 /** '2026-12-27' → '12/27' */
-const short = (day: string) => day.slice(5).split('-').map(Number).join('/')
+export const short = (day: string) => day.slice(5).split('-').map(Number).join('/')
 
 /** 이음길이 만든 방송을 읽는다. 유튜브에 없으면 undefined 이고, 끊김처럼 못 읽은 것은 오류다 */
-const find = (api: YoutubeApi, id: string) =>
+export const find = (api: YoutubeApi, id: string) =>
   api.broadcast(id).catch((e: YoutubeError) => {
     if (e.status === 404) return undefined
     throw e
   })
 /** 유튜브의 상태를 회차의 상태로 */
-const stateAt = ({ lifeCycleStatus: s }: Broadcast) =>
+export const stateAt = ({ lifeCycleStatus: s }: Pick<Broadcast, 'lifeCycleStatus'>) =>
   BEFORE.includes(s) ? 'planned' : OVER.includes(s) ? 'done' : 'live'
+
+/** job 이 ms 안에 끝나지 않으면 먼저 답하고, 일은 끝까지 한다. 그 뒤의 결과는 later 로 준다 */
+export async function early(
+  job: Promise<ActionResult>,
+  ms: number,
+  text: string,
+  later: (r: ActionResult) => void = () => {},
+) {
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<ActionResult>((answer) => {
+    timer = setTimeout(() => {
+      job.then(later, (e: Error) => later(no(e.message)))
+      answer({ ok: true, text })
+    }, ms)
+  })
+  try {
+    return await Promise.race([job, late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 type Options = {
   db: Db
@@ -107,11 +129,13 @@ type Job = {
 type Action = Pick<ActionInfo, 'label' | 'params'> & {
   /** 지금 할 수 없는 이유. 할 수 있으면 빈 글 */
   blocked: () => string
-  confirm?: () => string
+  confirm?: () => string | undefined
   run: (params: Params) => Promise<ActionResult>
   /** 오래 걸릴 때 먼저 하는 답 */
   late: string
 }
+
+export type Prepare = ReturnType<typeof createPrepare>
 
 export function createPrepare(o: Options) {
   const { youtube, streamId, streaming, log, now, change, replyMs = REPLY_MS } = o
@@ -129,6 +153,9 @@ export function createPrepare(o: Options) {
 
   /** 지금 다루는 회차. 아직 아무것도 하지 않았으면 저장하지 않은 새 것이다 */
   function current(): Run {
+    // 송출 중인 것은 날짜가 바뀌어도 마칠 때까지 그것이다
+    const live = runs.all().findLast((r) => r.state === 'live' && !foreign(r))
+    if (live) return live
     const service = runs.service()
     const day = runDay(youtube.clock(), service, (d) => {
       const run = runs.get(d)
@@ -167,6 +194,27 @@ export function createPrepare(o: Options) {
       : { at: Math.ceil(t / 1000) * 1000 + 2 * MIN, late: true }
   }
 
+  /** 방송을 만들어 지금 전용 키에 걸어 둔 회차인지. 재생목록이나 썸네일에서 멈췄어도 송출은 할 수 있다 */
+  const startable = (run: Run) =>
+    (run.state === 'ready' || run.state === 'planned') &&
+    !!run.broadcastId &&
+    !foreign(run) &&
+    !!streamId() &&
+    run.streamId === streamId()
+
+  /** 유튜브에 있는 예정 방송과 방송 중인 것을 모두 읽고, 같은 키에 걸린 다른 방송이 있으면 그 글을 함께 준다 */
+  async function others(api: YoutubeApi, stream: string, mine: string) {
+    const lists = [await api.broadcasts('upcoming'), await api.broadcasts('active')]
+    if (lists.some((l) => l.more))
+      throw new Error(
+        '예약 방송이 너무 많아 같은 키의 방송이 있는지 다 보지 못했습니다. 스튜디오의 콘텐츠 → 라이브에서 안 쓰는 것을 지워 주세요.',
+      )
+    // 두 목록을 읽는 사이에 켜진 방송은 양쪽에 다 있다
+    const all = [...new Map(lists.flatMap((l) => l.items).map((b) => [b.id, b])).values()]
+    const found = all.filter((b) => b.boundStreamId === stream && b.id !== mine)
+    return { all, clash: found.length ? clashText(found) : '' }
+  }
+
   /** 같은 키에 걸린 방송이 무엇이고 어떻게 하면 되는지. 이음길은 고치거나 지우지 않는다 */
   function clashText(found: Broadcast[]) {
     const each = found.slice(0, 3).map((b) => {
@@ -187,6 +235,13 @@ export function createPrepare(o: Options) {
   function look(run: Run, b: Broadcast) {
     run.title = b.title
     run.seen = { privacy: b.privacyStatus, at: now() }
+  }
+  /** 유튜브에서 읽은 상태를 회차에 적는다. 이음길이 보지 못한 사이에 시작하거나 끝났으면 유튜브의 시각을 쓴다 */
+  function mark(run: Run, b: Broadcast) {
+    run.state = stateAt(b)
+    if (run.state === 'planned') Object.assign(run, { startedAt: 0, endedAt: 0 })
+    else run.startedAt ||= Date.parse(b.actualStartTime) || youtube.clock()
+    if (run.state === 'done') run.endedAt ||= Date.parse(b.actualEndTime) || youtube.clock()
   }
   /** 이 방송을 회차의 것으로 적는다. 여기 적힌 방송만 이음길이 만든 것이다 */
   function own(run: Run, b: Broadcast, privacy: Run['privacy']) {
@@ -313,15 +368,9 @@ export function createPrepare(o: Options) {
       return done()
     },
     async clash(j) {
-      const lists = [await j.api.broadcasts('upcoming'), await j.api.broadcasts('active')]
-      if (lists.some((l) => l.more))
-        throw new Error(
-          '예약 방송이 너무 많아 같은 키의 방송이 있는지 다 보지 못했습니다. 스튜디오의 콘텐츠 → 라이브에서 안 쓰는 것을 지워 주세요.',
-        )
-      // 두 목록을 읽는 사이에 켜진 방송은 양쪽에 다 있다
-      j.all = [...new Map(lists.flatMap((l) => l.items).map((b) => [b.id, b])).values()]
-      const found = j.all.filter((b) => b.boundStreamId === j.stream && b.id !== j.run.broadcastId)
-      if (found.length) throw new Error(clashText(found))
+      const { all, clash } = await others(j.api, j.stream, j.run.broadcastId)
+      j.all = all
+      if (clash) throw new Error(clash)
       return done('없습니다')
     },
     async make(j) {
@@ -347,7 +396,7 @@ export function createPrepare(o: Options) {
         }
       }
       if (j.mine) {
-        run.state = stateAt(j.mine)
+        mark(run, j.mine)
         look(run, j.mine)
         if (run.state === 'done') throw new Error(FINISHED)
         if (run.state === 'live') return skipped(STARTED)
@@ -394,7 +443,9 @@ export function createPrepare(o: Options) {
 
   async function prepare({ sermon = '', passage = '' }: Params): Promise<ActionResult> {
     const service = runs.service()
-    const run = current()
+    const last = current()
+    // 끝난 방송(미리 한 시험, 실수로 끝낸 것)은 다시 켤 수 없으므로 새 회차로 하나 더 만든다. 버튼이 먼저 확인을 받는다
+    const run = last.state === 'done' && !foreign(last) ? runs.again(last) : last
     const title = makeTitle(sermon, run.day, service.name)
     const wrong = titleProblem(title)
     if (wrong) return no(wrong)
@@ -461,7 +512,9 @@ export function createPrepare(o: Options) {
         if (run.day >= dayOf(youtube.clock())) continue
         if (b && (!BEFORE.includes(b.lifeCycleStatus) || b.actualStartTime)) {
           // 다시보기 영상이다. 송출한 회차로 적어 다음부터 묻지 않는다
-          run.state = stateAt(b) === 'live' ? 'live' : 'done'
+          mark(run, b)
+          // 켜졌던 방송이 다시 ready 로 보이는 일은 없지만, 그래도 지울 것으로 되돌리지 않는다
+          if (run.state === 'planned') run.state = 'done'
           save(run)
           kept.push(b.title)
           continue
@@ -490,6 +543,7 @@ export function createPrepare(o: Options) {
         (streamId() ? '' : NO_KEY) ||
         (streaming() ? '송출 중에는 방송 준비를 할 수 없습니다.' : '') ||
         youtube.busy(),
+      confirm: () => (current().state === 'done' ? AGAIN : undefined),
       run: prepare,
       late: '방송을 준비하는 중입니다. 단계가 모두 끝날 때까지 기다려 주세요.',
     },
@@ -532,16 +586,11 @@ export function createPrepare(o: Options) {
       return no('지난 회차 정리는 관리자만 할 수 있습니다.')
     const why = action.blocked()
     if (why) return no(why)
-    const job = youtube.alone(action.label, () => action.run(params))
-    let timer: NodeJS.Timeout | undefined
-    const late = new Promise<ActionResult>((answer) => {
-      timer = setTimeout(() => answer({ ok: true, text: action.late }), replyMs)
-    })
-    try {
-      return await Promise.race([job, late])
-    } finally {
-      clearTimeout(timer)
-    }
+    return early(
+      youtube.alone(action.label, () => action.run(params)),
+      replyMs,
+      action.late,
+    )
   }
 
   function stateOf(run: Run): RunView['state'] {
@@ -597,6 +646,15 @@ export function createPrepare(o: Options) {
       }
     },
     run,
+    // 아래는 시작·종료(onair.ts)가 쓴다
+    current,
+    save,
+    startable,
+    others,
+    look,
+    /** 방송 준비를 하는 중인지 */
+    preparing: () => !!doing,
+    stateOf,
 
     /** 기록에 적을 회차. 준비를 시작했거나 오늘이 그 예배 날일 때만 적어, 평일에 해 본 것이 다음 주일 요약에 섞이지 않게 한다 */
     runKey() {
@@ -620,12 +678,16 @@ export function createPrepare(o: Options) {
           ? {
               title: r.title,
               url: `https://www.youtube.com/watch?v=${r.broadcastId}`,
+              edit: `https://studio.youtube.com/video/${r.broadcastId}/edit`,
               privacy: r.seen?.privacy ?? '',
               readAt: r.seen?.at ?? 0,
             }
           : null,
         picture: r.thumbnail?.sha ?? '',
         uploaded: !!r.thumbnail && r.uploaded === r.thumbnail.sha,
+        startedAt: r.startedAt,
+        endedAt: r.endedAt,
+        peak: r.peak,
       }
     },
 

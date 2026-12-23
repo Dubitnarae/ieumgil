@@ -50,9 +50,18 @@ export type Seen = {
   hasAudio: boolean
 }
 
+/** 조건이 이어서 참이면 처음 참이 된 때, 아니면 undefined 를 주는 함수를 만든다 */
+export function holder() {
+  const since = new Map<string, number>()
+  return (id: string, on: boolean, now: number) => {
+    if (!on) since.delete(id)
+    else if (!since.has(id)) since.set(id, now)
+    return since.get(id)
+  }
+}
+
 export class Watch {
-  /** 조건이 이어서 참이 된 때 */
-  #since = new Map<string, number>()
+  #hold = holder()
   #lastSound = -Infinity
   #over = false
   #edges: number[] = []
@@ -104,13 +113,6 @@ export class Watch {
       if (ratio > worst.ratio) worst = { ratio, kind }
     }
     return worst
-  }
-
-  /** 조건이 이어서 참이면 처음 참이 된 때, 아니면 undefined */
-  #hold(id: string, on: boolean, now: number) {
-    if (!on) this.#since.delete(id)
-    else if (!this.#since.has(id)) this.#since.set(id, now)
-    return this.#since.get(id)
   }
 
   check(now: number, s: Seen): Alert[] {

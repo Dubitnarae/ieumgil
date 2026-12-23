@@ -209,6 +209,11 @@ export async function startServer(o: Options) {
       return onAir().prepare.lastBroadcast()
     },
     today: () => onAir().prepare.today(),
+    checks: () => onAir().air.checks(),
+    recheck(me) {
+      if (me.role === 'viewer') throw new Error('보기만 할 수 있는 역할입니다.')
+      return onAir().air.recheck()
+    },
     thumbnail: () => onAir().prepare.picture(),
     setThumbnail(me, image) {
       if (me.role === 'viewer') throw new Error('보기만 할 수 있는 역할입니다.')

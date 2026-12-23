@@ -54,6 +54,7 @@ const EASY: Record<string, string> = {
     '유튜브에 이음길 전용 스트림 키가 없습니다. 설정에서 [새 전용 키로 바꾸기]를 눌러 주세요.',
   liveBroadcastBindingNotAllowed: '이미 시작했거나 끝난 방송에는 스트림 키를 연결할 수 없습니다.',
   liveBroadcastDeletionNotAllowed: '송출 중인 방송은 지울 수 없습니다.',
+  invalidTransition: '유튜브가 아직 이 방송을 끝낼 수 없다고 합니다. 잠시 뒤 다시 눌러 주세요.',
   playlistNotFound:
     '유튜브에서 재생목록을 찾지 못했습니다. 설정 → 예배 종류에서 재생목록 이름을 확인해 주세요.',
   playlistItemsNotAccessible:
@@ -109,12 +110,20 @@ export type Broadcast = Video & {
   scheduledStartTime: string
   scheduledEndTime: string
   actualStartTime: string
+  actualEndTime: string
   privacyStatus: string
   /** created · ready · testing · live · complete … */
   lifeCycleStatus: string
   /** 걸려 있는 스트림 */
   boundStreamId: string
+  /** 영상이 들어오면 저절로 켜지는지, 끊기면 저절로 끝나는지 */
+  autoStart: boolean
+  autoStop: boolean
+  /** 보고 있는 사람. statistics 를 달라고 했을 때만 있다 */
+  viewers?: number
 }
+/** 유튜브가 영상을 받고 있는지. streamStatus: active·inactive·ready, health: good·ok·bad·noData */
+export type StreamState = { status: string; health: string }
 /** 방송의 글. 빈 칸은 보내지 않는다 */
 export type BroadcastText = { title: string; scheduledStartTime: string } & Partial<
   Pick<Broadcast, 'description' | 'categoryId' | 'scheduledEndTime'>
@@ -140,15 +149,21 @@ function readVideo(x: Json): Video {
 function readBroadcast(x: Json): Broadcast {
   const s = rec(x.snippet)
   const status = rec(x.status)
+  const details = rec(x.contentDetails)
+  const viewers = text(rec(x.statistics).concurrentViewers, 20)
   return {
     ...readVideo(x),
     publishedAt: text(s.publishedAt, 40),
     scheduledStartTime: text(s.scheduledStartTime, 40),
     scheduledEndTime: text(s.scheduledEndTime, 40),
     actualStartTime: text(s.actualStartTime, 40),
+    actualEndTime: text(s.actualEndTime, 40),
     privacyStatus: text(status.privacyStatus, 40),
     lifeCycleStatus: text(status.lifeCycleStatus, 40),
-    boundStreamId: text(rec(x.contentDetails).boundStreamId),
+    boundStreamId: text(details.boundStreamId),
+    autoStart: details.enableAutoStart === true,
+    autoStop: details.enableAutoStop === true,
+    ...(/^\d+$/.test(viewers) ? { viewers: Number(viewers) } : {}),
   }
 }
 const writeText = ({ title, scheduledStartTime, ...more }: BroadcastText) => ({
@@ -187,7 +202,7 @@ export function youtubeApi({ base, token, askMs, log, date, lost }: Options) {
     const path =
       verb === 'set'
         ? `/upload/youtube/v3/${what}/set`
-        : `/youtube/v3/${what}${verb === 'bind' ? '/bind' : ''}`
+        : `/youtube/v3/${what}${verb === 'bind' || verb === 'transition' ? `/${verb}` : ''}`
     let status = 0
     let raw = ''
     try {
@@ -290,6 +305,25 @@ export function youtubeApi({ base, token, askMs, log, date, lost }: Options) {
     broadcasts: (broadcastStatus: 'upcoming' | 'active' | 'completed') =>
       pages('liveBroadcasts.list', { part: BROADCAST, broadcastStatus }, readBroadcast),
     broadcast: (id: string) => one('liveBroadcasts.list', BROADCAST, id, readBroadcast),
+    /** 방송 중에 되풀이해 읽는 것: 켜졌는지, 몇 명이 보는지 */
+    onAir: (id: string) => one('liveBroadcasts.list', `${BROADCAST},statistics`, id, readBroadcast),
+    streamState: (id: string) =>
+      one('liveStreams.list', 'id,status', id, (x): StreamState => {
+        const s = rec(x.status)
+        return { status: text(s.streamStatus, 40), health: text(rec(s.healthStatus).status, 40) }
+      }),
+    /** 방송을 마감한다. 이미 끝났으면 된 것이다 */
+    async endBroadcast(id: string) {
+      try {
+        await ask('liveBroadcasts.transition', {
+          part: 'id,status',
+          id,
+          broadcastStatus: 'complete',
+        })
+      } catch (e) {
+        if ((e as YoutubeError).reason !== 'redundantTransition') throw e
+      }
+    },
     async insertBroadcast({
       privacyStatus,
       ...snippet

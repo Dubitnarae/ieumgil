@@ -51,6 +51,8 @@ export type ActionInfo = {
   auto: boolean
   /** 지금 누를 수 없는 이유. 없으면 누를 수 있다 */
   blocked?: string
+  /** 지금 누를 차례인 동작. 화면이 눈에 띄게 보인다. 모듈마다 많아야 하나 */
+  next?: boolean
   params?: Param[]
 }
 

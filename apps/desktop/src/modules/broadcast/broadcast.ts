@@ -1,13 +1,14 @@
 // 방송 모듈: OBS 와 유튜브를 이음 규격의 상태로 내준다. 하는 일은 저마다 파일이 있고, 여기서는 모으기만 한다.
-// 시작·종료(Phase 3), 캡처(Phase 4)가 이 모듈에 차례로 붙는다.
+// 캡처(Phase 4)가 이 모듈에 붙는다.
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { statSync } from 'node:fs'
 import { win32 } from 'node:path'
-import { findRef, type ObsChoices, type ObsRef } from '../../../../../packages/shared/api.ts'
+import { findRef, type ObsChoices } from '../../../../../packages/shared/api.ts'
 import type {
   ActionInfo,
   ActionResult,
+  Alert,
   Level,
   Metric,
   Module,
@@ -17,7 +18,8 @@ import type { Db } from '../../db/db.ts'
 import { NO_LOG, scrub, type Log } from '../../log.ts'
 import type { Settings } from '../../settings.ts'
 import { toBar, toDb, Watch, type Channel } from './alerts.ts'
-import { linkObs, type ObsState } from './obs.ts'
+import { linkObs, showing } from './obs.ts'
+import { createOnAir } from './onair.ts'
 import { createPrepare } from './prepare.ts'
 import { createStreamKey } from './streamkey.ts'
 import { createYoutube } from './youtube.ts'
@@ -40,10 +42,16 @@ type Options = {
   now?: () => number
   /** 브라우저를 여는 법, 가상 유튜브의 주소 */
   youtube?: Pick<Parameters<typeof createYoutube>[0], 'openUrl' | 'endpoints'>
+  /** 방송실 PC 의 경고. 시작 전 점검에 함께 보인다 */
+  pc?: () => Alert[]
   /** 아래는 시험용 */
   retry?: (n: number) => number
   askMs?: number
   replyMs?: number
+  waitMs?: number
+  readMs?: number
+  retryMs?: number[]
+  tickMs?: number
   exists?: (file: string) => boolean
   running?: (image: string) => Promise<boolean>
   launch?: (exe: string, cwd: string) => Promise<void>
@@ -54,12 +62,6 @@ const two = (n: number) => String(n).padStart(2, '0')
 const hms = (ms: number) => {
   const s = Math.max(0, Math.floor(ms / 1000))
   return `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`
-}
-
-/** 지금 OBS 에 떠 있는 장면이 설정에서 고른 장면인지 */
-function showing(s: ObsState, want: ObsRef | null) {
-  const r = findRef(s.scenes, want)
-  return !!r && !!s.scene && (r.uuid ? r.uuid === s.scene.uuid : r.name === s.scene.name)
 }
 
 /** Windows 작업 관리자에 그 이름의 프로그램이 떠 있는지 */
@@ -99,11 +101,16 @@ export function createBroadcast(o: Options) {
   let tell = () => {}
   let closed = false
 
+  // 맨 처음 이어질 때는 아직 없다
+  let onAir: ReturnType<typeof createOnAir> | undefined
   const connect = () =>
     linkObs(
       target,
       {
-        change: () => tell(),
+        change() {
+          onAir?.match()
+          tell()
+        },
         meters(inputs) {
           const input = findRef(inputs, conf.audioInput)
           if (!input) return
@@ -141,7 +148,6 @@ export function createBroadcast(o: Options) {
     }
     tell()
   })
-  const tick = setInterval(() => tell(), TICK_MS)
   const youtube = createYoutube({ settings, log, now, change: () => tell(), ...o.youtube })
   // link 는 OBS 설정이 바뀌면 새것이 되므로 부를 때마다 지금 것을 쓴다
   const streamKey = createStreamKey({
@@ -160,6 +166,30 @@ export function createBroadcast(o: Options) {
     change: () => tell(),
     replyMs: o.replyMs,
   })
+  const air = createOnAir({
+    conf: () => conf,
+    obs: () => link.seen,
+    ask: (type, data) => link.ask(type, data),
+    youtube,
+    streamKey,
+    prepare,
+    pc: o.pc ?? (() => []),
+    log,
+    now,
+    change: () => tell(),
+    replyMs: o.replyMs,
+    waitMs: o.waitMs,
+    readMs: o.readMs,
+    retryMs: o.retryMs,
+  })
+  onAir = air
+  // 끝내지 않은 회차가 있으면 OBS 에 붙기 전까지는 송출 중이었다고 본다. 못 붙으면 끊김 경고가 뜨게
+  const left = prepare.current()
+  if (left.state === 'live' && !left.endedAt) link.seen.streaming = true
+  const tick = setInterval(() => {
+    void air.tick()
+    tell()
+  }, o.tickMs ?? TICK_MS)
 
   function soundMetrics(t: number, main: boolean): Metric[] {
     const input = conf.audioInput
@@ -177,15 +207,18 @@ export function createBroadcast(o: Options) {
           main,
         },
       ]
-    const names = channels.length === 1 ? ['소리'] : ['소리 왼쪽', '소리 오른쪽']
-    return channels.map((c, i) => ({
-      id: `sound${i}`,
-      label: names[i],
-      value: `${Math.round(c.peak)} dB`,
+    const show = (id: string, label: string, peak: number, big: boolean): Metric => ({
+      id,
+      label,
+      value: `${Math.round(peak)} dB`,
       sub: input.name,
-      bar: toBar(c.peak),
-      main,
-    }))
+      bar: toBar(peak),
+      main: big,
+    })
+    // 첫 화면의 큰 칸은 넷뿐이라 더 큰 쪽 하나만 올린다
+    const all = show('sound', '소리', Math.max(...channels.map((c) => c.peak)), main)
+    const names = channels.length > 1 ? ['소리 왼쪽', '소리 오른쪽'] : []
+    return [all, ...names.map((n, i) => show(`sound${i}`, n, channels[i].peak, false))]
   }
 
   function status(): ModuleStatus {
@@ -193,9 +226,9 @@ export function createBroadcast(o: Options) {
     const s = link.seen
     const connected = s.link === 'on'
     const waiting = showing(s, conf.waitingScene)
-    // 본 화면을 정하지 않았으면 대기 화면이 아닌 장면을 본 화면으로 본다
-    const main = conf.mainScene ? showing(s, conf.mainScene) : !!s.scene && !waiting
+    const main = air.onMain()
     const today = prepare.status()
+    const flow = air.status()
     const seen = watch.check(t, {
       connected,
       badPassword: s.link === 'password',
@@ -204,7 +237,7 @@ export function createBroadcast(o: Options) {
       onMain: main,
       hasAudio: !!conf.audioInput,
     })
-    const alerts = [...seen, ...today.alerts]
+    const alerts = [...seen, ...flow.alerts, ...today.alerts]
     const worst: Level = alerts.some((a) => a.level === 'bad')
       ? 'bad'
       : alerts.length
@@ -212,8 +245,12 @@ export function createBroadcast(o: Options) {
         : 'ok'
     const rest = {
       alerts,
-      actions: [LAUNCH, ...today.actions],
-      metrics: [today.metric, youtube.metric()],
+      actions: [
+        LAUNCH,
+        ...today.actions.map((a) => (a.id === flow.next ? { ...a, next: true } : a)),
+        ...flow.actions,
+      ],
+      metrics: [...flow.metrics, today.metric, youtube.metric()],
     }
     if (s.link === 'password')
       return {
@@ -244,7 +281,13 @@ export function createBroadcast(o: Options) {
     return {
       ...rest,
       level: worst,
-      headline: !live ? '송출 안 함' : s.reconnecting ? '다시 연결 중' : '송출 중',
+      headline: flow.stopped
+        ? '송출이 멈춤'
+        : !live
+          ? '송출 안 함'
+          : s.reconnecting
+            ? '다시 연결 중'
+            : '송출 중',
       detail: live ? `${scene} · ${time}` : `지금 장면: ${scene}`,
       // 방송 중에는 방송 숫자를 첫 화면 큰 칸에 올리고, 평소에는 PC 숫자가 보이게 한다
       metrics: [
@@ -255,6 +298,7 @@ export function createBroadcast(o: Options) {
           sub: waiting ? '대기 화면' : main ? '본 화면' : '',
         },
         { id: 'time', label: '송출 시간', value: time, sub: live ? '' : '송출 안 함', main: live },
+        ...flow.metrics,
         {
           id: 'frames',
           label: '빠진 프레임',
@@ -263,7 +307,8 @@ export function createBroadcast(o: Options) {
           main: live,
         },
         ...soundMetrics(t, live),
-        ...rest.metrics,
+        today.metric,
+        youtube.metric(),
       ],
     }
   }
@@ -298,13 +343,16 @@ export function createBroadcast(o: Options) {
     info: { id: 'broadcast', name: '방송' },
     status,
     onChange: (f) => void (tell = f),
-    run: (action, params, by) =>
-      action === LAUNCH.id ? launchObs() : prepare.run(action, params, by),
+    run(action, params, by) {
+      if (action === LAUNCH.id) return launchObs()
+      return air.has(action) ? air.run(action) : prepare.run(action, params, by)
+    },
     preview: () => (link.seen.link === 'on' ? shot : undefined),
     close() {
       closed = true
       clearInterval(tick)
       link.close()
+      air.close()
       prepare.close()
       youtube.close()
     },
@@ -314,6 +362,7 @@ export function createBroadcast(o: Options) {
     youtube,
     streamKey,
     prepare,
+    air,
     /** 설정 화면에서 고를 장면과 입력. 연결 전이면 null(오류가 아니라 상태라서 기록에 남기지 않는다) */
     choices(): ObsChoices | null {
       const s = link.seen
