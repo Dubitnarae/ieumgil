@@ -744,6 +744,8 @@ test('비공개 시험은 일찍 나가도 알리지 않고, 예배 날이 아�
   await goTo('2026-12-23T14:00')
   await ready({ privacy: 'private' })
   expect(await press('start')).toMatchObject({ ok: true })
+  // 켜지기 전에 시계를 돌리면 유튜브가 돌린 뒤의 시각에 시작한 것으로 적는다
+  await soon(() => expect(life()).toEqual(['live']))
   await pass(5000)
   expect(alert('too-early')).toBeUndefined()
   expect(alert('too-long')).toBeUndefined()
