@@ -236,7 +236,8 @@ export function linkObs(
     old?.removeAllListeners()
     void old?.disconnect().catch(() => {})
     Object.assign(seen, { link, scene: undefined, scenes: [], inputs: [] })
-    Object.assign(seen, { reconnecting: false, startingAt: 0 })
+    // startingAt 은 둔다. 연결만 끊긴 OBS 는 아직 시작하는 중이라, 다시 붙자마자 또 시작시키면 안 된다
+    seen.reconnecting = false
     hooks.change()
     if (!closed && link === 'off') wait = setTimeout(attempt, retry(tries++))
   }

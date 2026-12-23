@@ -188,11 +188,7 @@ function check(raw: unknown, id: string): ServiceSettings {
 
 export type Runs = ReturnType<typeof openRuns>
 
-type Kept = {
-  settings: ServiceSettings
-  /** 이름으로 찾아 둔 재생목록 */
-  playlist?: { id: string; name: string; channelId: string }
-}
+type Kept = { settings: ServiceSettings }
 
 export function openRuns(db: Db, now: () => number) {
   const saved = JSON.parse(db.getService(SUNDAY2.id) ?? '{}') as Partial<Kept>
@@ -235,10 +231,6 @@ export function openRuns(db: Db, now: () => number) {
       if (changed.length) keep({ settings: next })
       return changed.map((k) => NAMES[k])
     },
-    /** 찾아 둔 재생목록의 ID. 이름이나 채널이 다르면 빈 글 */
-    playlist: (name: string, channelId: string) =>
-      kept.playlist?.name === name && kept.playlist.channelId === channelId ? kept.playlist.id : '',
-    setPlaylist: (playlist: NonNullable<Kept['playlist']>) => keep({ playlist }),
 
     all: () => [...runs.values()],
     /** 그날의 마지막 회차 */

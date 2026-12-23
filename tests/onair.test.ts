@@ -648,3 +648,194 @@ test('시간표가 할 수 있는 것과 사람만 하는 것이 나뉘고, 보�
   expect(() => api.recheck(me)).toThrow('보기만 할 수 있는 역할입니다.')
   expect(api.checks(me)).toMatchObject({ list: expect.any(Array) })
 })
+
+/** 사람이 OBS 에 다른 키를 넣는다. 되돌리는 함수를 준다 */
+function otherKey() {
+  const { type, settings: old } = obs.service
+  obs.setService(type, { ...old, key: 'fake-other-key-0000' })
+  return () => obs.setService(type, old)
+}
+
+test('송출이 멈춘 뒤 OBS 를 닫아도 유튜브가 켜져 있다고 계속 알린다', async () => {
+  await live()
+  obs.stopStream()
+  await soon(() => expect(alert('stopped')).toBeDefined())
+  await obs.kill()
+  await soon(() => expect(status().headline).not.toBe('송출이 멈춤'))
+  await pass(30_000)
+  expect(alert('stopped')).toMatchObject({
+    level: 'bad',
+    text: expect.stringContaining('OBS를 켜고'),
+  })
+  expect(broadcast.air.onAir()).toBe(true)
+  expect(await press('end')).toMatchObject({ ok: true })
+  expect(alert('stopped')).toBeUndefined()
+  // 끊긴 OBS 가 보내고 있었다는 기억이 남으면 창을 닫을 때마다 묻고 다음 준비를 막는다
+  expect(broadcast.air.onAir()).toBe(false)
+})
+
+test('OBS 가 죽은 채 방송을 끝내면 송출 중이라는 기억이 남지 않는다', async () => {
+  await live()
+  await obs.kill()
+  await soon(() => expect(status().headline).toBe('OBS 연결 끊김'))
+  await press('end')
+  expect(broadcast.air.onAir()).toBe(false)
+  expect(action('prepare').blocked).toBeFalsy()
+})
+
+test('준비하지 않고 송출하면 아무도 볼 수 없다고 알리고 [방송 종료]를 권한다', async () => {
+  obs.startStream()
+  await soon(() => expect(alert('nobody')).toMatchObject({ level: 'bad' }))
+  expect(next()).toEqual(['end'])
+  expect(alert('not-ready')).toBeUndefined()
+  expect(await press('end')).toMatchObject({ ok: true })
+  expect(obs.streaming).toBe(false)
+  expect(alert('nobody')).toBeUndefined()
+  expect(next()).toEqual(['prepare'])
+})
+
+test('준비한 예배 시각에 OBS 가 다른 키로 보내고 있으면 알린다', async () => {
+  await ready()
+  const back = otherKey()
+  await goTo('2026-12-27T09:00')
+  obs.startStream()
+  await pass(1000)
+  expect(alert('other-key')).toBeUndefined()
+  await goTo('2026-12-27T11:25')
+  expect(alert('other-key')).toMatchObject({ level: 'bad' })
+  expect(count('StopStream')).toBe(0)
+  obs.stopStream()
+  back()
+  await soon(() => expect(alert('other-key')).toBeUndefined())
+})
+
+test('다른 예배를 이음길 키로 보내 주일2부 방송이 일찍 켜지면 알리고, 끝낸 뒤 다시 준비하게 한다', async () => {
+  await goTo('2026-12-27T09:00')
+  await ready()
+  obs.startStream()
+  await soon(() => expect(alert('too-early')).toMatchObject({ level: 'bad' }))
+  // 2부 시각을 넘겨 끝냈어도 2부 예배를 마친 것이 아니다
+  await goTo('2026-12-27T11:35')
+  expect(alert('too-early')).toBeUndefined()
+  expect(await press('end')).toMatchObject({ ok: true })
+  expect(next()).toEqual(['prepare'])
+  expect(alert('not-ready')).toBeDefined()
+})
+
+test('비공개 시험은 일찍 나가도 알리지 않고, 예배 날이 아니면 시작한 지 두 시간쯤 뒤에 켜 둔 것을 알린다', async () => {
+  await goTo('2026-12-23T14:00')
+  await ready({ privacy: 'private' })
+  expect(await press('start')).toMatchObject({ ok: true })
+  await pass(5000)
+  expect(alert('too-early')).toBeUndefined()
+  expect(alert('too-long')).toBeUndefined()
+  await goTo('2026-12-23T17:00')
+  expect(alert('too-long')).toMatchObject({ level: 'warn' })
+})
+
+test('며칠 전에 끝내지 않은 방송은 끝내라고만 하고, 이어서 시작하거나 준비하지 못한다', async () => {
+  await live()
+  obs.stopStream()
+  await soon(() => expect(alert('stopped')).toBeDefined())
+  hub.close()
+  shift += 3 * 1440 * MIN
+  open()
+  await linked()
+  expect(alert('stopped')?.text).toContain('지난번에 끝내지 않은 방송')
+  expect(next()).toEqual(['end'])
+  for (const id of ['start', 'prepare'])
+    expect(action(id).blocked).toContain('지난번에 끝내지 않은')
+  expect(await press('end')).toMatchObject({ ok: true })
+  expect(life()).toEqual(['complete'])
+  expect(alert('stopped')).toBeUndefined()
+})
+
+test('바로 실패한 시작도 경고로 남고, 30분이 지나거나 OBS 에서 시작되면 사라진다', async () => {
+  await ready()
+  obs.scenario = 'refuse-start'
+  await press('start')
+  expect(alert('start-failed')).toMatchObject({ level: 'bad' })
+  await pass(31 * MIN)
+  expect(alert('start-failed')).toBeUndefined()
+  await press('start')
+  expect(alert('start-failed')).toBeDefined()
+  obs.scenario = 'normal'
+  obs.startStream()
+  await soon(() => expect(today().state).toBe('live'))
+  expect(alert('start-failed')).toBeUndefined()
+})
+
+test('OBS 가 아직 시작하는 중에 [방송 종료]를 누르면 나가기를 기다렸다가 멈춘다', async () => {
+  restart({ waitMs: 100 })
+  await linked()
+  await ready()
+  obs.startMs = 500
+  expect(await press('start')).toMatchObject({ ok: false })
+  expect(await press('end')).toMatchObject({ ok: true })
+  expect(obs.streaming).toBe(false)
+  expect(count('StopStream')).toBe(1)
+  await new Promise((r) => setTimeout(r, 500))
+  expect(obs.streaming).toBe(false)
+})
+
+test('송출을 멈춘 직후 유튜브가 뒤늦게 켜져도 켜 둔 채 끝냈다고 하지 않는다', async () => {
+  restart({ retryMs: [0, 100, 300] })
+  await linked()
+  await ready()
+  await press('start')
+  const [b] = made()
+  b.status.lifeCycleStatus = 'ready'
+  yt.studio.details(b.id, { enableAutoStart: true })
+  yt.liveMs = 5000
+  const end = press('end')
+  setTimeout(() => yt.studio.turn(b.id, 'live'), 60)
+  expect(await end).toMatchObject({ ok: true })
+  expect(life()).toEqual(['complete'])
+})
+
+test('마감하지 못한 방송을 OBS 에서 다시 시작하면 이어서 나가는 것으로 본다', async () => {
+  await live()
+  yt.scenario = 'quota'
+  await press('end')
+  expect(alert('not-finished')).toBeDefined()
+  yt.scenario = 'normal'
+  await pass(5000)
+  obs.startStream()
+  await soon(() => expect(broadcast.prepare.current().endedAt).toBe(0))
+  expect(alert('not-finished')).toBeUndefined()
+  expect(await press('end')).toMatchObject({ ok: true })
+  expect(life()).toEqual(['complete'])
+})
+
+test('비공개로 알고 눌렀는데 공개로 바뀌어 있으면 시작하지 않고 다시 묻는다', async () => {
+  await ready({ privacy: 'private' })
+  yt.studio.share(made()[0].id, 'public')
+  expect(await press('start')).toMatchObject({
+    ok: false,
+    text: expect.stringContaining('비공개에서 바뀌어'),
+  })
+  expect(count('StartStream')).toBe(0)
+  expect(await press('start')).toMatchObject({ ok: true })
+})
+
+test('저장하지 못해도 방송은 끝까지 끝낸다', async () => {
+  await live()
+  const { putRun } = db
+  db.putRun = () => {
+    throw new Error('디스크가 가득 참')
+  }
+  expect(await press('end')).toMatchObject({ ok: true })
+  db.putRun = putRun
+  expect(obs.streaming).toBe(false)
+  expect(life()).toEqual(['complete'])
+})
+
+test('PC 시계가 뒤로 맞춰져도 유튜브를 계속 읽는다', async () => {
+  await live()
+  yt.viewers = 77
+  // 가상 유튜브도 같은 시계를 써서, 방송이 앞날에 만들어진 것이 되지 않게 함께 옮긴다
+  made()[0].snippet.publishedAt = new Date(now() - 120 * MIN).toISOString()
+  await pass(-60 * MIN)
+  await pass(15_000)
+  expect(metric('viewers')).toMatchObject({ value: '77명' })
+})

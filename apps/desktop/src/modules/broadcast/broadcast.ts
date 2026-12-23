@@ -154,12 +154,14 @@ export function createBroadcast(o: Options) {
     settings,
     youtube,
     ask: (type, data) => link.ask(type, data),
+    onAir: () => !!onAir?.onAir(),
   })
   const prepare = createPrepare({
     db,
     folder,
     youtube,
     streamId: streamKey.streamId,
+    sameKey: streamKey.same,
     streaming: () => link.seen.streaming,
     log,
     now,
@@ -183,9 +185,10 @@ export function createBroadcast(o: Options) {
     retryMs: o.retryMs,
   })
   onAir = air
-  // 끝내지 않은 회차가 있으면 OBS 에 붙기 전까지는 송출 중이었다고 본다. 못 붙으면 끊김 경고가 뜨게
+  // 끝내지 않은 회차가 있으면 OBS 에 붙기 전까지는 송출 중이었다고 본다. 못 붙으면 끊김 경고가 뜨게.
+  // 며칠 전에 끝내지 않은 것은 그렇지 않다
   const left = prepare.current()
-  if (left.state === 'live' && !left.endedAt) link.seen.streaming = true
+  if (left.state === 'live' && !left.endedAt && !prepare.stale(left)) link.seen.streaming = true
   const tick = setInterval(() => {
     void air.tick()
     tell()

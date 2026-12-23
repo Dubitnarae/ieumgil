@@ -236,6 +236,28 @@ test('송출 중이거나 OBS 가 꺼져 있으면 넣지도 되돌리지도 않
   await expect(streamKey.put()).rejects.toThrow('OBS를 켠 뒤 다시 눌러 주세요')
 })
 
+test('송출 중에는 전용 키를 새것으로 바꾸지 않는다', async () => {
+  const streamKey = await ready()
+  await streamKey.make(false)
+  await obsUp()
+  obs.startStream()
+  await vi.waitFor(() => expect(broadcast.air.onAir()).toBe(true))
+  await expect(streamKey.make(true)).rejects.toThrow('전용 키를 바꿀 수 없습니다')
+  expect(made()).toHaveLength(1)
+  obs.stopStream()
+  await vi.waitFor(() => expect(broadcast.air.onAir()).toBe(false))
+  await streamKey.make(true)
+  expect(made()).toHaveLength(2)
+})
+
+test('주소도 키도 비어 있는 직접 입력 설정은 사람의 원래 키로 보관하지 않는다', async () => {
+  const streamKey = await ready()
+  await streamKey.make(false)
+  obs.setService('rtmp_custom', { server: '', key: '' })
+  await streamKey.put()
+  expect(await streamKey.view()).toMatchObject({ obs: 'ours', original: false })
+})
+
 test('원래 설정을 잠가서 보관하지 못하면 OBS 를 바꾸지 않는다', async () => {
   const streamKey = await ready()
   await streamKey.make(false)
@@ -345,6 +367,8 @@ test('스트림 키는 전용 키도 사람의 키도 저장한 것(잠긴 글)�
   await tell(streamKey.restore())
   obs.startStream()
   await tell(streamKey.put())
+  obs.stopStream()
+  await vi.waitFor(() => expect(broadcast.air.onAir()).toBe(false))
   yt.failNext('liveStreams.insert', 'drop')
   await tell(streamKey.make(true))
   await off()

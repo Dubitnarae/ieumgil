@@ -324,6 +324,7 @@ test('이어받을 만한 방송이 둘이면 고르지 않고 멈춘다', async
   yt.failNext('liveBroadcasts.insert', 'drop')
   await press()
   const theirs = yt.studio.add({ title: TITLE, at: at('2026-12-27T11:30') })
+  yt.studio.details(theirs, { enableAutoStart: true, enableAutoStop: false })
   const writes = yt.writes.length
   expect(await press()).toMatchObject({ ok: false, text: expect.stringContaining('둘 이상') })
   clock.t += 31_000
@@ -458,7 +459,7 @@ test('재생목록이 없거나 같은 이름이 둘이면 멈추고, 재생목�
   set({ playlist: '없는 재생목록' })
   expect(await press()).toMatchObject({
     ok: false,
-    text: expect.stringContaining("재생목록 '없는 재생목록'을(를) 찾지 못했습니다"),
+    text: expect.stringContaining('재생목록 「없는 재생목록」을(를) 찾지 못했습니다'),
   })
   expect([...yt.playlists.keys()]).toEqual(lists)
   expect(broadcast.status().alerts[0].text).toBe(
@@ -1034,4 +1035,51 @@ test('화면으로 가는 모든 글과 DB·로그·오류 글에 비밀값이 �
   const secrets = [...yt.secrets, 'fake-client-secret', 'fake-client-id']
   expect(secrets.length).toBeGreaterThan(8)
   for (const secret of secrets) expect(everything, secret).not.toContain(secret)
+})
+
+test('유튜브에서 전용 키가 바뀌어 있으면 방송을 만들지 않고 알린다', async () => {
+  await ready()
+  const stream = [...yt.streams.values()].findLast((s) => s.by === 'api')!
+  stream.cdn.ingestionInfo.streamName = 'fake-reset-key-0000'
+  const r = await press()
+  expect(r).toMatchObject({ ok: false, text: expect.stringContaining('[새 전용 키로 바꾸기]') })
+  expect(r.text).not.toContain('fake-reset-key')
+  expect(made()).toEqual([])
+})
+
+test('PC 시계가 크게 틀린 채 켜고 바로 누르면 틀린 날짜로 만들지 않고, 다시 누르면 바른 날짜로 만든다', async () => {
+  await ready()
+  clock.off = -7 * DAY
+  restart()
+  expect(today().day).toBe('2026-12-20')
+  expect(await press()).toMatchObject({ ok: false, text: expect.stringContaining('PC 시계') })
+  expect(made()).toEqual([])
+  expect(today().day).toBe('2026-12-27')
+  expect(await press()).toMatchObject({ ok: true })
+  expect(one().snippet.title).toBe(TITLE)
+})
+
+test('이름이 같은 새 재생목록으로 바꾸면 옛 목록이 아니라 새 목록에 넣는다', async () => {
+  await ready()
+  await press()
+  const old = [...yt.playlists.values()].find((p) => p.snippet.title === '2부주일예배')!
+  old.snippet.title = '2부주일예배 지난 것'
+  const id = 'fake-list-새-목록'
+  const title = '2부주일예배'
+  yt.playlists.set(id, { ...old, id, snippet: { ...old.snippet, title } })
+  yt.studio.turn(made()[0].id, 'complete')
+  clock.t += 7 * DAY
+  expect(await press()).toMatchObject({ ok: true })
+  expect([...yt.items.values()].at(-1)?.snippet.playlistId).toBe(id)
+})
+
+test('날짜가 지난 예약이라도 스튜디오에서 앞날로 미룬 것은 지우지 않는다', async () => {
+  await ready()
+  await press()
+  const [b] = made()
+  b.snippet.scheduledStartTime = new Date(at('2027-01-10T11:30')).toISOString()
+  clock.t += 4 * DAY
+  await act('cleanup')
+  expect(made().map((x) => x.id)).toEqual([b.id])
+  expect(log.read().length).toBeGreaterThan(0)
 })

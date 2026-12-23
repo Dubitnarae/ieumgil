@@ -32,6 +32,8 @@ type Options = {
   settings: Settings
   youtube: Youtube
   ask: ReturnType<typeof linkObs>['ask']
+  /** 끝내지 않은 방송이 있는지 */
+  onAir: () => boolean
 }
 
 export function createStreamKey(o: Options) {
@@ -75,13 +77,17 @@ export function createStreamKey(o: Options) {
     s.streamServiceType === TYPE &&
     s.streamServiceSettings.service === YOUTUBE.service &&
     keyIn(s) === kept?.key
-  /** 사람이 넣은 설정인지. 이음길이 만든 키이거나 유튜브 키 칸이 비어 있으면 아니다 */
+  /** 사람이 넣은 설정인지. 이음길이 만든 키이거나, 유튜브 키 칸이나 직접 적는 주소 칸이 비어 있으면 아니다 */
   const isTheirs = (s: Service) =>
-    keyIn(s) ? ![kept?.key, ...(kept?.old ?? [])].includes(keyIn(s)) : s.streamServiceType !== TYPE
+    keyIn(s)
+      ? ![kept?.key, ...(kept?.old ?? [])].includes(keyIn(s))
+      : s.streamServiceType !== TYPE && !!text(s.streamServiceSettings.server)
 
   return {
     /** 방송을 걸(bind) 전용 스트림의 ID. 키가 없거나 다른 채널 것이면 빈 글 */
     streamId: () => current()?.id ?? '',
+    /** 유튜브에서 읽은 키가 보관한 것과 같은지. 스튜디오에서 키를 재설정하면 달라진다. 못 읽었으면 막지 않는다 */
+    same: (key: string) => !key || key === current()?.key,
     async view(): Promise<StreamKeyView> {
       const channel = youtube.view().channel
       const otherChannel = !!kept && !!channel && kept.channelId !== channel.id
@@ -103,6 +109,11 @@ export function createStreamKey(o: Options) {
         const api = youtube.api()
         const channelId = youtube.view().channel!.id
         if (current() && !again) return { text: '전용 스트림 키를 이미 만들어 두었습니다.' }
+        // 나가고 있는 방송은 앞의 키에 걸려 있다. 바꾸면 다시 이을 때 새 키로 나가 아무도 보지 못한다
+        if (again && o.onAir())
+          throw new Error(
+            '방송이 나가는 중이거나 끝내지 않은 방송이 있어 전용 키를 바꿀 수 없습니다. [방송 종료]를 누른 뒤 다시 눌러 주세요.',
+          )
         // shortcut: 만들어 놓고 답이 끊기면 그 스트림은 쓰이지 않은 채 유튜브에 남는다, 자주 생기면 목록에서 찾아 쓴다
         const { id, key } = await api.insertStream('이음길 전용')
         const next = { id, channelId, key, old: kept ? [kept.key, ...kept.old] : [] }

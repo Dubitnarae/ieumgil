@@ -47,6 +47,8 @@ const EASY: Record<string, string> = {
     '유튜브가 이 카테고리를 받지 않습니다. 설정 → 예배 종류에서 카테고리를 비우고 다시 해 주세요.',
   scheduledStartTimeRequired: WHEN,
   invalidScheduledStartTime: WHEN,
+  invalidScheduledEndTime:
+    '이 방송에 적힌 끝 예정 시각이 새 시작 시각보다 빠릅니다. 스튜디오에서 끝 시각을 고치거나 지운 뒤 다시 눌러 주세요.',
   MODIFICATION_NOT_ALLOWED: '지금은 이 방송을 고칠 수 없습니다. 이미 시작했거나 끝난 방송입니다.',
   liveBroadcastNotFound: MISSING,
   videoNotFound: MISSING,

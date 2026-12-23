@@ -22,7 +22,7 @@ import type {
 import { scrub, type Log } from '../../log.ts'
 import { holder } from './alerts.ts'
 import { showing, type linkObs, type ObsState } from './obs.ts'
-import { early, find, short, stateAt, type Prepare } from './prepare.ts'
+import { early, find, LEFT, short, stateAt, type Prepare } from './prepare.ts'
 import { dayOf, type Run } from './runs.ts'
 import type { StreamKey } from './streamkey.ts'
 import type { Broadcast, StreamState, YoutubeError } from './youtube-api.ts'
@@ -51,6 +51,12 @@ const NOT_LIVE_MS = 90_000
 const HEALTH_MS = 30_000
 const SOON_MS = 10 * MIN
 const LONG_MS = 30 * MIN
+/** 예배보다 이만큼 넘게 일찍 나가는 공개 방송은 다른 예배를 보내는 것일 수 있다 */
+const EARLY_MS = 60 * MIN
+/** 예배보다 이만큼 넘게 일찍 시작한 것은 끝난 때와 상관없이 그 예배의 방송으로 보지 않는다 */
+const OTHER_MS = 120 * MIN
+/** [방송 시작]이 실패했다는 경고를 두는 시간. 시험하다 만 것이 며칠 뒤까지 위험으로 남지 않게 */
+const FAILED_MS = 30 * MIN
 /** OBS 가 거절할 때의 번호 */
 const RUNNING = 500
 const NOT_RUNNING = 501
@@ -65,13 +71,21 @@ const TEXT = {
   notFinished:
     '유튜브 방송을 마감하지 못했습니다. 인터넷을 확인하고 [방송 종료]를 한 번 더 눌러 주세요. 계속 안 되면 스튜디오에서 끝내 주세요.',
   notReady: '방송 준비가 되지 않았습니다. [방송 준비]를 눌러 주세요.',
+  stoppedOff:
+    '송출이 멈췄습니다. 이어서 하려면 OBS를 켜고 [방송 다시 잇기], 끝낸 것이면 [방송 종료]를 눌러 주세요.',
+  nobody:
+    '송출은 나가지만 준비한 유튜브 방송이 없어 아무도 볼 수 없습니다. [방송 종료]를 누르고 [방송 준비]부터 해 주세요.',
+  otherKey:
+    'OBS가 이음길 키가 아닌 다른 키로 보내고 있어, 오늘 준비한 방송은 켜지지 않습니다. OBS에서 그 방송을 끝낸 뒤 [방송 시작]을 눌러 주세요.',
   tooLong: '방송이 아직 나가고 있습니다. 끝났으면 [방송 종료]를 눌러 주세요.',
   private: '시험 방송(비공개)입니다. 다른 사람은 볼 수 없습니다.',
 }
 const OBS_OFF = 'OBS와 연결되어 있지 않습니다. OBS를 켠 뒤 다시 눌러 주세요.'
 const NOT_ON_AIR = '송출 중이 아닙니다.'
-const NO_YOUTUBE =
-  '유튜브를 확인하지 못했습니다. 인터넷을 확인해 주세요. 급하면 OBS에서 [방송 시작]을 눌러도 됩니다. 이음길이 이어서 봅니다.'
+/** 이음길이 유튜브를 쓰지 못해도 준비한 방송은 OBS 만으로 켜진다 */
+const BY_HAND =
+  '급하면 OBS를 먼저 대기 화면으로 바꾸고 OBS에서 [방송 시작]을 눌러도 됩니다. 준비한 방송이 그대로 켜지고, 이음길이 이어서 봅니다.'
+const NO_YOUTUBE = `유튜브를 확인하지 못했습니다. 인터넷을 확인해 주세요. ${BY_HAND}`
 const NOT_STARTED =
   'OBS가 송출을 시작하지 못했습니다. OBS 창에 뜬 안내를 확인해 주세요. 방송을 고르라는 창이면 OBS의 유튜브 계정 연결을 끊어야 합니다.'
 const STOP_BY_HAND = 'OBS에서 [방송 중단]을 눌러 주세요.'
@@ -118,8 +132,8 @@ export function createOnAir(o: Options) {
   /** 돌고 있는 [방송 시작]. 종료가 기다린다 */
   let starting: Promise<unknown> | undefined
   let ending = false
-  /** 먼저 답한 뒤에 실패한 [방송 시작] */
-  let failed: { text: string; at: number } | undefined
+  /** OBS 에 시작시킨 뒤에 실패했거나, 먼저 답한 뒤에 실패한 것 */
+  let failed: { text: string; at: number; run: string } | undefined
   /** 유튜브에서 마지막으로 읽은 것 */
   let seen:
     { id: string; at: number; gone: number; b?: Broadcast; stream?: StreamState } | undefined
@@ -131,13 +145,19 @@ export function createOnAir(o: Options) {
     Date.parse(`${run.day}T${prepare.service()[which]}:00+09:00`)
   /** 이 회차의 방송을 이음길 전용 키로 보내고 있는지 */
   const sending = () => obs().streaming && ours !== false
+  /** OBS 가 송출을 시작하려고 연결하는 중인지 */
+  const connecting = () => now() - obs().startingAt < STARTING_MS
   /** 예배까지 마친 회차인지. 예배 시각 전에 끝난 것은 시험이었으므로 다시 준비해야 한다 */
-  const over = (run: Run) => run.state === 'done' && run.endedAt >= clockOf(run, 'start')
+  const over = (run: Run) =>
+    run.state === 'done' &&
+    run.endedAt >= clockOf(run, 'start') &&
+    run.startedAt >= clockOf(run, 'start') - OTHER_MS
   const sameRun = (run: Run) => (seen?.id === run.broadcastId ? seen : undefined)
   /** 방금 읽은 유튜브 상태. 오래됐으면 모르는 것이다 */
   function fresh(run: Run) {
     const s = sameRun(run)
-    return s && now() - s.at <= STALE_MS ? s : undefined
+    // PC 시계가 뒤로 맞춰지면 차이가 음수가 된다
+    return s && Math.abs(now() - s.at) <= STALE_MS ? s : undefined
   }
   /** 유튜브에서 이미 끝났는지. 한 번 안 보인 것은 답이 어긋난 것일 수 있어 두 번 이어서 없을 때만 지워진 것으로 본다 */
   const gone = (run: Run) => {
@@ -179,13 +199,20 @@ export function createOnAir(o: Options) {
       }
     }
     const run = current()
+    // 잘 나가고 있으면 앞서 실패한 것은 지난 일이다
+    if (ours) failed = undefined
     if (ours && startable(run)) {
       Object.assign(run, { state: 'live', endedAt: 0, peak: 0, mainAt: 0, onMain: false })
       run.startedAt = youtube.clock() - (now() - sentAt)
       lookedAt = -Infinity
-      failed = undefined
       log.add('on-air', { run: run.key })
       save(run)
+    } else if (ours && run.state === 'live' && run.endedAt && !ending) {
+      // 끝내려다 마감하지 못한 회차를 사람이 OBS 에서 다시 시작했다
+      if (youtube.clock() - (now() - sentAt) > run.endedAt) {
+        run.endedAt = 0
+        save(run)
+      }
     }
     watchScene(run)
     settle()
@@ -202,14 +229,29 @@ export function createOnAir(o: Options) {
   /** 사람이 스튜디오에서 끝낸 방송이고 OBS 도 멈췄으면 마친 것으로 적는다 */
   function settle() {
     const run = current()
-    if (run.state !== 'live' || ending || starting || obs().link !== 'on' || sending()) return
+    if (run.state !== 'live' || ending || starting) return
+    // OBS 와 끊겼으면 마지막에 알던 것이 남아 있다. [방송 종료]까지 누른 회차면 그것을 기다리지 않는다
+    if (sending() && (obs().link === 'on' || !run.endedAt)) return
     if (gone(run)) finish(run)
+  }
+  /** 방송을 끝내는 길에서는 저장하지 못해도 멈추지 않는다. 켜져 있는 동안은 기억하고 있다 */
+  function keep(run: Run) {
+    try {
+      save(run)
+    } catch (e) {
+      log.add('save-fail', { run: run.key, error: scrub((e as Error).message) })
+    }
+  }
+  /** 끊긴 OBS 가 보내고 있었다는 기억을 지운다. 아직 보내고 있으면 다시 붙을 때 읽는다 */
+  function forget() {
+    if (obs().link !== 'on') obs().streaming = false
   }
   function finish(run: Run) {
     run.state = 'done'
     run.endedAt = Date.parse(sameRun(run)?.b?.actualEndTime ?? '') || youtube.clock()
     log.add('off-air', { run: run.key })
-    save(run)
+    forget()
+    keep(run)
   }
   const matchQuietly = () =>
     match().catch((e) => log.add('match-fail', { error: scrub((e as Error).message) }))
@@ -229,7 +271,7 @@ export function createOnAir(o: Options) {
     const t = now()
     const live = fresh(run)?.b?.lifeCycleStatus === 'live' || t - sentAt > NOT_LIVE_MS
     const wait = !sending() ? STOPPED_LOOK_MS : live ? LIVE_LOOK_MS : STARTING_LOOK_MS
-    if (t - lookedAt < wait) return
+    if (t >= lookedAt && t - lookedAt < wait) return
     lookedAt = t
     looking = true
     const id = run.broadcastId
@@ -283,7 +325,7 @@ export function createOnAir(o: Options) {
     } catch (e) {
       const { status, message } = e as YoutubeError
       // 읽기라서 됐는지 모르는 것과 안 된 것을 나눌 필요가 없다
-      const text = status === 0 || status >= 500 ? NO_YOUTUBE : message
+      const text = status === 0 || status >= 500 ? NO_YOUTUBE : `${message} ${BY_HAND}`
       return [{ id: 'youtube', state: 'bad', text }]
     } finally {
       // 뒤늦게 실패해도 오류로 남지 않게
@@ -303,6 +345,12 @@ export function createOnAir(o: Options) {
         list.push(
           bad('방송의 「자동 시작」이 꺼져 있습니다. 스튜디오에서 이 방송을 열어 켜 주세요.'),
         )
+      else if (run.state !== 'live' && stateAt(b) === 'live')
+        list.push({
+          id: 'youtube',
+          state: 'warn',
+          text: '유튜브에서 이미 켜져 있는 방송입니다. [방송 시작]을 누르면 이 방송으로 나갑니다. 쓰지 않으려면 스튜디오에서 끝내 주세요.',
+        })
       else if (b.autoStop)
         list.push({
           id: 'youtube',
@@ -355,7 +403,7 @@ export function createOnAir(o: Options) {
       const wrong = run.state === 'live' ? '' : wrongDay(run)
       add('today', wrong ? 'bad' : 'ok', wrong || `${short(run.day)} ${prepare.service().name}`)
     }
-    add('login', trouble ? 'bad' : 'ok', trouble || (youtube.view().channel?.name ?? ''))
+    add('login', trouble ? 'bad' : 'ok', trouble || `「${youtube.view().channel?.name ?? ''}」`)
     list.push(...remote)
     if (usable(run) && run.seen) {
       const { privacy } = run.seen
@@ -385,7 +433,7 @@ export function createOnAir(o: Options) {
       ...[obs().link, youtube.view().state, streamKey.streamId(), waitingScene, mainScene],
       ...[run.key, run.state, run.broadcastId, isDay(run)],
     ])
-    if (!force && next === mark && !worked && now() - checks.at < CHECK_MS) return
+    if (!force && next === mark && !worked && Math.abs(now() - checks.at) < CHECK_MS) return
     mark = next
     worked = false
     checks.busy = true
@@ -439,12 +487,18 @@ export function createOnAir(o: Options) {
     if (closed) throw new Error(CLOSING)
     if (ending) throw new Error('[방송 종료]를 눌러 시작하지 않았습니다.')
   }
+  /** 답은 몇 초 뒤에 사라지므로 경고로도 남긴다 */
+  function fail(text: string) {
+    failed = { text, at: now(), run: current().key }
+    return no(text)
+  }
   async function start(): Promise<ActionResult> {
     failed = undefined
     if (obs().streaming) {
       await match()
       return ours === false ? no('다른 스트림 키로 이미 송출 중입니다.') : ALREADY
     }
+    const secret = priv(current())
     // 미리 점검한 결과는 믿지 않고 새로 본다
     const list = await inspect(false)
     keepChecks(list)
@@ -453,6 +507,11 @@ export function createOnAir(o: Options) {
       return no(`시작하지 않았습니다. ${bad.map((c) => `${CHECKS[c.id]}: ${c.text}`).join(' ')}`)
     halt()
     const run = current()
+    // 확인창은 앞서 읽은 공개 범위로 물었다
+    if (secret && !priv(run))
+      return no(
+        '공개 범위가 비공개에서 바뀌어 있어 시작하지 않았습니다. 확인하고 다시 눌러 주세요.',
+      )
     const { waitingScene, mainScene } = conf()
     const first = run.state === 'live' && run.onMain && mainScene ? mainScene : waitingScene
     // 마이크가 켜진 채 예배 전 대화가 나가지 않게, 바뀐 것을 보기 전에는 시작하지 않는다
@@ -468,7 +527,7 @@ export function createOnAir(o: Options) {
       await ask('StartStream')
     } catch (e) {
       // 답이 없거나 끊긴 것은 OBS 가 받았을 수도 있으므로 기다려 본다
-      if (typeof code(e) === 'number' && code(e) !== RUNNING) return no(NOT_STARTED)
+      if (typeof code(e) === 'number' && code(e) !== RUNNING) return fail(NOT_STARTED)
     }
     // OBS 는 됐는지 보지 않고 바로 성공이라고 답한다. 실제로 나가기 시작하는 것을 본다
     let went = await until(() => {
@@ -481,10 +540,10 @@ export function createOnAir(o: Options) {
       went = (await ask('GetStreamStatus').catch(() => undefined))?.outputActive ? 'on' : undefined
     log.add('start', { run: run.key, went: went ?? 'late' })
     if (went === 'lost')
-      return no(
+      return fail(
         'OBS와 연결이 끊겨 송출이 시작됐는지 알 수 없습니다. 다시 이어지면 이음길이 이어서 봅니다.',
       )
-    if (went !== 'on') return no(NOT_STARTED)
+    if (went !== 'on') return fail(NOT_STARTED)
     await match()
     // OBS 신호를 받고 이미 맞추는 중이었으면 그것이 끝나기를 기다린다
     await until(() => current().state === 'live' || undefined, SCENE_MS)
@@ -513,14 +572,37 @@ export function createOnAir(o: Options) {
     const b = await find(api, run.broadcastId)
     if (!b && !last) throw new Error('유튜브에서 이 방송을 찾지 못했습니다.')
     if (!b || stateAt(b) === 'done') return 'done'
-    if (stateAt(b) === 'planned') return 'never'
+    if (stateAt(b) === 'planned') {
+      // 송출을 막 멈췄으면 유튜브가 뒤늦게 켤 수 있어 조금 뒤에 한 번 더 본다
+      if (!last) throw new Error('유튜브에서 켜지는지 조금 더 봅니다.')
+      return 'never'
+    }
     await api.endBroadcast(b.id)
     return 'done'
   }
+  /** OBS 가 시작하려고 연결하는 중이면 나가거나 그만둘 때까지 기다린다. 끝까지 모르면 false */
+  async function settled() {
+    const { link, streaming, startingAt } = obs()
+    const left = STARTING_MS - (now() - startingAt)
+    if (link !== 'on' || streaming || left <= 0) return true
+    const look = () => {
+      const s = obs()
+      return s.link !== 'on' || s.streaming || !s.startingAt || undefined
+    }
+    return !!(await until(look, left))
+  }
   async function stopObs(): Promise<string> {
-    if (obs().link !== 'on')
+    // 멈추라고 하지 않으면, 끝냈다고 답한 뒤에 방송이 나간다
+    if (!(await settled())) return ` OBS가 아직 송출을 시작하는 중입니다. ${STOP_BY_HAND}`
+    // 다른 키인지 읽는 중이면 끝나기를 기다린다. 사람이 다른 키로 하는 방송을 멈추지 않게
+    await until(() => !matching || undefined, waitMs)
+    if (ours === undefined) await match()
+    if (obs().link !== 'on') {
+      forget()
       return ` OBS와 이어지지 않아 OBS 송출은 멈추지 못했습니다. ${STOP_BY_HAND}`
-    if (!sending()) return ''
+    }
+    if (!sending())
+      return obs().streaming ? ' OBS가 다른 키로 보내는 송출은 그대로 두었습니다.' : ''
     try {
       await ask('StopStream')
     } catch (e) {
@@ -537,11 +619,12 @@ export function createOnAir(o: Options) {
     try {
       // 시작하는 중이면 그만두게 하고(halt) 기다린다. 끝낸 뒤에 송출이 시작되지 않게
       await starting?.catch(() => {})
-      // 사람이 다른 키로 하는 방송을 멈추지 않게, 지금 나가는 것이 이음길 키인지 먼저 안다
-      if (ours === undefined) await match()
-      const run = current()
-      const was = sending()
+      // 스스로 그만둔 것이다
+      failed = undefined
+      const { stops } = obs()
       const note = await stopObs()
+      const was = obs().stops !== stops
+      const run = current()
       if (closed) throw new Error(CLOSING)
       // 유튜브에서는 이미 마친 방송에 OBS 만 보내고 있던 것
       if (run.state !== 'live')
@@ -553,7 +636,7 @@ export function createOnAir(o: Options) {
             }
       // 마감하다가 이음길이 꺼져도 무엇을 하던 중인지 남게 먼저 적는다
       run.endedAt = youtube.clock()
-      save(run)
+      keep(run)
       let why = ''
       for (const [n, wait] of retryMs.entries()) {
         await sleep(wait)
@@ -565,7 +648,7 @@ export function createOnAir(o: Options) {
             return { ok: true, text: `방송을 끝냈습니다.${note}` }
           }
           Object.assign(run, { state: 'ready', startedAt: 0, endedAt: 0, mainAt: 0, onMain: false })
-          save(run)
+          keep(run)
           return {
             ok: true,
             text: `송출을 멈췄습니다. 유튜브에서 켜진 적이 없는 방송이라 준비된 상태로 되돌렸습니다.${note}`,
@@ -588,6 +671,12 @@ export function createOnAir(o: Options) {
   // ── 이음 규격으로 내주기 ─────────────────────────────────
   /** 송출이 멈춘 회차를 다시 잇는 것인지 */
   const resuming = () => current().state === 'live' && !sending()
+  /** 유튜브를 쓸 수 없는 이유. OBS 만으로 켤 수 있으면 그 말도 한다 */
+  function trouble(run: Run) {
+    const why = youtube.trouble()
+    const otherKey = checks.list.some((c) => c.id === 'key' && c.state === 'bad')
+    return why && usable(run) && !otherKey ? `${why} ${BY_HAND}` : why
+  }
   const actions: Record<string, Action> = {
     start: {
       get label() {
@@ -603,12 +692,12 @@ export function createOnAir(o: Options) {
             ? '다른 스트림 키로 이미 송출 중입니다. OBS에서 그 방송을 끝낸 뒤 눌러 주세요.'
             : ''
         if (ending) return '방송을 끝내는 중입니다.'
-        if (starting || now() - s.startingAt < STARTING_MS)
-          return 'OBS가 송출을 시작하는 중입니다. 잠시 기다려 주세요.'
+        if (starting || connecting()) return 'OBS가 송출을 시작하는 중입니다. 잠시 기다려 주세요.'
         return (
           (usable(run) ? '' : notReady(run)) ||
           (run.state === 'live' ? '' : wrongDay(run)) ||
-          youtube.trouble() ||
+          (prepare.stale(run) ? LEFT : '') ||
+          trouble(run) ||
           (conf().waitingScene ? '' : '설정 → OBS에서 대기 화면을 골라 주세요.') ||
           youtube.busy()
         )
@@ -640,7 +729,7 @@ export function createOnAir(o: Options) {
         starting = mine
         mine.catch(() => {})
         return early(mine, replyMs, '송출을 시작하는 중입니다. 시작되면 화면에 보입니다.', (r) => {
-          if (!r.ok) failed = { text: r.text, at: now() }
+          if (!r.ok) fail(r.text)
           change()
         })
       },
@@ -669,12 +758,18 @@ export function createOnAir(o: Options) {
         if (ending) return '방송을 끝내는 중입니다.'
         // 시작하는 중에도 누를 수 있다. 잘못 눌렀을 때 나가기 전에 그만두게
         if (starting || current().state === 'live' || (obs().streaming && ours)) return ''
+        if (!obs().streaming && obs().link === 'on' && connecting()) return ''
         return obs().streaming
           ? '이음길로 시작한 송출이 아닙니다. OBS에서 끝내 주세요.'
           : NOT_ON_AIR
       },
       confirm: () => '방송을 끝냅니다. 유튜브 방송도 끝나서 다시 이어서 할 수 없습니다.',
-      run: () => early(end(), replyMs, '방송을 끝내는 중입니다. 유튜브 마감까지 이어서 합니다.'),
+      run: () =>
+        early(end(), replyMs, '방송을 끝내는 중입니다. 유튜브 마감까지 이어서 합니다.', (r) => {
+          // 마감하지 못한 회차는 스스로 경고가 뜬다
+          if (!r.ok && current().state !== 'live') fail(r.text)
+          change()
+        }),
     },
   }
   function sceneBlocked(which: 'mainScene' | 'waitingScene', name: string) {
@@ -690,13 +785,13 @@ export function createOnAir(o: Options) {
     if (ending || starting || prepare.preparing()) return ''
     if (run.state === 'live') {
       const nearEnd = t >= clockOf(run, 'end') - LONG_MS
-      if (run.endedAt || gone(run)) return 'end'
+      if (run.endedAt || gone(run) || nearEnd) return 'end'
+      if (!sending() && prepare.stale(run)) return 'end'
       if (obs().link !== 'on') return ''
-      if (!sending()) return nearEnd ? 'end' : 'start'
-      if (nearEnd) return 'end'
+      if (!sending()) return 'start'
       return !run.mainAt && showing(obs(), conf().waitingScene) ? 'worship' : ''
     }
-    if (obs().streaming) return ours && run.state === 'done' ? 'end' : ''
+    if (obs().streaming) return ours && !startable(run) ? 'end' : ''
     if (startable(run)) return isDay(run) ? 'start' : ''
     const near = isDay(run) || run.day === dayOf(t + DAY)
     return near && !over(run) ? 'prepare' : ''
@@ -734,26 +829,39 @@ export function createOnAir(o: Options) {
     // 마친 회차인데 OBS 가 이 키로 계속 보내는 것도 같은 일이다
     const wasted = s.link === 'on' && s.streaming && !!ours && !ending
     after('yt-ended', wasted && (dead || run.state === 'done'), 0, 'bad', TEXT.ended)
-    const stopped = live && s.link === 'on' && !air && !finishing && !starting
-    after('stopped', stopped, 0, 'bad', TEXT.stopped)
+    // OBS 가 꺼져 있어도 알린다. 유튜브 방송은 켜진 채다
+    const stopped = live && !sending() && !finishing && !starting
+    const how = s.link === 'on' ? TEXT.stopped : TEXT.stoppedOff
+    after('stopped', stopped, 0, 'bad', prepare.stale(run) ? LEFT : how)
     after('not-finished', finishing, 0, 'bad', TEXT.notFinished)
 
     const unready = !startable(run) && !live && !ending && !over(run) && !prepare.preparing()
-    // 준비된 회차 없이 전용 키로 보내는 것은 유튜브 어디에도 나오지 않는다
-    const nothing = !s.streaming || !!ours
+    // 준비된 회차 없이 전용 키로 보내는 것은 유튜브 어디에도 나오지 않는다. 예배 시각이 아니어도 알린다
+    after('nobody', unready && wasted && run.state !== 'done', 0, 'bad', TEXT.nobody)
     const inTime = clock >= clockOf(run, 'start') - SOON_MS && clock < clockOf(run, 'end')
-    after('not-ready', unready && nothing && inTime, 0, 'bad', TEXT.notReady)
+    after('not-ready', unready && !s.streaming && inTime, 0, 'bad', TEXT.notReady)
+    // 예배 시각에만 알린다. 아침에 다른 예배를 원래 키로 보내는 것은 잘못이 아니다
+    const other = s.link === 'on' && s.streaming && ours === false
+    after('other-key', startable(run) && other && inTime, 0, 'bad', TEXT.otherKey)
+    const { start } = prepare.service()
     after(
-      'too-long',
-      live && air && clock >= clockOf(run, 'end') + LONG_MS,
+      'too-early',
+      live && air && !priv(run) && clock < clockOf(run, 'start') - EARLY_MS,
       0,
-      'warn',
-      TEXT.tooLong,
+      'bad',
+      `${short(run.day)} ${start} 예배로 준비한 방송이 벌써 나가고 있습니다. 다른 예배를 보내려던 것이면 [방송 종료]를 누르고, 설정 → 유튜브에서 [원래 키로 되돌리기]를 누른 뒤 보내 주세요.`,
     )
+    // 다른 날에 하는 시험은 그 예배의 끝 시각이 오지 않으므로 시작한 때부터 잰다
+    const long = clockOf(run, 'end') - clockOf(run, 'start')
+    const overAt = isDay(run)
+      ? clockOf(run, 'end')
+      : Math.min(clockOf(run, 'end'), run.startedAt + long)
+    after('too-long', live && air && clock >= overAt + LONG_MS, 0, 'warn', TEXT.tooLong)
     const login = youtube.view().state
     after('yt-login', login === 'expired' || login === 'other', 0, 'bad', youtube.trouble())
     after('private', priv(run) && (live || (startable(run) && isDay(run))), 0, 'warn', TEXT.private)
-    if (failed) list.push({ id: 'start-failed', level: 'bad', ...failed })
+    if (failed && failed.run === run.key && t - failed.at < FAILED_MS)
+      list.push({ id: 'start-failed', level: 'bad', text: failed.text, at: failed.at })
     // 점검에서 걸린 것은 오늘 회차가 준비된 날에만 알린다. 예배가 없는 날 OBS 가 꺼진 것은 문제가 아니다
     const care = startable(run) && isDay(run) && !s.streaming && !starting
     for (const id of Object.keys(CHECKS) as Check['id'][]) {
@@ -818,8 +926,9 @@ export function createOnAir(o: Options) {
       return why ? no(why) : actions[id].run()
     },
     onMain,
-    /** 송출 중이거나 아직 끝내지 않은 방송이 있는지. 절전을 막고, 창을 닫을 때 물어본다 */
-    onAir: () => obs().streaming || current().state === 'live',
+    /** 송출을 시작하는 중이거나, 송출 중이거나, 아직 끝내지 않은 방송이 있는지. 절전을 막고, 창을 닫을 때 물어본다 */
+    onAir: () =>
+      !!starting || ending || obs().streaming || connecting() || current().state === 'live',
     /** OBS 상태가 바뀔 때 */
     match: () => void matchQuietly(),
     /** 1초마다: 맞추고, 유튜브를 읽고, 점검한다. 저마다 할 때가 된 것만 한다 */
