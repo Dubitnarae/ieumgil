@@ -41,6 +41,15 @@ const JOURNAL_MAX = 500
 const PHONE_MS = 1000
 const BEAT_MS = 5000
 const BACKLOG = 64 * 1024
+/** 휴대폰용 문에서 PIN 을 넣지 않은 화면의 한도: 함께 붙어 있는 수와 한 번에 보내는 글의 길이.
+ *  한 기기가 자리를 다 차지하거나 큰 글로 방송실 PC 의 버튼을 늦추지 못하게 한다 */
+const WAITING_MAX = 20
+const LOGIN_BYTES = 8192
+/** 보기 역할이 한 주소에서 부를 수 있는 수. 화면이 되풀이해 읽는 것은 1초에 몇 번이다 */
+const RUSH_MS = 10_000
+const RUSH_MAX = 200
+/** 휴대폰 하나(한 주소)가 하루에 문제 기록에 남길 수 있는 줄 수. 하루치를 다 채우지 못하게 한다 */
+const PHONE_LOGS = 100
 /** 서버가 접속을 끝냄(내보냄, 시간 지남, PIN 바뀜) */
 const ENDED = 4001
 /** 원격 지원 링크로 붙어 열쇠를 내지 않는 화면을 두는 시간. 자리가 정해져 있어 진짜 지원이 못 들어온다 */
@@ -153,6 +162,24 @@ export async function startServer(o: Options) {
   // 경고와 텔레그램은 흐른 시간만 잰다. PC 시계를 뒤로 맞춰도 멈추지 않게 따로 잰다
   const steady = o.now ?? (() => performance.now())
   const peers = new Set<Peer>()
+  const logs = new Map<string, number>()
+  const rush = new Map<string, { from: number; count: number }>()
+  /** 접속을 여러 개 붙여도 함께 세도록 주소마다 센다 */
+  function rushing(ip: string) {
+    const at = performance.now()
+    let r = rush.get(ip)
+    if (!r || at - r.from >= RUSH_MS) rush.set(ip, (r = { from: at, count: 0 }))
+    return ++r.count > RUSH_MAX
+  }
+  /** 문제 기록에 남겨도 되는지. 링크로 붙은 쪽과 아직 PIN 을 넣지 않은 쪽은 남기지 못한다 */
+  function mayLog({ me, guest, phone }: Peer) {
+    if (guest || !me) return false
+    if (!phone) return true
+    // 나갔다 다시 들어와도 이어서 세도록 주소로 센다
+    const key = `${new Date().toDateString()} ${phone.ip}`
+    logs.set(key, (logs.get(key) ?? 0) + 1)
+    return logs.get(key)! <= PHONE_LOGS
+  }
   /** 원격 지원 화면으로 가는 것은 모두 여기서 가린다 */
   const send = ({ ws, guest }: Peer, msg: ServerMessage) => {
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(guest ? guest.hide(msg) : msg))
@@ -361,6 +388,12 @@ export async function startServer(o: Options) {
     ...(o.phone ?? { host: '127.0.0.1', port: 0 }),
     page: (req, res, socket) => void files(req, res, socket),
     join(ws, ip) {
+      // 넘치면 같은 주소의 오래된 것부터 끊는다. 한 기기가 새로 열기를 되풀이해도 PIN 을 적던 다른 기기가 밀려나지 않게
+      const mine = (p: Peer) => Number(p.phone?.ip === ip)
+      const waiting = [...peers]
+        .filter((p) => p.phone && !p.me)
+        .toSorted((a, b) => mine(b) - mine(a))
+      for (const p of waiting.slice(0, 1 - WAITING_MAX)) p.ws.terminate()
       const peer: Peer = { ws, phone: { ip } }
       serve(peer)
       send(peer, { t: 'login' })
@@ -377,6 +410,7 @@ export async function startServer(o: Options) {
     verifyClient: ({ origin }: { origin?: string }) =>
       !!origin && (origin === url || origin === devOrigin),
   })
+  wss.on('error', (e) => log.add('server-fail', { error: scrub(e.message) }))
 
   const seenText = (x: unknown) => (typeof x === 'string' ? x : x === true)
   /** 화면이 부를 수 있는 기능. 인자는 밖에서 온 값이므로 그대로 믿지 않는다 */
@@ -551,8 +585,10 @@ export async function startServer(o: Options) {
     },
     access(me) {
       // 설정 화면이 되풀이해 읽으므로, 잠기는 때를 미루지 않게 역할만 본다
-      if (me.role !== 'admin') throw new Error(ADMIN_ONLY)
-      return accessView()
+      if (me.role === 'admin') return accessView()
+      if (!me.local) throw new Error(ADMIN_ONLY)
+      // 설정을 잠가 둔 방송실 PC 에서도 봉사자가 휴대폰을 붙일 수 있게 주소만 보인다
+      return { ...door.state(), pins: [], lock: access.lock(), devices: [] }
     },
     async savePin(me, role, pin) {
       doorAdmin(me, 'PIN은')
@@ -677,6 +713,7 @@ export async function startServer(o: Options) {
     guest?.check()
     if (guest && !SUPPORT_CAN.has(msg.name))
       throw new Error('원격 지원에서는 보기와 제안만 할 수 있습니다.')
+    if (msg.name === 'logError' && !mayLog(peer)) return
     if (!guest && me!.role === 'viewer' && !VIEWER_CAN.has(msg.name)) throw new Error(VIEW_ONLY)
     return (api[msg.name] as (me: Me, ...args: unknown[]) => unknown)(me!, ...msg.args)
   }
@@ -691,6 +728,9 @@ export async function startServer(o: Options) {
     })
     ws.on('error', () => {})
     ws.on('message', async (raw) => {
+      const { me, phone } = peer
+      if (phone && !me && (raw as Buffer).length > LOGIN_BYTES) return ws.terminate()
+      if (phone && me?.role === 'viewer' && rushing(phone.ip)) return ws.terminate()
       let msg: ClientMessage
       try {
         msg = JSON.parse(String(raw))
@@ -702,8 +742,7 @@ export async function startServer(o: Options) {
         send(peer, { t: 'reply', id: msg.id, value: await answer(peer, msg) })
       } catch (e) {
         const error = (e as Error).message
-        // 링크로 붙은 쪽과 아직 PIN 을 넣지 않은 쪽이 문제 기록을 채우지 못하게 한다
-        if (!peer.guest && peer.me)
+        if (mayLog(peer))
           log.add('error', { name: String(msg.name).slice(0, 40), error: scrub(error) })
         send(peer, { t: 'reply', id: msg.id, error })
       }

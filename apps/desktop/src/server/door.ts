@@ -6,7 +6,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { isLan } from './access.ts'
 
-const PING_MS = 5000
+/** 느린 Wi-Fi 로 큰 그림을 받는 동안에는 답이 늦게 온다. 화면이 스스로 끊긴 것을 아는 시간(12초)보다 길게 둔다 */
+const PING_MS = 15_000
 const SCREENS_MAX = 40
 /** 연습 모드를 바꾸면 방금 닫은 포트를 바로 다시 연다 */
 const LISTEN_TRIES = 20
@@ -15,11 +16,14 @@ const LISTEN_WAIT_MS = 100
 /** 이 PC 의 주소들. 가상 어댑터는 휴대폰에서 닿지 않는 일이 많아 뒤로 보낸다 */
 function lanAddresses(): string[] {
   const virtual = (name: string) => /vethernet|virtual|vmware|wsl|hyper-v|tailscale|vpn/i.test(name)
-  return Object.entries(networkInterfaces())
-    .toSorted(([a], [b]) => Number(virtual(a)) - Number(virtual(b)))
-    .flatMap(([, list]) => list ?? [])
-    .filter((a) => !a.internal && isLan(a.address))
-    .map((a) => a.address)
+  return (
+    Object.entries(networkInterfaces())
+      .toSorted(([a], [b]) => Number(virtual(a)) - Number(virtual(b)))
+      .flatMap(([, list]) => list ?? [])
+      // 169.254 는 공유기에서 주소를 받지 못한 랜카드가 스스로 붙인 것이라 휴대폰에서 열리지 않는다
+      .filter((a) => !a.internal && isLan(a.address) && !a.address.startsWith('169.254.'))
+      .map((a) => a.address)
+  )
 }
 
 /** 이름으로 된 주소는 다른 웹사이트가 꾸밀 수 있고, 바깥 주소는 공유기가 인터넷에 열어 준 것이라 받지 않는다 */
@@ -79,9 +83,15 @@ export function createDoor(o: Options) {
       }
     }, PING_MS)
     wss.on('connection', (ws, req) => {
-      ws.on('pong', () => silent.delete(ws))
+      // 큰 그림을 올리는 동안에는 핑의 답이 그 뒤로 밀리므로, 무엇이든 오면 이어진 것으로 본다
+      req.socket.on('data', () => silent.delete(ws))
       ws.on('close', () => silent.delete(ws))
       o.join(ws, req.socket.remoteAddress!)
+    })
+    // 듣는 곳이 없으면 휴대폰용 문 하나의 문제로 이음길 전체에 오류 창이 뜬다
+    wss.on('error', (e) => {
+      shut()
+      problem = `휴대폰용 문이 닫혔습니다. 다시 켜 주세요. ${e.message}`
     })
     now = {
       port: (http.address() as { port: number }).port,

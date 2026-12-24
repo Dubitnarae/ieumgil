@@ -450,7 +450,7 @@ export type Api = {
   ) => string
   /** 지난번 썸네일에 쓴 사람(data URL). 없으면 null */
   lastPerson: () => string | null
-  /** 휴대폰용 문과 들어온 기기. 관리자만 */
+  /** 휴대폰용 문과 들어온 기기. 관리자만. 설정을 잠가 둔 방송실 PC 의 봉사자에게는 주소만(pins 와 devices 는 빈 목록) */
   access: () => AccessView
   /** 역할의 PIN. 빈 글이면 그 역할로 들어오지 못한다. 이 아래 다섯은 방송실 PC 에서만 */
   savePin: (role: Role, pin: string) => AccessView

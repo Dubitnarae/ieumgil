@@ -50,8 +50,9 @@ export function createAccess(db: Db, steady: () => number = () => performance.no
   let openUntil = -Infinity
 
   const roleOf = async (pin: string): Promise<Role | undefined> => {
-    const { salt, hash } = saved
-    const given = await hashPin(pin, salt)
+    const given = await hashPin(pin, saved.salt)
+    // 기다리는 사이에 바꾼 PIN 으로 견준다. 먼저 읽어 두면 방금 지운 PIN 으로 들어온다
+    const { hash } = saved
     return (Object.keys(hash) as Role[]).find((r) =>
       timingSafeEqual(given, Buffer.from(hash[r]!, 'hex')),
     )
@@ -93,18 +94,20 @@ export function createAccess(db: Db, steady: () => number = () => performance.no
     /** 빈 글이면 그 역할의 접속을 막는다. 바꾸면 그 역할로 들어온 기기는 다시 PIN 을 넣어야 한다 */
     async savePin(role: Role, pin: unknown) {
       if (!Object.hasOwn(ROLES, role)) throw new Error('모르는 역할입니다.')
-      const hash = { ...saved.hash }
+      let made: string | undefined
       if (pin === '') {
         if (role === 'admin' && saved.lock) throw new Error('먼저 설정 잠금을 꺼 주세요.')
-        delete hash[role]
       } else {
         const least = MIN_DIGITS[role]
         if (typeof pin !== 'string' || !/^\d{4,12}$/.test(pin) || pin.length < least)
           throw new Error(`${ROLES[role]} PIN은 숫자 ${least}–12자리로 정해 주세요.`)
-        const used = await roleOf(pin)
+        made = (await hashPin(pin, saved.salt)).toString('hex')
+        const used = (Object.keys(saved.hash) as Role[]).find((r) => saved.hash[r] === made)
         if (used && used !== role) throw new Error(`${ROLES[used]}와 다른 PIN을 써 주세요.`)
-        hash[role] = (await hashPin(pin, saved.salt)).toString('hex')
       }
+      // 기다린 뒤의 값에 더한다. 두 역할을 거의 함께 저장해도 하나가 사라지지 않게
+      const hash = { ...saved.hash, [role]: made }
+      if (!made) delete hash[role]
       save({ hash })
       drop((s) => s.role === role)
     },
@@ -138,7 +141,8 @@ export function createAccess(db: Db, steady: () => number = () => performance.no
     setLock(lock: boolean) {
       if (lock && !saved.hash.admin) throw new Error('먼저 관리자 PIN을 정해 주세요.')
       save({ lock })
-      openUntil = steady() + OPEN_MS
+      // 켜 놓고 자리를 뜨는 일이 많아 바로 잠근다
+      openUntil = -Infinity
     },
     async unlock(pin: unknown, onLock: () => void) {
       await check(PC, pin, onLock, 'admin')

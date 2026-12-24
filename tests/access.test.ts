@@ -316,13 +316,76 @@ test('PIN 규칙', async () => {
   expect((await view()).pins).toEqual(['volunteer'])
 })
 
+test('PIN 을 바꾸는 동안 옛 PIN 으로 들어온 기기는 남지 않는다', async () => {
+  const access = createAccess(db)
+  await access.savePin('volunteer', HELPER)
+  let done = false
+  const change = access.savePin('volunteer', '8642').then(() => (done = true))
+  const old: Promise<unknown>[] = []
+  while (!done) {
+    old.push(access.login(`10.0.0.${old.length}`, 'x', HELPER, () => {}).catch(() => {}))
+    await new Promise((next) => setTimeout(next, 5))
+  }
+  await Promise.all([change, ...old])
+  expect(old.length).toBeGreaterThan(1)
+  expect(access.sessions()).toEqual([])
+})
+
+test('두 역할의 PIN 을 함께 저장해도 둘 다 남고, 같은 PIN 은 하나만 된다', async () => {
+  const access = createAccess(db)
+  await Promise.all([access.savePin('admin', ADMIN), access.savePin('viewer', VIEWER)])
+  expect(access.pins().toSorted()).toEqual(['admin', 'viewer'])
+  const same = [access.savePin('volunteer', '864209'), access.savePin('viewer', '864209')]
+  const results = await Promise.allSettled(same)
+  expect(results.map((r) => r.status).toSorted()).toEqual(['fulfilled', 'rejected'])
+})
+
+test('PIN 을 넣지 않은 접속이 많아도 봉사자가 들어오고, 큰 글은 받지 않는다', async () => {
+  const url = await opened()
+  const inside = await phone('김가상', HELPER)
+  const crowd = []
+  for (let n = 0; n < 50; n++) crowd.push(await joinServer(url))
+  await phone('이가상', HELPER)
+  expect(inside.ws.readyState).toBe(WebSocket.OPEN)
+  // 한 기기가 새로 열기를 되풀이해도 PIN 을 적던 다른 기기는 밀려나지 않는다
+  const { port } = new URL(url)
+  const other = new WebSocket(`ws://127.0.0.1:${port}`, {
+    ...{ origin: `http://127.0.0.1:${port}`, localAddress: '127.0.0.2' },
+  })
+  await once(other, 'open')
+  for (let n = 0; n < 30; n++) crowd.push(await joinServer(url))
+  expect(other.readyState).toBe(WebSocket.OPEN)
+  const last = crowd.at(-1)!
+  const gone = once(last.ws, 'close')
+  last.ws.send(JSON.stringify({ id: 1, name: 'login', args: ['x'.repeat(10_000), '1'] }))
+  await gone
+})
+
+test('보기 역할이 몰아 부르면 끊고, 문제 기록을 다 채우지 못하게 한다', async () => {
+  await opened()
+  const errors = () => log.read().filter((l) => l.includes('ui-error')).length
+  const p = await phone('김가상', HELPER)
+  await Promise.all(Array.from({ length: 300 }, () => p.call('logError', 'x')))
+  // 나갔다 다시 들어와도 이어서 센다
+  await (await phone('김가상', HELPER)).call('logError', 'x')
+  expect(errors()).toBe(100)
+  expect(p.ws.readyState).toBe(WebSocket.OPEN)
+  const v = await phone('보는 사람', VIEWER)
+  const gone = once(v.ws, 'close')
+  for (let n = 0; n < 1000; n++)
+    v.ws.send(JSON.stringify({ id: 10_000 + n, name: 'journal', args: [500] }))
+  await gone
+  expect(v.seen.raw.length).toBeLessThan(250)
+  expect((await p.call('run', 'a', 'go', {})).value).toMatchObject({ ok: true })
+})
+
 test('설정 잠금: 관리자 PIN 을 넣어야 방송실 PC 에서도 설정을 바꾸고, 10분 쉬면 다시 잠긴다', async () => {
   expect((await pc.call('setLock', true)).error).toContain('관리자 PIN')
   await ok('savePin', 'admin', ADMIN)
   await ok('savePin', 'volunteer', HELPER)
+  await ok('setDoor', true)
   await ok('setLock', true)
-  expect((await pc.call('savePin', 'admin', '')).error).toContain('잠금')
-  await ok('lockNow')
+  // 켜면 바로 잠긴다
   await vi.waitFor(() =>
     expect(pc.seen.me).toEqual({ name: '방송실 PC', role: 'volunteer', local: true }),
   )
@@ -330,16 +393,20 @@ test('설정 잠금: 관리자 PIN 을 넣어야 방송실 PC 에서도 설정�
     ['saveObs', OBS_DEFAULT],
     ['savePin', 'viewer', VIEWER],
     ['setLock', false],
-    ['access'],
     ['makeStreamKey', true],
     ['saveTelegram', '', ''],
   ] as [string, ...unknown[]][])
     expect((await pc.call(name, ...args)).error, name).toContain('관리자만')
+  // 휴대폰을 붙일 주소는 보이고, PIN 과 기기는 보이지 않는다
+  await phone('김가상', HELPER)
+  expect(await view()).toMatchObject({ on: true, pins: [], lock: true, devices: [] })
+  expect((await view()).urls).toHaveLength(1)
   // 예배 버튼은 그대로 된다
   expect((await pc.call('run', 'a', 'go', {})).value).toMatchObject({ ok: true })
   expect((await pc.call('unlock', HELPER)).error).toContain('맞지 않')
   await ok('unlock', ADMIN)
   await vi.waitFor(() => expect(pc.seen.me?.role).toBe('admin'))
+  expect((await pc.call('savePin', 'admin', '')).error).toContain('잠금')
   shift += 9 * 60_000
   await ok('savePin', 'viewer', VIEWER)
   shift += 9 * 60_000
