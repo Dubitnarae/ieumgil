@@ -20,20 +20,21 @@ const warn: Alert = { id: 'y', level: 'warn', text: '느림', at: 1 }
 function setup() {
   const journal: Omit<JournalItem, 'id'>[] = []
   const sent: string[] = []
+  const bot = { on: true }
   const hub = new Hub({ journal: () => {}, onChange: () => {} })
   const m = fakeModule('a')
   hub.add(m.module)
   const notify = createNotify({
     ...{ hub, now, service: () => '' },
     journal: (i) => void journal.push(i),
-    send: (text) => void sent.push(text),
+    send: (text) => bot.on && !!sent.push(text),
   })
   const show = (...alerts: Alert[]) => m.set({ alerts, level: 'warn' })
   const pass = (ms: number) => {
     t += ms
     notify.tick()
   }
-  return { notify, show, pass, sent, m, lines: () => journal.map((j) => j.text) }
+  return { bot, notify, show, pass, sent, m, lines: () => journal.map((j) => j.text) }
 }
 
 test('위험은 한 번 보내고, 10초 넘게 사라지면 풀렸다고 한 번 알린다. 주의는 기록만 한다', () => {
@@ -86,6 +87,21 @@ test('[괜찮음]은 30분 동안 띄우지도 보내지도 않지만, 심해지
   expect(notify.hush('a', '없음')).toBeUndefined()
 })
 
+test('봇을 넣기 전에 난 위험은 풀림만 따로 알리지 않고, 이어지는 중에 봇을 넣으면 보낸다', () => {
+  const { bot, show, pass, sent } = setup()
+  bot.on = false
+  show(bad)
+  pass(1000)
+  bot.on = true
+  show()
+  pass(1000)
+  pass(11_000)
+  expect(sent).toEqual([])
+  show(bad)
+  pass(1000)
+  expect(sent).toHaveLength(1)
+})
+
 test('꺼진 모듈의 경고는 띄우지 않는다', () => {
   const { notify, m } = setup()
   m.set({ alerts: [bad], level: 'off' })
@@ -102,7 +118,7 @@ afterEach(async () => {
   await fake.close()
   db.close()
 })
-function bot() {
+function botOf() {
   const failed = vi.fn()
   const settings = openSettings(db, FAKE_SECRET)
   const telegram = createTelegram({ settings, log: NO_LOG, now, url: fake.url, failed })
@@ -113,7 +129,7 @@ const got = (n: number) => vi.waitFor(() => expect(fake.asked).toBe(n))
 const settled = () => new Promise((done) => setTimeout(done, 50))
 
 test('텔레그램: 끊기면 10초 뒤에 차례대로 다시 보내고, 5분이 지난 것은 버린다', async () => {
-  const { telegram, failed } = bot()
+  const { telegram, failed } = botOf()
   telegram.send('넣기 전')
   telegram.save(FAKE_TOKEN, FAKE_CHAT)
   fake.mode = 'drop'
@@ -141,7 +157,7 @@ test('텔레그램: 끊기면 10초 뒤에 차례대로 다시 보내고, 5분�
 })
 
 test('텔레그램: 너무 자주 보냈다고 하면 하라는 만큼 기다린다', async () => {
-  const { telegram } = bot()
+  const { telegram } = botOf()
   telegram.save(FAKE_TOKEN, FAKE_CHAT)
   fake.mode = 'limit'
   telegram.send('하나')
@@ -157,7 +173,7 @@ test('텔레그램: 너무 자주 보냈다고 하면 하라는 만큼 기다린
 })
 
 test('텔레그램: 틀린 값은 되풀이하지 않고 고치는 법을 알린다', async () => {
-  const { telegram } = bot()
+  const { telegram } = botOf()
   expect(() => telegram.save('abc', FAKE_CHAT)).toThrow('봇 토큰')
   expect(() => telegram.save(FAKE_TOKEN, '@방')).toThrow('채팅 ID')
   await expect(telegram.test('시험')).rejects.toThrow('먼저 넣어')

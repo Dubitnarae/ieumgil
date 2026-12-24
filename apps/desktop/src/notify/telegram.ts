@@ -94,11 +94,12 @@ export function createTelegram({ settings, log, now, url = URL_BASE, failed }: O
 
   return {
     pump,
-    /** 넣어 둔 봇이 없으면 아무 일도 하지 않는다 */
+    /** 넣어 둔 봇이 없으면 보내지 않고 false 를 준다 */
     send(text: string) {
-      if (!account()) return
+      if (!account()) return false
       queue = [...queue, { text, until: now() + KEEP_MS }].slice(-QUEUE_MAX)
       void pump()
+      return true
     },
     view: (): TelegramView => ({ set: !!account(), problem }),
     /** 둘 다 빈 글이면 지운다 */

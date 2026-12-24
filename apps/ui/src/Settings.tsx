@@ -10,6 +10,7 @@ import {
   type SettingsView,
 } from '../../../packages/shared/api.ts'
 import { Demo, Update } from './About.tsx'
+import { AutoStart, Telegram } from './Notices.tsx'
 import { Services } from './Services.tsx'
 import { api, ask, toast, useStore } from './store.ts'
 import { Subtitle } from './Subtitle.tsx'
@@ -55,6 +56,8 @@ export const Settings = () => (
     <Youtube />
     <Services />
     <Subtitle />
+    <Telegram />
+    <AutoStart />
     <Support />
     <Demo />
     <Update />

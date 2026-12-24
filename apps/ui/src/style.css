@@ -688,6 +688,8 @@ body > #root > .alert {
   width: max-content;
   max-width: 90vw;
   padding: 10px 16px;
+  /* 버튼 묶음의 결과는 단계마다 한 줄이다 */
+  white-space: pre-line;
   transform: translateX(-50%);
   background: #000;
   border: 1px solid #444;
@@ -756,6 +758,107 @@ body > #root > .alert {
 .qr {
   width: 220px;
   background: #fff;
+  border-radius: 8px;
+}
+
+/* 경고 띠 */
+.band {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+}
+.band li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.band button {
+  flex: none;
+}
+/* 시간표의 물음과 위험. 예배 버튼 줄을 가리지 않게 오른쪽 아래에 둔다 */
+.popups {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 20;
+  display: grid;
+  gap: 10px;
+  width: min(420px, 100vw - 24px);
+  max-height: 70vh;
+  overflow: auto;
+  list-style: none;
+}
+.popups li {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  background: #1d2733;
+  border: 2px solid var(--accent);
+  border-radius: 12px;
+  box-shadow: 0 8px 30px rgb(0 0 0 / 60%);
+  overflow-wrap: anywhere;
+}
+.popups li.bad {
+  background: #3a1414;
+  border-color: var(--bad);
+}
+.popups .actions {
+  align-items: center;
+}
+.popups.alone {
+  position: static;
+  width: 440px;
+  max-height: none;
+  padding: 10px;
+}
+.popup-said {
+  width: 440px;
+  padding: 0 10px 12px;
+  white-space: pre-line;
+}
+/* 작은 창에서 확인창이 잘리지 않게 자리를 만든다 */
+#root:has(.popups.alone):has(dialog[open]) {
+  min-height: 420px;
+}
+/* 시간표 */
+.form.wide {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr));
+  align-items: start;
+  max-width: none;
+}
+.form.wide > small,
+.form.wide > .actions {
+  grid-column: 1 / -1;
+}
+.r-missed b,
+.r-failed b {
+  color: #ff8a8a;
+}
+.r-done b,
+.r-running b {
+  color: #4fd163;
+}
+.r-off,
+.r-skipped b {
+  color: var(--text2);
+}
+details > summary {
+  min-height: 28px;
+  cursor: pointer;
+}
+.bundle {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.bundle li {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--surface2);
   border-radius: 8px;
 }
 

@@ -7,9 +7,11 @@ import {
 } from '../../../packages/shared/api.ts'
 import { HOWS, type Level } from '../../../packages/shared/module.ts'
 import { setDemo } from './About.tsx'
+import { Automation } from './Automation.tsx'
 import { Broadcast } from './Broadcast.tsx'
 import { Flow } from './Flow.tsx'
 import { Actions, Alerts, Bar, clock, Metrics, Modal, when } from './parts.tsx'
+import { Band, Popups } from './Popups.tsx'
 import { Settings } from './Settings.tsx'
 import { useStore } from './store.ts'
 import { SupportBar, SupportCards, Why } from './Support.tsx'
@@ -90,7 +92,7 @@ function ModulePanel({ m }: { m: ModuleView }) {
       <h2>
         {info.name} {info.version && <small>v{info.version}</small>}
       </h2>
-      <Alerts list={status.alerts} />
+      <Alerts module={info.id} list={status.alerts} />
       <Metrics list={status.metrics} />
       <Actions module={info.id} list={status.actions} />
       {!status.alerts.length && !status.metrics.length && !status.actions.length && (
@@ -141,6 +143,22 @@ function Ask() {
         </button>
       </div>
     </Modal>
+  )
+}
+
+/** 이음길 창이 가려져 있을 때 화면 구석에 뜨는 작은 창 */
+export function PopupWindow() {
+  const toast = useStore((s) => s.toast)
+  return (
+    <>
+      <Popups alone />
+      {toast && (
+        <p className="popup-said" role="status">
+          {toast}
+        </p>
+      )}
+      <Ask />
+    </>
   )
 }
 
@@ -205,6 +223,7 @@ export function App() {
             }}
           />
           {/* 예배 버튼 아래에 두어, 카드가 떠도 누르려던 버튼의 자리가 밀리지 않게 한다 */}
+          <Band />
           <SupportCards />
           <nav className="tiles" aria-label="프로그램과 장비">
             {modules.map((m) => (
@@ -226,7 +245,10 @@ export function App() {
           </div>
           {/* 전용 화면이 필요한 모듈만 따로 두고, 나머지는 공통 화면으로 본다 */}
           {picked?.info.id === 'broadcast' && <Broadcast m={picked} fill={fill} />}
-          {picked && picked.info.id !== 'broadcast' && <ModulePanel m={picked} />}
+          {picked?.info.id === 'automation' && <Automation m={picked} modules={modules} />}
+          {picked && !['broadcast', 'automation'].includes(picked.info.id) && (
+            <ModulePanel m={picked} />
+          )}
           {tab === SETTINGS && <Settings />}
           {tab === JOURNAL && (
             <Journal
@@ -245,6 +267,7 @@ export function App() {
         개발자 KIM YEONGDO · 이음길 {board && `v${board.version}`}
         {board?.newVersion && ` · 새 버전이 있습니다: ${board.newVersion} (설정 → 업데이트)`}
       </footer>
+      <Popups />
       <Ask />
       <Why />
       {toast && (

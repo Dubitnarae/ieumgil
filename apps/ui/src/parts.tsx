@@ -1,7 +1,7 @@
 // 모듈 화면들이 함께 쓰는 부품: 경고, 숫자 칸, 막대, 동작 버튼, 되풀이해 읽기
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import type { ActionInfo, Alert, Metric, Params } from '../../../packages/shared/module.ts'
-import { run } from './store.ts'
+import { run, useStore } from './store.ts'
 
 export const clock = (at: number) => new Date(at).toLocaleTimeString('sv')
 /** 오늘 일이면 시각만, 아니면 날짜도 */
@@ -62,12 +62,17 @@ export const Bar = ({ value }: { value: number }) => (
   </div>
 )
 
-export const Alerts = ({ list }: { list: Alert[] }) =>
-  list.map((a) => (
-    <p key={a.id} className={`alert a-${a.level}`} role="alert">
-      {a.text} <small>{when(a.at)}부터</small>
-    </p>
-  ))
+/** 모듈 화면의 경고. 위의 띠에 이미 있는 것은 빼서, [괜찮음]을 누른 것만 남는다 */
+export function Alerts({ module, list }: { module: string; list: Alert[] }) {
+  const band = useStore((s) => s.board?.alerts)
+  return list
+    .filter((a) => !band?.some((b) => b.module === module && b.id === a.id))
+    .map((a) => (
+      <p key={a.id} className={`alert a-${a.level}`}>
+        {a.text} <small>{when(a.at)}부터</small>
+      </p>
+    ))
+}
 
 export function Metrics({ list }: { list: Metric[] }) {
   if (!list.length) return null
@@ -85,8 +90,13 @@ export function Metrics({ list }: { list: Metric[] }) {
   )
 }
 
-/** 값을 넣어야 하는 동작의 칸 */
-function Fill({ module, a, close }: { module: string; a: ActionInfo; close: () => void }) {
+/** 값을 넣어야 하는 동작의 칸. children 은 [실행] 옆에 둘 버튼 */
+export function Fill(p: {
+  a: Pick<ActionInfo, 'label' | 'params' | 'blocked'>
+  send: (values: Params) => unknown
+  children: ReactNode
+}) {
+  const { a, send, children } = p
   const [values, setValues] = useState<Params>({})
   return (
     <form
@@ -94,7 +104,7 @@ function Fill({ module, a, close }: { module: string; a: ActionInfo; close: () =
       aria-label={a.label}
       onSubmit={(e) => {
         e.preventDefault()
-        void run(module, a.id, values).then((ok) => ok && close())
+        void send(values)
       }}
     >
       {a.params?.map((p) => {
@@ -129,9 +139,7 @@ function Fill({ module, a, close }: { module: string; a: ActionInfo; close: () =
         <button className="primary" disabled={!!a.blocked}>
           실행
         </button>
-        <button type="button" onClick={close}>
-          취소
-        </button>
+        {children}
       </div>
     </form>
   )
@@ -160,7 +168,17 @@ export function Actions({ module, list }: { module: string; list: ActionInfo[] }
           </div>
         ))}
       </div>
-      {filling && <Fill key={open} module={module} a={filling} close={() => setOpen('')} />}
+      {filling && (
+        <Fill
+          key={open}
+          a={filling}
+          send={(values) => run(module, open, values).then((ok) => ok && setOpen(''))}
+        >
+          <button type="button" onClick={() => setOpen('')}>
+            취소
+          </button>
+        </Fill>
+      )}
     </>
   )
 }

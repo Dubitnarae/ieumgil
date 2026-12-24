@@ -79,7 +79,7 @@ type Options = {
   log: Log
   journal: (item: Omit<JournalItem, 'id'>) => void
   /** 물음에 아무도 답하지 않고 지나갔을 때 밖에 알린다 */
-  tell: (text: string) => void
+  tell: (text: string) => unknown
 }
 /** 지금 떠 있는 물음 */
 type Asking = {
@@ -405,7 +405,7 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     const list = alerts()
     const rest = { detail: when(), metrics: [], alerts: list, actions: [] }
     if (conf.rules.every((r) => r.mode === 'off'))
-      return { ...rest, level: 'off', headline: '꺼짐' }
+      return { ...rest, level: 'off', headline: '꺼짐', detail: '모든 줄을 껐습니다' }
     if (!ready()) return { ...rest, level: 'off', headline: '설정 전' }
     const level = list.some((a) => a.level === 'bad') ? 'bad' : list.length ? 'warn' : 'ok'
     if (!today()) return { ...rest, level, headline: '예배 날에 돎' }

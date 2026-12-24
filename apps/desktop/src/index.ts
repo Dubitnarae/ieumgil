@@ -1,6 +1,6 @@
 import { release } from 'node:os'
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, powerSaveBlocker, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, dialog, powerSaveBlocker, safeStorage, screen, shell } from 'electron'
 import electronUpdater from 'electron-updater'
 import { startApp } from './app.ts'
 import { openDb } from './db/db.ts'
@@ -14,6 +14,10 @@ import { createUpdater } from './updater.ts'
 const PORT = 8940
 const AWAKE_MS = 5000
 const RELOAD_MS = 1000
+const POPUP_MS = 500
+/** 답한 결과를 읽을 만큼 두었다가 닫는다 */
+const POPUP_LEFT_MS = 4000
+const POPUP_WIDTH = 440
 /** Windows 를 끄다가 취소했으면 다시 묻는다 */
 const SHUTDOWN_MS = 30_000
 
@@ -48,6 +52,55 @@ function askBeforeClose(win: BrowserWindow, onAir: () => boolean) {
         sure = true
         win.close()
       })
+  })
+}
+
+/** 이음길 창이 다른 프로그램에 가려져 있으면 물음과 위험을 화면 구석의 작은 창으로 띄운다.
+ *  쓰던 프로그램에서 글자를 치는 중일 수 있어 초점은 빼앗지 않는다 */
+function popupWindow(main: BrowserWindow, home: string, count: () => number) {
+  let small: BrowserWindow | undefined
+  let emptyAt = 0
+  function open() {
+    const { workArea: area } = screen.getPrimaryDisplay()
+    const made = new BrowserWindow({
+      width: POPUP_WIDTH,
+      height: 240,
+      show: false,
+      frame: false,
+      resizable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      backgroundColor: '#111111',
+      webPreferences: { sandbox: true, spellcheck: false, enablePreferredSizeMode: true },
+    })
+    small = made
+    // 전체 화면으로 띄운 프로그램보다도 위에 둔다
+    made.setAlwaysOnTop(true, 'screen-saver')
+    made.on('closed', () => {
+      if (small === made) small = undefined
+    })
+    made.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    made.webContents.on('will-navigate', (e) => e.preventDefault())
+    // 글의 길이에 맞춰 높이를 바꾸고 오른쪽 아래에 붙인다
+    made.webContents.on('preferred-size-changed', (_e, size) => {
+      const height = Math.min(Math.max(size.height, 80), area.height - 40)
+      const [x, y] = [area.x + area.width - POPUP_WIDTH - 20, area.y + area.height - height - 20]
+      made.setBounds({ x, y, width: POPUP_WIDTH, height })
+      if (!made.isVisible()) made.showInactive()
+    })
+    void made.loadURL(`${home}/?popup`).catch(() => made.destroy())
+  }
+  const timer = setInterval(() => {
+    if (main.isDestroyed()) return
+    if (count()) emptyAt = 0
+    else emptyAt ||= Date.now()
+    if (main.isFocused() || (emptyAt && Date.now() - emptyAt > POPUP_LEFT_MS)) small?.destroy()
+    else if (!emptyAt && !small) open()
+  }, POPUP_MS)
+  // 작은 창만 남아 이음길이 꺼지지 않는 일이 없게 한다
+  main.on('closed', () => {
+    clearInterval(timer)
+    small?.destroy()
   })
 }
 
@@ -193,6 +246,7 @@ else {
         if (URL.parse(e.url)?.origin !== new URL(home).origin) e.preventDefault()
       })
       void win.loadURL(home)
+      popupWindow(win, home, server.popups)
       // 인터넷이 없어도 쓰는 데 지장이 없으므로 조용히 넘어간다
       updater?.check().catch(() => {})
     } catch (e) {

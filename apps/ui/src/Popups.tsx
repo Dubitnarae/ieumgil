@@ -1,0 +1,124 @@
+// 시간표의 물음과 위험 경고를 오른쪽 아래에 띄운다. 이음길 창이 가려져 있으면 같은 것이 작은 창으로 뜬다(?popup).
+import { useEffect, useState } from 'react'
+import type { BoardAlert, Prompt } from '../../../packages/shared/api.ts'
+import type { Params } from '../../../packages/shared/module.ts'
+import { Fill, when } from './parts.tsx'
+import { api, settle, toast, useStore } from './store.ts'
+
+/** 떠오르거나 자리가 바뀐 직후에 누른 것은 다른 곳을 누르려던 것이라 받지 않는다 */
+const CALM_MS = 700
+
+const hush = (a: BoardAlert) =>
+  void api.hushAlert(a.module, a.id).catch((e: Error) => toast(e.message))
+
+/** 답할 수 있는 사람인지. 원격 지원 쪽은 보기만 한다 */
+const useAnswers = () => useStore((s) => !!s.me && s.me.role !== 'viewer' && !s.me.support)
+
+function Question({ p, calm, answers }: { p: Prompt; calm: boolean; answers: boolean }) {
+  const [busy, setBusy] = useState(false)
+  const answer = async (what: 'run' | 'later' | 'skip', params: Params = {}) => {
+    setBusy(true)
+    // 화면에 보이는 글을 보고 누른 것이다. 그사이 달라졌으면 새 글로 다시 묻는다
+    const ok = await settle((c) => api.answerPrompt(p.id, what, params, c || p.text))
+    setBusy(false)
+    return ok
+  }
+  const press = (what: 'run' | 'later' | 'skip') => (e: { detail: number }) => {
+    if (calm && !busy && e.detail < 2) void answer(what)
+  }
+  const auto = p.mode === 'auto'
+  const others = (
+    <>
+      {p.later > 0 && (
+        <button type="button" onClick={press('later')}>
+          {auto ? `${p.later}분 미루기` : `${p.later}분 뒤`}
+        </button>
+      )}
+      <button type="button" className={auto ? 'primary' : undefined} onClick={press('skip')}>
+        {auto ? '멈추기' : '이번에는 안 함'}
+      </button>
+    </>
+  )
+  return (
+    <li className="ask">
+      <p>
+        <b>
+          {p.at} {p.label}
+        </b>{' '}
+        {auto ? `${p.left}초 뒤에 저절로 실행합니다.` : '할 시각입니다.'}
+      </p>
+      {p.problem && <p className="wrong notes">{p.problem}</p>}
+      {(p.blocked || p.text) && <p className="notes">{p.blocked || p.text}</p>}
+      {answers &&
+        (p.params && !auto ? (
+          <Fill a={p} send={(values) => (calm && !busy ? answer('run', values) : undefined)}>
+            {others}
+          </Fill>
+        ) : (
+          <div className="actions">
+            {!auto && (
+              <button className="primary" disabled={!!p.blocked || busy} onClick={press('run')}>
+                실행
+              </button>
+            )}
+            {others}
+          </div>
+        ))}
+    </li>
+  )
+}
+
+/** alone: 작은 창에 혼자 뜰 때 */
+export function Popups({ alone = false }: { alone?: boolean }) {
+  const prompts = useStore((s) => s.board?.prompts) ?? []
+  const alerts = useStore((s) => s.board?.alerts) ?? []
+  const answers = useAnswers()
+  const bad = alerts.filter((a) => a.level === 'bad')
+  const about = [...prompts.map((p) => p.id), ...bad.map((a) => `${a.module}/${a.id}`)].join(' ')
+  const [settled, setSettled] = useState('')
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(about), CALM_MS)
+    return () => clearTimeout(timer)
+  }, [about])
+  const calm = settled === about
+  if (!about) return alone ? <p className="popups alone">끝났습니다.</p> : null
+  return (
+    <ul className={alone ? 'popups alone' : 'popups'} aria-label="알림">
+      {prompts.map((p) => (
+        <Question key={p.id} {...{ p, calm, answers }} />
+      ))}
+      {bad.map((a) => (
+        <li key={`${a.module}/${a.id}`} className="bad">
+          <p>
+            <b>{a.name}</b> {a.text}
+          </p>
+          {answers && (
+            <div className="actions">
+              <button onClick={(e) => calm && e.detail < 2 && hush(a)}>괜찮음</button>
+              <small>30분 동안 다시 띄우지 않습니다.</small>
+            </div>
+          )}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** 경고 띠: 어느 화면을 보고 있어도 지금 이어지는 경고가 보인다. 예배 버튼 아래에 두어 버튼의 자리가 밀리지 않게 한다 */
+export function Band() {
+  const alerts = useStore((s) => s.board?.alerts) ?? []
+  const answers = useAnswers()
+  if (!alerts.length) return null
+  return (
+    <ul className="band" aria-label="지금 이어지는 경고">
+      {alerts.map((a) => (
+        <li key={`${a.module}/${a.id}`} className={`alert a-${a.level}`} role="alert">
+          <span>
+            <b>{a.name}</b> {a.text} <small>{when(a.at)}부터</small>
+          </span>
+          {answers && <button onClick={(e) => e.detail < 2 && hush(a)}>괜찮음</button>}
+        </li>
+      ))}
+    </ul>
+  )
+}

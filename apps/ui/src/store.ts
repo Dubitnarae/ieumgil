@@ -1,12 +1,14 @@
 import { useSyncExternalStore } from 'react'
-import type {
-  Api,
-  Board,
-  Confirmed,
-  JournalItem,
-  Me,
-  ServerMessage,
-  SupportState,
+import {
+  BUTTONS,
+  type Api,
+  type Board,
+  type ButtonId,
+  type Confirmed,
+  type JournalItem,
+  type Me,
+  type ServerMessage,
+  type SupportState,
 } from '../../../packages/shared/api.ts'
 import type { ActionResult, Params } from '../../../packages/shared/module.ts'
 
@@ -168,11 +170,15 @@ async function suggest(module: string, action: string, params: Params) {
   }
 }
 
-/** 동작 하나 실행. 확인이 필요하면 묻고, 결과를 아래쪽에 잠깐 보여 준다 */
+/** 동작 하나 실행. 예배 버튼이면 그 버튼에 묶어 둔 것까지 함께 한다. 확인이 필요하면 묻고, 결과를 아래쪽에 잠깐 보여 준다 */
 export const run = (module: string, action: string, params: Params = {}) =>
   store.me?.support
     ? suggest(module, action, params)
-    : settle((confirmed) => api.run(module, action, params, confirmed))
+    : settle((confirmed) =>
+        module === 'broadcast' && Object.hasOwn(BUTTONS, action)
+          ? api.press(action as ButtonId, params, confirmed)
+          : api.run(module, action, params, confirmed),
+      )
 export async function settle(call: (confirmed: Confirmed) => Promise<ActionResult>) {
   try {
     let r = await call(false)

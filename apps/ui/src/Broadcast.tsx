@@ -22,7 +22,7 @@ export function Broadcast({ m, fill }: { m: ModuleView; fill: number }) {
     <>
       <section className="card">
         <h2>{info.name}</h2>
-        <Alerts list={status.alerts} />
+        <Alerts module={info.id} list={status.alerts} />
         <div className="live">
           <div className="now">
             <small>{scene ? `지금 장면${scene.sub ? ` · ${scene.sub}` : ''}` : 'OBS'}</small>

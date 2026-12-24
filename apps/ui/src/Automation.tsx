@@ -1,0 +1,286 @@
+// 시간표 전용 화면: 오늘 어떻게 됐는지 보고, 관리자는 시각과 방식, 버튼 묶음을 고친다. 검사와 저장은 서버(api.saveAutomation)가 한다.
+import { useState } from 'react'
+import {
+  BUTTONS,
+  MODES,
+  RULE_RESULTS,
+  type Automation as Table,
+  type AutomationView,
+  type ButtonId,
+  type Mode,
+  type ModuleView,
+  type Rule,
+  type Step,
+} from '../../../packages/shared/api.ts'
+import { Alerts, clock, usePoll } from './parts.tsx'
+import { api, toast, useStore } from './store.ts'
+
+const LOAD_MS = 1000
+const byTime = (a: Rule, b: Rule) => a.at.localeCompare(b.at)
+const key = (s: Pick<Step, 'module' | 'action'>) => `${s.module}/${s.action}`
+
+export function Automation({ m, modules }: { m: ModuleView; modules: ModuleView[] }) {
+  const [view, setView] = useState<AutomationView | null>(null)
+  const admin = useStore((s) => s.me?.role === 'admin')
+  usePoll(() => void api.automation().then(setView, () => {}), LOAD_MS)
+  return (
+    <>
+      <section className="card">
+        <h2>오늘 시간표 {view && <small>{view.when}</small>}</h2>
+        <Alerts module={m.info.id} list={m.status.alerts} />
+        {view ? <Results view={view} /> : <p className="empty">시간표를 읽는 중입니다.</p>}
+        <p className="dim">이음길이 켜져 있어야 시간표가 돕니다.</p>
+      </section>
+      {view && admin && <Edit {...{ view, modules }} saved={setView} />}
+    </>
+  )
+}
+
+const Results = ({ view }: { view: AutomationView }) => (
+  <ul className="steps">
+    {view.rules.toSorted(byTime).map((r) => {
+      const done = view.results[r.button]
+      return (
+        <li key={r.button} className={`r-${done?.result ?? r.mode}`}>
+          <span>
+            {r.at} {BUTTONS[r.button]}
+          </span>
+          <b>{done ? RULE_RESULTS[done.result] : MODES[r.mode]}</b>
+          {done && (
+            <small className="notes">
+              {clock(done.at).slice(0, 5)} {done.text}
+            </small>
+          )}
+        </li>
+      )
+    })}
+  </ul>
+)
+
+function Edit(p: {
+  view: AutomationView
+  modules: ModuleView[]
+  saved: (view: AutomationView) => void
+}) {
+  const { view, modules, saved } = p
+  const [draft, setDraft] = useState<Table | null>(null)
+  const { rules, steps } = draft ?? view
+  const setRule = (button: ButtonId, patch: Partial<Rule>) =>
+    setDraft({ steps, rules: rules.map((r) => (r.button === button ? { ...r, ...patch } : r)) })
+  const actionOf = (s: Step) =>
+    modules.find((m) => m.info.id === s.module)?.status.actions.find((a) => a.id === s.action)
+  return (
+    <section className="card">
+      <h2>시간표 고치기</h2>
+      <form
+        className="form wide"
+        onSubmit={(e) => {
+          e.preventDefault()
+          api.saveAutomation({ rules, steps }).then(
+            (v) => {
+              saved(v)
+              setDraft(null)
+              toast('저장했습니다.')
+            },
+            (error: Error) => toast(error.message),
+          )
+        }}
+      >
+        {rules.map((r) => {
+          const human = steps[r.button].some((s) => actionOf(s)?.auto === false)
+          const name = BUTTONS[r.button]
+          return (
+            <fieldset key={r.button}>
+              <legend>{name}</legend>
+              <div className="row">
+                <label>
+                  <span>시각</span>
+                  <input
+                    required
+                    type="time"
+                    value={r.at}
+                    onChange={(e) => setRule(r.button, { at: e.target.value })}
+                  />
+                </label>
+                <label>
+                  <span>방식</span>
+                  <select
+                    value={r.mode}
+                    onChange={(e) => setRule(r.button, { mode: e.target.value as Mode })}
+                  >
+                    {Object.entries(MODES).map(([id, label]) => (
+                      <option key={id} value={id} disabled={id === 'auto' && human}>
+                        {label}
+                        {id === 'auto' && human && ' (사람이 눌러야 함)'}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <span>기다리는 시간(분)</span>
+                  <input
+                    required
+                    type="number"
+                    min={1}
+                    max={60}
+                    value={r.lateMin}
+                    onChange={(e) => setRule(r.button, { lateMin: Number(e.target.value) })}
+                  />
+                </label>
+              </div>
+              <Bundle
+                {...{ button: r.button, modules, actionOf }}
+                list={steps[r.button]}
+                change={(next) => setDraft({ rules, steps: { ...steps, [r.button]: next } })}
+              />
+            </fieldset>
+          )
+        })}
+        <small>
+          물어보기는 정한 시각에 모든 화면에 묻고, 기다리는 시간 안에 답이 없으면 하지 않고
+          지나갑니다. 자동 실행은 30초(방송 종료는 60초) 전부터 알린 뒤 저절로 하고, 기다리는
+          시간보다 늦게 켜졌으면 묻습니다.
+        </small>
+        <div className="actions">
+          <button className="primary" disabled={!draft}>
+            저장
+          </button>
+          {draft && (
+            <button type="button" onClick={() => setDraft(null)}>
+              되돌리기
+            </button>
+          )}
+        </div>
+      </form>
+    </section>
+  )
+}
+
+/** 버튼 묶음: 이 버튼을 누르면 차례대로 하는 일 */
+function Bundle(p: {
+  button: ButtonId
+  list: Step[]
+  modules: ModuleView[]
+  actionOf: (s: Step) => ModuleView['status']['actions'][number] | undefined
+  change: (list: Step[]) => void
+}) {
+  const { button, list, modules, actionOf, change } = p
+  const own = key({ module: 'broadcast', action: button })
+  // 다른 예배 버튼은 넣을 수 없다. OBS 켜기만 된다
+  const choices = modules.flatMap((m) =>
+    m.status.actions
+      .filter(
+        (a) => m.info.id !== 'broadcast' || (a.id === 'obs.launch' && button !== 'obs.launch'),
+      )
+      .map((a) => ({ module: m.info.id, action: a.id, label: `${m.info.name} ${a.label}` })),
+  )
+  const set = (n: number, patch: Partial<Step>) =>
+    change(list.map((s, i) => (i === n ? { ...s, ...patch } : s)))
+  const move = (n: number, by: number) => {
+    const next = [...list]
+    next.splice(n + by, 0, ...next.splice(n, 1))
+    change(next)
+  }
+  return (
+    <details>
+      <summary>
+        함께 하는 일{' '}
+        <small>{list.length > 1 ? list.map((s) => s.label).join(' → ') : '방송만'}</small>
+      </summary>
+      <ol className="bundle">
+        {list.map((s, n) => (
+          // 같은 동작을 두 번 넣을 수 있어 자리로 구별한다
+          <li key={`${n} ${key(s)}`}>
+            <b>
+              {n + 1}. {s.label}
+              {!actionOf(s) && ' (연결 안 됨)'}
+            </b>
+            <div className="actions">
+              <button
+                type="button"
+                aria-label={`${s.label} 위로`}
+                disabled={n === 0}
+                onClick={() => move(n, -1)}
+              >
+                ↑
+              </button>
+              <button
+                type="button"
+                aria-label={`${s.label} 아래로`}
+                disabled={n === list.length - 1}
+                onClick={() => move(n, 1)}
+              >
+                ↓
+              </button>
+              {key(s) !== own && (
+                <button type="button" onClick={() => change(list.filter((_, i) => i !== n))}>
+                  빼기
+                </button>
+              )}
+            </div>
+            {key(s) !== own && (
+              <>
+                {actionOf(s)?.params?.map((x) => (
+                  <label key={x.id}>
+                    <span>{x.label}</span>
+                    {x.type === 'choice' ? (
+                      <select
+                        value={s.params[x.id] ?? ''}
+                        onChange={(e) =>
+                          set(n, { params: { ...s.params, [x.id]: e.target.value } })
+                        }
+                      >
+                        <option value="">고르지 않음</option>
+                        {x.options?.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        value={s.params[x.id] ?? ''}
+                        onChange={(e) =>
+                          set(n, { params: { ...s.params, [x.id]: e.target.value } })
+                        }
+                      />
+                    )}
+                  </label>
+                ))}
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={s.must}
+                    onChange={(e) => set(n, { must: e.target.checked })}
+                  />
+                  <span>안 되면 여기서 멈추기</span>
+                </label>
+              </>
+            )}
+          </li>
+        ))}
+      </ol>
+      {choices.length ? (
+        <label>
+          <span>더하기</span>
+          <select
+            value=""
+            onChange={(e) => {
+              const found = choices.find((c) => key(c) === e.target.value)
+              if (found) change([...list, { ...found, params: {}, must: false }])
+            }}
+          >
+            <option value="">함께 할 동작 고르기</option>
+            {choices.map((c) => (
+              <option key={key(c)} value={key(c)}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : (
+        <p className="empty">지금 더할 수 있는 동작이 없습니다. 다른 프로그램을 이으면 생깁니다.</p>
+      )}
+    </details>
+  )
+}

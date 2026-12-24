@@ -14,7 +14,8 @@ type Options = {
   hub: Hub
   journal: (item: Omit<JournalItem, 'id'>) => void
   service: () => string
-  send: (text: string) => void
+  /** 보내기로 했으면 true. 봇을 넣지 않았으면 false */
+  send: (text: string) => boolean
   now: () => number
 }
 type Seen = {
@@ -83,10 +84,9 @@ export function createNotify({ hub, journal, service, send, now }: Options) {
         if (!s.on || s.alert.level !== a.level) write(a, a.text, false)
         Object.assign(s, { alert: a, on: true, goneAt: 0 })
         seen.set(keyOf(a), s)
-        if (a.level === 'bad' && !s.open && !quiet(a) && t - s.sentAt >= AGAIN_MS) {
-          send(`🔴 ${a.name}: ${a.text}`)
-          Object.assign(s, { open: true, sentAt: t })
-        }
+        const due = a.level === 'bad' && !s.open && !quiet(a) && t - s.sentAt >= AGAIN_MS
+        // 보내지 않은 경고가 풀렸다고만 알리지 않게, 보낸 것만 적어 둔다
+        if (due && send(`🔴 ${a.name}: ${a.text}`)) Object.assign(s, { open: true, sentAt: t })
       }
       const live = new Set(list.map(keyOf))
       for (const [key, s] of seen) {

@@ -183,7 +183,7 @@ export async function startServer(o: Options) {
   /** 늦게 닿아도 언제 일인지 알게 시각을 적는다 */
   const tell = (text: string) => {
     const at = new Date(now()).toLocaleTimeString('sv', { timeZone: 'Asia/Seoul' })
-    telegram.send(`[이음길 ${at.slice(0, 5)}] ${text}`)
+    return telegram.send(`[이음길 ${at.slice(0, 5)}] ${text}`)
   }
   const notify = createNotify({ hub, journal, service, now, send: tell })
   const automation =
