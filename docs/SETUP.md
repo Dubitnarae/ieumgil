@@ -200,6 +200,10 @@ Get-CimInstance Win32_OperatingSystem | Select-Object Caption, BuildNumber
 - **지난 예배**: **기록** 탭의 「지난 예배」에서 고릅니다. 1년 동안 볼 수 있습니다.
 - **문제가 생겼을 때**: 방송이 끝난 뒤 **기록** 탭 맨 아래의 [개발자에게 줄 기록 저장]을 눌러 만든 파일을 개발자에게 보냅니다. 사람·교회 이름과 제목은 가려집니다.
 
+## 9. 도움말 인쇄 (Phase 8)
+
+**도움말** 탭에 봉사자 설명서와 비상 절차가 한 장씩 있습니다. [인쇄]를 눌러 방송실에 붙여 둡니다. 이음길이 켜지지 않을 때는 종이로만 볼 수 있습니다.
+
 ## 참고
 
 - [구글 개인용 모드 안내](https://support.google.com/cloud/answer/15544987) · [앱 게시 상태 안내](https://support.google.com/cloud/answer/15549945)

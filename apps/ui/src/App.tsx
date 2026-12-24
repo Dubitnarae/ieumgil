@@ -6,6 +6,7 @@ import { Login } from './Access.tsx'
 import { Automation, forgetTable } from './Automation.tsx'
 import { Broadcast } from './Broadcast.tsx'
 import { Flow } from './Flow.tsx'
+import { Guide } from './Guide.tsx'
 import { Actions, Alerts, Bar, clock, Metrics, Modal } from './parts.tsx'
 import { Band, Popups, useCalm } from './Popups.tsx'
 import { Journal } from './Report.tsx'
@@ -19,6 +20,7 @@ const ICONS: Record<Overall['level'], string> = { ok: '✅', warn: '⚠️', bad
 const LABELS: Record<Level, string> = { ok: '정상', warn: '주의', bad: '위험', off: '연결 안 됨' }
 const JOURNAL = 'journal'
 const SETTINGS = 'settings'
+const GUIDE = 'guide'
 
 function Clock() {
   const [now, setNow] = useState(() => Date.now())
@@ -263,6 +265,9 @@ export function App() {
                     설정
                   </button>
                 )}
+                <button aria-pressed={tab === GUIDE} onClick={() => go(GUIDE)}>
+                  도움말
+                </button>
               </div>
               {/* 전용 화면이 필요한 모듈만 따로 두고, 나머지는 공통 화면으로 본다 */}
               {picked?.info.id === 'broadcast' && <Broadcast m={picked} fill={fill} />}
@@ -271,6 +276,7 @@ export function App() {
                 <ModulePanel m={picked} />
               )}
               {tab === SETTINGS && settings && <Settings />}
+              {tab === GUIDE && <Guide />}
               {tab === JOURNAL && (
                 <Journal
                   recent={journal}

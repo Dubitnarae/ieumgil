@@ -981,3 +981,68 @@ footer {
     bottom: auto;
   }
 }
+
+/* 도움말 */
+.guides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr));
+  gap: 14px;
+  max-width: 1400px;
+}
+.guides > .action {
+  grid-column: 1 / -1;
+}
+.guide {
+  align-content: start;
+}
+.guide h2 {
+  font-size: 20px;
+}
+.guide h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.guide ol,
+.guide ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 22px;
+}
+
+/* 인쇄: 도움말만 흰 종이에 한 장씩 */
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+  :root {
+    color-scheme: light;
+    --bg: #fff;
+    --surface: #fff;
+    --line: #fff;
+    --text: #000;
+    --text2: #000;
+    font-size: 11pt;
+  }
+  #root:has(.demo) {
+    border: 0;
+  }
+  #root > :not(main),
+  main > :not(.guides),
+  .guides > .action {
+    display: none !important;
+  }
+  main,
+  .guides,
+  .guide {
+    display: block;
+    padding: 0;
+  }
+  .guide > * {
+    margin-bottom: 8px !important;
+  }
+  .guide + .guide {
+    break-before: page;
+  }
+}

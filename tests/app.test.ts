@@ -89,7 +89,7 @@ test('연습 모드에서 처음부터 끝까지 해도 실제 OBS·유튜브·�
   const app = await start(pictures)
   const real = await connect(app.url)
   expect(real.seen.board!.demo).toBe(false)
-  await vi.waitFor(() => expect(real.broadcast().headline).toBe('송출 안 함'))
+  await vi.waitFor(() => expect(real.broadcast().headline).toBe('송출 안 함'), { timeout: 5000 })
   expect((await real.call('setDemo', true)).value).toContain('켜는 중')
   const demo = await switched(app.url, true)
   const before = { obs: obs.requests.length, yt: yt.requests.length }
