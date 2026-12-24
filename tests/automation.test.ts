@@ -315,6 +315,8 @@ test('예배 요약은 고른 때만, 방송을 마친 조금 뒤에 텔레그�
 
 test('1년이 지난 기록은 유튜브의 시각을 안 뒤에 지우고, 그 회차는 목록에서 뺀다', async () => {
   const old = { service: '', kind: 'note', module: 'a', who: '', how: '', ok: true } as const
+  // 옛것은 늘 남길 것보다 먼저 적혀 있다
+  db.sql.exec('DELETE FROM journal')
   db.addJournal({ ...old, at: at('10:00', '2025-12-26'), text: '옛것' })
   db.addJournal({ ...old, at: at('10:00', '2026-01-02'), text: '남길 것' })
   await restart()

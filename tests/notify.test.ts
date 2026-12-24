@@ -47,6 +47,7 @@ function setup() {
     sent,
     m,
     lines: () => journal.map((j) => j.text),
+    about: () => journal.map((j) => [j.text, j.about]),
   }
 }
 
@@ -67,6 +68,22 @@ test('위험은 한 번 보내고, 10초 넘게 사라지면 풀렸다고 한 �
   pass(10_000)
   expect(lines()).toEqual(['느림', '끊김', '풀림: 느림', '풀림: 끊김'])
   expect(sent).toEqual(['🔴 이름 a: 끊김', '🟢 풀림 · 이름 a: 끊김'])
+})
+
+test('글이 바뀌어도 짝을 찾게 어느 경고인지 함께 적는다. 풀림을 적지 않는 것은 뺀다', () => {
+  const { show, pass, about } = setup()
+  show(warn, { ...bad, once: true })
+  pass(1000)
+  show({ ...warn, text: '아주 느림' })
+  pass(1000)
+  show()
+  pass(1000)
+  pass(10_000)
+  expect(about()).toEqual([
+    ['느림', 'y'],
+    ['끊김', ''],
+    ['풀림: 아주 느림', 'y'],
+  ])
 })
 
 test('풀렸다가 또 생긴 같은 위험은 10분에 한 번만 보내고, 계속 이어지면 10분이 지난 뒤에 보낸다', () => {

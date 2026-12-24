@@ -11,7 +11,7 @@ import {
 import { HOWS } from '../../../../packages/shared/module.ts'
 import type { Db } from '../db/db.ts'
 import type { BroadcastModule } from '../modules/broadcast/broadcast.ts'
-import { PRIVATE } from '../modules/broadcast/onair.ts'
+import { ON_AIR, PRIVATE } from '../modules/broadcast/onair.ts'
 import { short } from '../modules/broadcast/prepare.ts'
 import { kst, type Run } from '../modules/broadcast/runs.ts'
 import { GONE, GONE_MS } from '../notify/notify.ts'
@@ -36,29 +36,32 @@ function length(ms: number) {
 
 /** 방송 중에 생긴 문제. 같은 것은 묶는다 */
 function problems({ startedAt, endedAt }: Run, items: JournalItem[]) {
-  const all = new Map<string, { text: string; at: number; count: number; ms: number }>()
+  type Problem = { text: string; at: number; count: number; ms: number }
+  const all = new Map<string, Problem>()
   /** 아직 풀리지 않은 것과 생긴 때 */
-  const open = new Map<string, number>()
-  for (const { kind, module, ok, at, text } of items) {
+  const open = new Map<string, { p: Problem; from: number }>()
+  for (const { kind, module, ok, at, text, about } of items) {
     if (kind !== 'alert') continue
-    const key = `${module}/${ok ? text.slice(GONE.length) : text}`
-    const from = open.get(key)
-    if (ok && from !== undefined) {
-      all.get(key)!.ms += Math.max(0, at - GONE_MS - from)
-      open.delete(key)
+    const id = `${module}/${about || (ok ? text.slice(GONE.length) : text)}`
+    const was = open.get(id)
+    if (ok && was) {
+      was.p.ms += Math.max(0, at - GONE_MS - was.from)
+      open.delete(id)
     }
     // 심해지면 풀리기 전에 또 적힌다
-    if (ok || from !== undefined || at < startedAt || at > endedAt || text === PRIVATE) continue
-    open.set(key, at)
+    if (ok || was || at < startedAt || at > endedAt || text === PRIVATE) continue
+    const key = `${module}/${text}`
     const p = all.get(key) ?? { text, at, count: 0, ms: 0 }
     p.count++
     all.set(key, p)
+    open.set(id, { p, from: at })
   }
-  return [...all].map(([key, p]) => {
+  const left = new Set([...open.values()].map((o) => o.p))
+  return [...all.values()].map((p) => {
     // 뒤의 문장은 그때 할 일이라 지난 뒤에는 필요 없다
     const what = p.text.split('. ')[0].replace(/\.$/, '')
     // 끝까지 풀리지 않은 것은 얼마나 이어졌는지 모른다
-    const time = open.has(key) ? '' : length(p.ms)
+    const time = left.has(p) ? '' : length(p.ms)
     const more = p.count > 1 ? [`${p.count}번`, time && `모두 ${time}`] : [time]
     const note = more.filter(Boolean).join(', ')
     return `문제: ${hm(p.at)} ${what}${note && `(${note})`}`
@@ -67,11 +70,12 @@ function problems({ startedAt, endedAt }: Run, items: JournalItem[]) {
 
 /** items 는 그 회차의 기록, 오래된 것부터 */
 export function summarize(run: Run, service: string, items: JournalItem[]) {
+  const is = (i: JournalItem, label: string) =>
+    i.kind === 'action' && i.module === 'broadcast' && i.text.startsWith(`${label}:`)
+  // 켜지기 전에 끝내면 같은 회차로 다시 시작한다. 그만둔 시도는 이 방송의 것이 아니다
+  const gaveUp = items.findLastIndex((i) => is(i, BUTTONS.end) && i.at < run.startedAt)
   const pressed = (label: string) =>
-    items.filter(
-      (i) =>
-        i.kind === 'action' && i.module === 'broadcast' && i.ok && i.text.startsWith(`${label}:`),
-    )
+    items.slice(gaveUp + 1).filter((i) => i.ok && is(i, label) && !i.text.endsWith(ON_AIR))
   const who = (label: string, i: JournalItem | undefined) =>
     i ? [`${label} – ${i.who}${i.how && i.how !== 'button' ? `(${HOWS[i.how]})` : ''}`] : []
   const buttons = [
@@ -150,7 +154,7 @@ export function createReport({ db, broadcast, steady, send }: Options) {
       // PC 시계가 앞서 있으면 남길 기록까지 지우므로 유튜브의 시각을 안 뒤에, 켤 때마다 한 번 한다
       if (cleaned || !youtube.timed() || air.onAir()) return
       cleaned = true
-      db.dropJournal(youtube.clock() - KEEP_MS)
+      db.dropJournal(youtube.clock() - KEEP_MS, youtube.clock())
     },
   }
 }

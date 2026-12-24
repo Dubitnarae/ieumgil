@@ -1,7 +1,11 @@
 // 예배 요약: 회차와 기록으로 만드는 글. 하루를 처음부터 끝까지 재생한 요약은 automation.test.ts 에 있다.
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { openDb } from '../apps/desktop/src/db/db.ts'
-import { PRIVATE } from '../apps/desktop/src/modules/broadcast/onair.ts'
+import { ON_AIR, PRIVATE } from '../apps/desktop/src/modules/broadcast/onair.ts'
 import { newRun, type Run } from '../apps/desktop/src/modules/broadcast/runs.ts'
 import { summarize } from '../apps/desktop/src/report/report.ts'
 import type { JournalItem } from '../packages/shared/api.ts'
@@ -48,6 +52,27 @@ test('문제는 방송 중에 생긴 것만 첫 문장으로 적고, 되풀이�
   )
 })
 
+test('이어지는 동안 글이 바뀐 문제도 한 번으로 보고, 다른 때에 생긴 것은 따로 적는다', () => {
+  const slow = { about: 'frames' }
+  const disk = { about: 'disk', module: 'pc' }
+  const items = [
+    // 시작 전부터 있던 것이 방송 중에 심해졌다
+    row('11:00', '저장 공간이 9.8 GB 남았습니다.', disk),
+    row('11:30', '저장 공간이 1.9 GB 남았습니다.', disk),
+    row('11:52', NET, slow),
+    row('11:52:50', '풀림: PC가 버거워 화면이 끊깁니다.', { ok: true, ...slow }),
+    row('12:10', NET, slow),
+    row('12:10:20', 'PC가 버거워 화면이 끊깁니다.', slow),
+    row('12:11:30', '풀림: PC가 버거워 화면이 끊깁니다.', { ok: true, ...slow }),
+    row('12:20', 'PC가 버거워 화면이 끊깁니다.', slow),
+  ]
+  expect(summarize(run(), '주일2부예배', items).split('\n').slice(2, -1)).toEqual([
+    '문제: 11:30 저장 공간이 1.9 GB 남았습니다',
+    '문제: 11:52 인터넷이 느려 방송 화면이 끊깁니다(2번, 모두 2분)',
+    '문제: 12:20 PC가 버거워 화면이 끊깁니다',
+  ])
+})
+
 test('버튼은 처음 된 시작과 마지막에 된 종료를 누가 눌렀는지 적는다', () => {
   const items = [
     press('11:20', '방송 시작: OBS가 송출을 시작하지 못했습니다.', '김가상', 'button', false),
@@ -64,6 +89,20 @@ test('버튼은 처음 된 시작과 마지막에 된 종료를 누가 눌렀는
   ])
 })
 
+test('켜지기 전에 그만둔 시도와 이미 송출 중일 때 누른 것은 버튼에 적지 않는다', () => {
+  const again = [
+    press('11:10', '방송 시작: 송출을 시작했습니다.', '김가상', 'button'),
+    press('11:11', '방송 종료: 준비된 상태로 되돌렸습니다.', '김가상', 'button'),
+    press('11:20', '방송 시작: 송출을 시작했습니다.', '이가상', 'button'),
+  ]
+  // 유튜브에서 늦게 켜지면 시작 시각이 누른 때보다 뒤다
+  const text = summarize(run({ startedAt: at('11:26') }), '주일2부예배', again)
+  expect(text).toContain('버튼: 방송 시작 – 이가상\n')
+  // OBS 에서 직접 시작했다
+  const late = [press('11:40', `방송 시작: ${ON_AIR}`, '박가상', 'button')]
+  expect(summarize(run(), '주일2부예배', late)).not.toContain('버튼')
+})
+
 test('비공개 시험 방송은 그렇다고 적고, 비공개라는 알림을 문제로 세지 않는다', () => {
   const seen = { privacy: 'private', at: 1 }
   const text = summarize(run({ seen, day: '2026-12-24' }), '주일2부예배', [row('11:22', PRIVATE)])
@@ -76,7 +115,35 @@ test('기록은 회차마다 따로 읽고, 보관 기간이 지난 것만 지�
   for (const [n, service] of ['가', '나', '가'].entries())
     db.addJournal({ ...row('11:00', `${n}`, { service }), at: n + 1 })
   expect(db.journal(10, '가').map((j) => j.text)).toEqual(['2', '0'])
-  db.dropJournal(2)
+  db.dropJournal(2, 3)
   expect(db.journal(10).map((j) => j.text)).toEqual(['2', '1'])
+  // PC 시계가 과거로 돌아간 채 적은 것은 새 기록이다. 시계가 앞선 채 적은 것에 속지도 않는다
+  db.addJournal({ ...row('11:00', '과거로 적힘'), at: 1 })
+  db.dropJournal(3, 4)
+  expect(db.journal(10).map((j) => j.text)).toEqual(['과거로 적힘', '2'])
+  db.addJournal({ ...row('11:00', '앞서 적힘'), at: 99 })
+  db.addJournal({ ...row('11:00', '새것'), at: 9 })
+  db.dropJournal(8, 10)
+  expect(db.journal(10).map((j) => j.text)).toEqual(['새것', '앞서 적힘'])
+  db.close()
+})
+
+test('앞 버전에서 만든 DB 도 열어, 경고가 무엇인지까지 적는다', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'ieumgil-')), 'x.db')
+  const old = new DatabaseSync(file)
+  old.exec(`CREATE TABLE journal (
+    id INTEGER PRIMARY KEY, at INTEGER NOT NULL, service TEXT NOT NULL, kind TEXT NOT NULL,
+    module TEXT NOT NULL, who TEXT NOT NULL, how TEXT NOT NULL, text TEXT NOT NULL,
+    ok INTEGER NOT NULL) STRICT;
+    INSERT INTO journal VALUES (1, 1, '', 'alert', 'pc', '', '', '옛것', 0)`)
+  old.close()
+  // 두 번 열어도 된다
+  openDb(file).close()
+  const db = openDb(file)
+  db.addJournal(row('11:00', '새것', { about: 'disk' }))
+  expect(db.journal(10).map((j) => [j.text, j.about])).toEqual([
+    ['새것', 'disk'],
+    ['옛것', ''],
+  ])
   db.close()
 })

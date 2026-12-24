@@ -69,14 +69,19 @@ export function openDb(path: string) {
       due TEXT NOT NULL, until INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY (run, rule)
     ) STRICT;
   `)
+  // 0.4.0 까지의 DB 에는 없던 칸
+  if (!sql.prepare("SELECT 1 FROM pragma_table_info('journal') WHERE name = 'about'").get())
+    sql.exec("ALTER TABLE journal ADD COLUMN about TEXT NOT NULL DEFAULT ''")
   const get = sql.prepare('SELECT value FROM settings WHERE key = ?')
   const put = sql.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)')
   const add = sql.prepare(
-    'INSERT INTO journal (at, service, kind, module, who, how, text, ok) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO journal (at, service, kind, module, who, how, text, ok, about) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
   )
   const recent = sql.prepare('SELECT * FROM journal ORDER BY id DESC LIMIT ?')
   const ofRun = sql.prepare('SELECT * FROM journal WHERE service = ? ORDER BY id DESC LIMIT ?')
-  const dropJournal = sql.prepare('DELETE FROM journal WHERE at < ?')
+  const dropJournal = sql.prepare(`
+    DELETE FROM journal WHERE at < ?1
+      AND id < (SELECT min(id) FROM journal WHERE at BETWEEN ?1 AND ?2)`)
   const getService = sql.prepare('SELECT data FROM services WHERE id = ?')
   const putService = sql.prepare('INSERT OR REPLACE INTO services (id, data) VALUES (?, ?)')
   const runs = sql.prepare('SELECT * FROM runs ORDER BY key')
@@ -103,7 +108,8 @@ export function openDb(path: string) {
     getSetting: (key: string) => get.get(key)?.value as string | undefined,
     setSetting: (key: string, value: string) => void put.run(key, value),
     addJournal(i: NewJournal & { at: number }): JournalItem {
-      const r = add.run(i.at, i.service, i.kind, i.module, i.who, i.how, i.text, i.ok ? 1 : 0)
+      const { at, service, kind, module, who, how, text, ok, about = '' } = i
+      const r = add.run(at, service, kind, module, who, how, text, ok ? 1 : 0, about)
       return { ...i, id: Number(r.lastInsertRowid) }
     },
     /** 새것부터. limit 이 -1 이면 모두, run 을 주면 그 회차의 것만 */
@@ -111,8 +117,9 @@ export function openDb(path: string) {
       (run ? ofRun.all(run, limit) : recent.all(limit)).map(
         (r) => ({ ...r, ok: r.ok === 1 }) as unknown as JournalItem,
       ),
-    /** 이보다 오래된 기록을 지운다 */
-    dropJournal: (before: number) => void dropJournal.run(before),
+    /** before 보다 오래된 기록을 지운다. PC 시계가 과거로 돌아간 채 방금 적은 것까지 지우지 않게,
+     *  남길 기록보다 먼저 적은 것만 지운다 */
+    dropJournal: (before: number, now: number) => void dropJournal.run(before, now),
     /** 예배 종류의 JSON */
     getService: (id: string) => getService.get(id)?.data as string | undefined,
     putService: (id: string, data: string) => void putService.run(id, data),

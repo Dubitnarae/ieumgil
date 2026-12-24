@@ -39,6 +39,8 @@ export type JournalItem = {
   how: How | ''
   text: string
   ok: boolean
+  /** 경고의 id. 이어지는 동안 글이 바뀌어도 생김과 풀림의 짝을 찾는다 */
+  about?: string
 }
 /** 새로 적을 기록. 번호와 시각은 적는 곳(server.ts)에서 붙인다 */
 export type NewJournal = Omit<JournalItem, 'id' | 'at'>

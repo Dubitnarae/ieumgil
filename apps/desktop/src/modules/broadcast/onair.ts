@@ -63,6 +63,8 @@ const NOT_RUNNING = 501
 
 /** 문제가 아니라 알림이라 예배 요약에서는 뺀다 */
 export const PRIVATE = '시험 방송(비공개)입니다. 다른 사람은 볼 수 없습니다.'
+/** [방송 시작]을 눌렀지만 이미 나가고 있었다. 예배 요약에서 시작한 사람으로 보지 않는다 */
+export const ON_AIR = '이미 송출 중입니다.'
 const TEXT = {
   notLive:
     '유튜브에서 방송이 켜지지 않았습니다. 스튜디오 「콘텐츠 → 라이브」에서 이 방송을 열어 확인해 주세요.',
@@ -518,7 +520,7 @@ export function createOnAir(o: Options) {
     }
   }
 
-  const ALREADY: ActionResult = { ok: true, already: true, text: '이미 송출 중입니다.' }
+  const ALREADY: ActionResult = { ok: true, already: true, text: ON_AIR }
   function halt() {
     if (closed) throw new Error(CLOSING)
     if (ending) throw new Error('[방송 종료]를 눌러 시작하지 않았습니다.')

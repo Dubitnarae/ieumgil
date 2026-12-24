@@ -59,6 +59,8 @@ export function createNotify({ hub, journal, service, send, now }: Options) {
       how: '',
       text,
       ok,
+      // once 는 풀림을 적지 않아 짝이 없다
+      about: a.once ? '' : a.id,
     })
 
   return {
