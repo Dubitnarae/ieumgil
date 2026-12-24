@@ -24,17 +24,23 @@ function Question({ p, calm, answers }: { p: Prompt; calm: boolean; answers: boo
     return ok
   }
   const press = (what: 'run' | 'later' | 'skip') => (e: { detail: number }) => {
-    if (calm && !busy && e.detail < 2) void answer(what)
+    if (calm && !waiting && e.detail < 2) void answer(what)
   }
+  const waiting = busy || p.running
   const auto = p.mode === 'auto'
   const others = (
     <>
       {p.later > 0 && (
-        <button type="button" onClick={press('later')}>
+        <button type="button" disabled={waiting} onClick={press('later')}>
           {auto ? `${p.later}분 미루기` : `${p.later}분 뒤`}
         </button>
       )}
-      <button type="button" className={auto ? 'primary' : undefined} onClick={press('skip')}>
+      <button
+        type="button"
+        className={auto ? 'primary' : undefined}
+        disabled={waiting}
+        onClick={press('skip')}
+      >
         {auto ? '멈추기' : '이번에는 안 함'}
       </button>
     </>
@@ -45,19 +51,27 @@ function Question({ p, calm, answers }: { p: Prompt; calm: boolean; answers: boo
         <b>
           {p.at} {p.label}
         </b>{' '}
-        {auto ? `${p.left}초 뒤에 저절로 실행합니다.` : '할 시각입니다.'}
+        {p.running
+          ? '하는 중입니다…'
+          : auto
+            ? `${p.left}초 뒤에 저절로 실행합니다.`
+            : '할 시각입니다.'}
       </p>
       {p.problem && <p className="wrong notes">{p.problem}</p>}
-      {(p.blocked || p.text) && <p className="notes">{p.blocked || p.text}</p>}
+      {!p.running && (p.blocked || p.text) && <p className="notes">{p.blocked || p.text}</p>}
       {answers &&
         (p.params && !auto ? (
-          <Fill a={p} send={(values) => (calm && !busy ? answer('run', values) : undefined)}>
+          // 하는 동안에도 칸을 그대로 둔다. 안 됐을 때 적은 것이 남아 있게
+          <Fill
+            a={{ ...p, blocked: waiting ? '하는 중' : p.blocked }}
+            send={(values) => (calm && !waiting ? answer('run', values) : undefined)}
+          >
             {others}
           </Fill>
         ) : (
           <div className="actions">
             {!auto && (
-              <button className="primary" disabled={!!p.blocked || busy} onClick={press('run')}>
+              <button className="primary" disabled={!!p.blocked || waiting} onClick={press('run')}>
                 실행
               </button>
             )}
@@ -70,6 +84,7 @@ function Question({ p, calm, answers }: { p: Prompt; calm: boolean; answers: boo
 
 /** alone: 작은 창에 혼자 뜰 때 */
 export function Popups({ alone = false }: { alone?: boolean }) {
+  const ready = useStore((s) => !!s.board)
   const prompts = useStore((s) => s.board?.prompts) ?? []
   const alerts = useStore((s) => s.board?.alerts) ?? []
   const answers = useAnswers()
@@ -81,7 +96,7 @@ export function Popups({ alone = false }: { alone?: boolean }) {
     return () => clearTimeout(timer)
   }, [about])
   const calm = settled === about
-  if (!about) return alone ? <p className="popups alone">끝났습니다.</p> : null
+  if (!about) return alone && ready ? <p className="popups alone">끝났습니다.</p> : null
   return (
     <ul className={alone ? 'popups alone' : 'popups'} aria-label="알림">
       {prompts.map((p) => (

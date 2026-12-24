@@ -16,6 +16,10 @@ import { Alerts, clock, usePoll } from './parts.tsx'
 import { api, toast, useStore } from './store.ts'
 
 const LOAD_MS = 1000
+/** 고치던 시간표. 다른 탭에 다녀와도 남게 화면 밖에 둔다. 연습 모드의 것은 따로 둔다 */
+const drafts = new Map<boolean, Table>()
+/** 저장했거나 되돌렸거나 연습이 끝났을 때 */
+export const forgetTable = (demo: boolean) => void drafts.delete(demo)
 const byTime = (a: Rule, b: Rule) => a.at.localeCompare(b.at)
 const key = (s: Pick<Step, 'module' | 'action'>) => `${s.module}/${s.action}`
 
@@ -63,7 +67,14 @@ function Edit(p: {
   saved: (view: AutomationView) => void
 }) {
   const { view, modules, saved } = p
-  const [draft, setDraft] = useState<Table | null>(null)
+  const demo = useStore((s) => !!s.board?.demo)
+  const [, redraw] = useState(0)
+  const draft = drafts.get(demo)
+  const setDraft = (next: Table | null) => {
+    if (next) drafts.set(demo, next)
+    else forgetTable(demo)
+    redraw((n) => n + 1)
+  }
   const { rules, steps } = draft ?? view
   const setRule = (button: ButtonId, patch: Partial<Rule>) =>
     setDraft({ steps, rules: rules.map((r) => (r.button === button ? { ...r, ...patch } : r)) })

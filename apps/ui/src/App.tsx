@@ -7,7 +7,7 @@ import {
 } from '../../../packages/shared/api.ts'
 import { HOWS, type Level } from '../../../packages/shared/module.ts'
 import { setDemo } from './About.tsx'
-import { Automation } from './Automation.tsx'
+import { Automation, forgetTable } from './Automation.tsx'
 import { Broadcast } from './Broadcast.tsx'
 import { Flow } from './Flow.tsx'
 import { Actions, Alerts, Bar, clock, Metrics, Modal, when } from './parts.tsx'
@@ -149,8 +149,10 @@ function Ask() {
 /** 이음길 창이 가려져 있을 때 화면 구석에 뜨는 작은 창 */
 export function PopupWindow() {
   const toast = useStore((s) => s.toast)
+  const demo = useStore((s) => s.board?.demo)
   return (
     <>
+      {demo && <p className="demo">연습 모드 — 실제 방송이 아닙니다.</p>}
       <Popups alone />
       {toast && (
         <p className="popup-said" role="status">
@@ -178,7 +180,10 @@ export function App() {
   }
   const demo = board?.demo
   useEffect(() => {
-    if (demo === false) forgetDemo()
+    if (demo === false) {
+      forgetDemo()
+      forgetTable(true)
+    }
   }, [demo])
   const modules = board?.modules ?? []
   const picked = modules.find((m) => m.info.id === tab)

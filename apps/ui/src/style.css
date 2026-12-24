@@ -806,16 +806,20 @@ body > #root > .alert {
 .popups .actions {
   align-items: center;
 }
+/* 창의 폭에 맞춘다. 글씨를 키워 두었거나 스크롤 막대가 생겨도 오른쪽이 잘리지 않게 */
 .popups.alone {
   position: static;
-  width: 440px;
+  width: 100%;
   max-height: none;
   padding: 10px;
 }
 .popup-said {
-  width: 440px;
   padding: 0 10px 12px;
   white-space: pre-line;
+}
+/* 창의 높이를 글에 맞추므로 연습 표시가 화면 높이로 늘리지 않게 한다 */
+#root:has(.popups.alone) {
+  min-height: 0;
 }
 /* 작은 창에서 확인창이 잘리지 않게 자리를 만든다 */
 #root:has(.popups.alone):has(dialog[open]) {
