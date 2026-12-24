@@ -98,7 +98,9 @@ function popupWindow(main: BrowserWindow, home: string, count: () => number) {
     if (main.isDestroyed()) return
     if (count()) emptyAt = 0
     else emptyAt ||= Date.now()
-    if (main.isFocused() || (emptyAt && Date.now() - emptyAt > POPUP_LEFT_MS)) small?.destroy()
+    // 다른 프로그램 뒤에서 되살아난 창은 내린 뒤에도 초점이 있다고 나온다
+    const front = main.isFocused() && !main.isMinimized()
+    if (front || (emptyAt && Date.now() - emptyAt > POPUP_LEFT_MS)) small?.destroy()
     else if (!emptyAt && !small) open()
   }, POPUP_MS)
   // 작은 창만 남아 이음길이 꺼지지 않는 일이 없게 한다
