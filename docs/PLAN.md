@@ -852,7 +852,7 @@ Phase 3까지 마치면 주일2부예배에 쓸 수 있는 첫 버전(v0.1.0)입
 ### Phase 8 — 시범 운영 (v1.0.0)
 
 - [ ] 봉사자용 1장 설명서(앱 안에 넣어 인터넷 없이도 열기), 비상 절차 1장
-- [ ] Du 런처 목록에 추가: `A("이음길", "ieumgil", Kind.Setup, @"^ieumgil-setup-[\d.]+\.exe$", Path.Combine(Programs, @"ieumgil\이음길.exe"), "/S")`
+- [x] Du 런처 목록에 추가(2026-12-24 런처 v0.4.4): `A("이음길", "ieumgil", Kind.Setup, @"^ieumgil-setup-[\d.]+\.exe$", Path.Combine(Programs, @"ieumgil\이음길.exe"), "/S")`
 - [ ] 1주: 지금 방식대로 방송하고 이음길은 보기만
 - [ ] 2주: 방송 준비는 이음길, 시작과 종료는 OBS에서 직접
 - [ ] 3주: 전부 이음길. 시간표는 모두 "물어보기"
