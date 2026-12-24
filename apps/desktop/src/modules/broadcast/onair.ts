@@ -1038,6 +1038,8 @@ export function createOnAir(o: Options) {
     /** 송출을 시작하는 중이거나, 송출 중이거나, 아직 끝내지 않은 방송이 있는지. 절전을 막고, 창을 닫을 때 물어본다 */
     onAir: () =>
       !!starting || ending || obs().streaming || connecting() || current().state === 'live',
+    /** 시작하거나 끝내는 중인지. 먼저 답하고 이어서 하는 동안에도 참이다 */
+    working: () => !!starting || ending,
     /** OBS 상태가 바뀔 때 */
     match: () => void matchQuietly(),
     /** 1초마다: 맞추고, 유튜브를 읽고, 점검한다. 저마다 할 때가 된 것만 한다 */

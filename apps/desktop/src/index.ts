@@ -86,7 +86,8 @@ function popupWindow(main: BrowserWindow, home: string, count: () => number) {
     made.webContents.on('render-process-gone', () => made.destroy())
     // 글의 길이에 맞춰 높이를 바꾸고 오른쪽 아래에 붙인다
     made.webContents.on('preferred-size-changed', (_e, size) => {
-      const height = Math.min(Math.max(size.height, 80), area.height - 40)
+      // 화면 배율이 100%가 아니면 1보다 작은 끝을 버린 값이 온다. 모자라면 스크롤 막대가 생겨 줄이 바뀌고 창이 떨린다
+      const height = Math.min(Math.max(size.height + 1, 80), area.height - 40)
       const [x, y] = [area.x + area.width - POPUP_WIDTH - 20, area.y + area.height - height - 20]
       made.setBounds({ x, y, width: POPUP_WIDTH, height })
       if (!made.isVisible()) made.showInactive()

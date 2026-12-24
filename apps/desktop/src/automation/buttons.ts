@@ -7,7 +7,12 @@ import {
   type Step,
 } from '../../../../packages/shared/api.ts'
 import type { ActionResult, By, Params } from '../../../../packages/shared/module.ts'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { asks, type Hub } from '../hub/hub.ts'
+
+/** 자동으로 OBS 를 켠 뒤 이어질 때까지 기다리는 시간 */
+const LAUNCH_MS = 30_000
+const LOOK_MS = 250
 
 const no = (text: string): ActionResult => ({ ok: false, need: 'no', text })
 
@@ -16,6 +21,8 @@ export const isButton = (id: unknown): id is ButtonId =>
 /** 그 버튼의 방송 단계인지 */
 export const isOwn = (button: ButtonId, s: Pick<Step, 'module' | 'action'>) =>
   s.module === 'broadcast' && s.action === button
+
+const isLaunch = (s: Step) => isOwn('obs.launch', s)
 
 export type Buttons = ReturnType<typeof createButtons>
 
@@ -29,8 +36,19 @@ export function createButtons(hub: Hub, stepsOf: (button: ButtonId) => Step[]) {
       .flatMap((s) => find(s)?.confirm ?? [])
       .join('\n\n')
 
+  /** OBS 를 켜고 이어졌는지 */
+  async function linked() {
+    const until = performance.now() + LAUNCH_MS
+    while (!own('obs.launch')?.done && performance.now() < until) await sleep(LOOK_MS)
+  }
+
   return {
     own,
+    /** 지금 누를 수 없는 이유. OBS 켜기가 든 묶음은 OBS 가 꺼져 있어도 누를 수 있다 */
+    blocked: (button: ButtonId) =>
+      stepsOf(button).some((s) => isLaunch(s) && !find(s)?.done)
+        ? ''
+        : (own(button)?.blocked ?? ''),
     confirm,
     /** 누가 눌러 하는 중인지 */
     busy: (button: ButtonId) => running.has(button),
@@ -47,7 +65,7 @@ export function createButtons(hub: Hub, stepsOf: (button: ButtonId) => Step[]) {
       // 방송 단계를 할 수 없으면 앞의 단계도 하지 않는다. 왜 안 되는지는 Hub 가 답한다.
       // OBS 켜기는 남긴다. OBS 가 꺼져 있어서 못 하는 때에 쓰라고 넣은 것이다
       if (by.role === 'viewer' || own(button)?.blocked)
-        steps = steps.filter((s) => isOwn(button, s) || isOwn('obs.launch', s))
+        steps = steps.filter((s) => isOwn(button, s) || isLaunch(s))
       const texts = steps.map((s) => find(s)?.confirm)
       const all = texts.filter(Boolean).join('\n\n')
       if (by.how === 'button' && by.role !== 'viewer' && asks(all, confirmed))
@@ -74,6 +92,8 @@ export function createButtons(hub: Hub, stepsOf: (button: ButtonId) => Step[]) {
                   seen,
                 )
           if (steps.length === 1) return r
+          // 사람은 이어진 뒤에 새 확인 글을 보고 다시 누르지만, 자동은 한 번뿐이라 기다렸다가 이어서 한다
+          if (r.ok && isLaunch(step) && by.how === 'auto') await linked()
           const changed = !r.ok && r.need === 'confirm'
           said.push(
             `${step.label}: ${changed ? '확인할 내용이 달라져 실행하지 않았습니다. 다시 눌러 주세요.' : r.text}`,

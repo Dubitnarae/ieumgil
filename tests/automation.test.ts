@@ -44,10 +44,13 @@ let light: ReturnType<typeof fakeModule>
 let launched: number
 /** OBS 가 켜지다가 묻는 창에서 멈춤 */
 let hangs = false
+/** 시작·종료가 이만큼 지나면 먼저 답한다 */
+let replyMs: number | undefined
 
 beforeEach(async () => {
   shift = at('10:30') - Date.now()
   wrong = 0
+  replyMs = undefined
   launched = 0
   hangs = false
   obs = await startFakeObs({ password: PW })
@@ -85,6 +88,7 @@ async function open() {
     ...{ db, settings, folder, log: openLog(logs), now: pcNow, steady: now },
     retry: () => 30,
     waitMs: 1500,
+    replyMs,
     readMs: 1500,
     retryMs: [0, 20, 40],
     tickMs: 3_600_000,
@@ -680,4 +684,91 @@ test('전용 키를 만들지 않은 이음길은 예배 시각이 되어도 창
   await open()
   await goTo('11:25')
   expect(server.popups()).toBe(0)
+})
+
+test('잘못 끝내고 다시 켠 방송은 이음길을 껐다 켜도 저절로 끝내지 않는다', async () => {
+  await prepare()
+  await server.api.press(PC, 'start', {}, true)
+  await set({ end: { mode: 'auto' } })
+  await wait(150)
+  await goTo('12:58')
+  await server.api.press(PC, 'end', {}, true)
+  await goTo('13:00')
+  await prepare()
+  await server.api.press(PC, 'start', {}, true)
+  await goTo('13:05')
+  expect(await prompts()).toMatchObject([{ button: 'end', mode: 'ask' }])
+  await restart()
+  await goTo('13:06')
+  expect(await prompts()).toMatchObject([{ button: 'end', mode: 'ask' }])
+  await goTo('13:07:10')
+  await wait(200)
+  expect(obs.streaming).toBe(true)
+})
+
+test('물음에서 미룬 뒤 시각과 방식을 바꾸면 바꾼 대로 한다', async () => {
+  await prepare()
+  await server.api.press(PC, 'start', {}, true)
+  await set({ end: { mode: 'ask' } })
+  await goTo('13:00')
+  await answer(PC, (await prompts())[0].id, 'later')
+  await set({ end: { mode: 'auto', at: '13:20' } })
+  await goTo('13:06')
+  expect(await prompts()).toEqual([])
+  await goTo('13:19:20')
+  expect(await prompts()).toMatchObject([{ button: 'end', mode: 'auto' }])
+  await goTo('13:20:30')
+  await soon(async () => expect(await result('end')).toBe('done'))
+})
+
+test('PC 시계가 앞선 채 켜졌다 맞춰져도 자동 종료는 자동으로 남는다', async () => {
+  await prepare()
+  await set({ end: { mode: 'auto' } })
+  wrong = 4 * 3_600_000
+  server.close()
+  await open()
+  expect(broadcast.youtube.timed()).toBe(false)
+  server.tick()
+  await soon(() => expect(broadcast.choices()).not.toBeNull())
+  await soon(() => expect(broadcast.youtube.timed()).toBe(true))
+  wrong = 0
+  await goTo('11:20')
+  await server.api.press(PC, 'start', {}, true)
+  await goTo('12:59:20')
+  expect(await prompts()).toMatchObject([{ button: 'end', mode: 'auto' }])
+})
+
+test('사람이 누른 종료가 먼저 답하고 이어지는 동안에는 자동이 기다린다', async () => {
+  replyMs = 100
+  await restart()
+  await prepare()
+  await server.api.press(PC, 'start', {}, true)
+  await soon(() => expect(broadcast.prepare.current().state).toBe('live'))
+  await soon(() => expect(broadcast.air.working()).toBe(false))
+  await set({ end: { mode: 'auto' } })
+  await goTo('12:59:30')
+  obs.stopMs = 600
+  await server.api.press(PC, 'end', {}, true)
+  expect(broadcast.air.working()).toBe(true)
+  await goTo('13:00:40')
+  expect(await result('end')).toBeUndefined()
+  await soon(() => expect(broadcast.prepare.current().state).toBe('done'))
+  await goTo('13:00:42')
+  expect(tg.messages.join()).not.toContain('하지 못했')
+})
+
+test('OBS 켜기가 든 묶음: 자동은 OBS 가 이어진 뒤 방송까지 시작하고, 물음은 OBS 가 꺼져 있어도 누를 수 있다', async () => {
+  await prepare()
+  const start = [{ ...own('obs.launch'), must: false }, own('start')]
+  await set({ start: { mode: 'ask' } }, { start })
+  await obs.kill()
+  await soon(() => expect(broadcast.choices()).toBeNull())
+  await goTo('11:20')
+  expect(await prompts()).toMatchObject([{ button: 'start', blocked: '' }])
+  await set({ start: { mode: 'auto', at: '11:25' } }, { start })
+  await goTo('11:24:35')
+  await goTo('11:25:10')
+  await soon(async () => expect(await result('start')).toBe('done'))
+  expect(obs.streaming).toBe(true)
+  expect(launched).toBe(1)
 })

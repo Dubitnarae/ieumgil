@@ -188,17 +188,18 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     const due = Math.max(timeOf(day, r.at), row && putOff(row) ? row.until : 0)
     const lead = r.mode !== 'auto' ? 0 : r.button === 'end' ? LEAD_END_MS : LEAD_MS
     const a = asking.get(r.button)
-    // 사람이 같은 버튼을 눌러 하는 중이면 끝난 뒤에 됐는지 보고 정한다
-    if (a?.running || buttons.busy(r.button)) return
+    // 사람이 같은 버튼을 눌러 하는 중이면 끝난 뒤에 됐는지 보고 정한다.
+    // 시작과 종료는 오래 걸리면 먼저 답하고 이어서 하므로 따로 본다
+    if (a?.running || buttons.busy(r.button) || broadcast.air.working()) return
     if (r.mode === 'off' || settled(r) || c < due - lead) return void asking.delete(r.button)
     const wait = r.lateMin * MIN
     if (buttons.own(r.button)?.done) {
       // 사람이 먼저 눌렀다. 정한 시각 전이면 되돌릴 수도 있어 아직 적지 않는다
       asking.delete(r.button)
-      if (c < due) return
-      early.add(r.button)
       // PC 시계가 크게 틀린 채 켜졌을 수 있다. 유튜브의 시각을 받기 전에는 하루치를 정하지 않는다
-      if (broadcast.youtube.timed() && c >= due + (REDO.includes(r.button) ? wait : 0))
+      if (c < due || !broadcast.youtube.timed()) return
+      early.add(r.button)
+      if (c >= due + (REDO.includes(r.button) ? wait : 0))
         put(r, key, 'skipped', '이미 되어 있었습니다')
       return
     }
@@ -213,6 +214,8 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
         c < due + wait &&
         buttons.canAuto(r.button)
       if (!auto && c < due) return
+      // 껐다 켜도 묻게 적어 둔다. 잘못 끝내고 다시 켠 방송을 저절로 끝내면 안 된다
+      if (early.has(r.button) && row?.result !== 'again') put(r, key, 'again', '', due)
       asking.set(r.button, {
         id: ++lastId,
         mode: auto ? 'auto' : 'ask',
@@ -276,7 +279,7 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
         running: a.running,
         left: a.mode === 'auto' ? Math.max(0, Math.ceil((a.runAt - clock()) / 1000)) : 0,
         text: buttons.confirm(r.button),
-        blocked: own?.blocked ?? '',
+        blocked: buttons.blocked(r.button),
         problem: a.problem,
         later: a.mode === 'ask' ? LATER_MIN : r.button === 'end' ? LATER_END_MIN : 0,
         params: own?.params,
@@ -389,6 +392,14 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     )
     if (!changed.length) return []
     prepare.saveAutomation(next)
+    // 시각이나 방식을 바꾼 줄은 새로 정한 대로 한다. 앞서 다시 묻기로 한 것은 잊는다
+    for (const [n, r] of next.rules.entries()) {
+      const was = conf.rules[n]
+      if (r.at === was.at && r.mode === was.mode) continue
+      early.delete(r.button)
+      const row = rows.get(r.button)
+      if (row && putOff(row)) put(r, key, 'later', '', r.at === was.at ? row.until : 0)
+    }
     conf = next
     // 떠 있던 물음은 새 시간표로 다시 정한다
     for (const [id, a] of asking) if (!a.running) asking.delete(id)

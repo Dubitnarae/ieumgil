@@ -786,7 +786,7 @@ test('바로 실패한 시작도 경고로 남고, 30분이 지나거나 OBS 에
 })
 
 test('OBS 가 아직 시작하는 중에 [방송 종료]를 누르면 나가기를 기다렸다가 멈춘다', async () => {
-  restart({ waitMs: 100 })
+  restart({ waitMs: 100, retryMs: [0, 100, 300] })
   await linked()
   await ready()
   obs.startMs = 500
