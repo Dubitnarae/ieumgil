@@ -114,6 +114,8 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
   const asking = new Map<ButtonId, Asking>()
   /** 정한 시각에 이미 되어 있던 줄. 그 뒤에 다시 할 일이 되면 자동이라도 묻는다 */
   const early = new Set<ButtonId>()
+  /** 떠 있는 물음을 유튜브의 시각으로 정했는지 */
+  let timed = false
 
   /** 저장한 것. 나중에 버튼이 늘어도 빠진 줄은 처음 값으로 채운다 */
   function read(): Automation {
@@ -191,6 +193,10 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     // 사람이 같은 버튼을 눌러 하는 중이면 끝난 뒤에 됐는지 보고 정한다.
     // 시작과 종료는 오래 걸리면 먼저 답하고 이어서 하므로 따로 본다
     if (a?.running || buttons.busy(r.button) || broadcast.air.working()) return
+    // 안 됐거나 놓친 것을 사람이 해냈다. 적어 두지 않으면 나중에 화면을 바꿀 때 옛 경고가 다시 뜬다
+    const late = row?.result === 'failed' || row?.result === 'missed'
+    if (late && conf.steps[r.button].length === 1 && buttons.own(r.button)?.done)
+      return put(r, key, 'done', '나중에 되었습니다')
     if (r.mode === 'off' || settled(r) || c < due - lead) return void asking.delete(r.button)
     const wait = r.lateMin * MIN
     if (buttons.own(r.button)?.done) {
@@ -261,6 +267,11 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
       for (const r of conf.rules)
         if (rows.get(r.button)?.result === 'running')
           put(r, key, 'failed', '하는 도중에 이음길이 꺼졌습니다. 됐는지 확인해 주세요.')
+    }
+    // PC 시계로 띄운 물음은 유튜브의 시각을 받으면 새로 정한다. 시계가 늦었으면 알리는 시간 없이 바로 실행된다
+    if (timed !== broadcast.youtube.timed()) {
+      timed = broadcast.youtube.timed()
+      for (const [id, a] of asking) if (!a.running) asking.delete(id)
     }
     for (const r of conf.rules) step(r, day)
   }

@@ -44,6 +44,8 @@ let light: ReturnType<typeof fakeModule>
 let launched: number
 /** OBS 가 켜지다가 묻는 창에서 멈춤 */
 let hangs = false
+/** OBS 프로세스가 떠 있음 */
+let already = false
 /** 시작·종료가 이만큼 지나면 먼저 답한다 */
 let replyMs: number | undefined
 
@@ -53,6 +55,7 @@ beforeEach(async () => {
   replyMs = undefined
   launched = 0
   hangs = false
+  already = false
   obs = await startFakeObs({ password: PW })
   yt = await startFakeYoutube({ now })
   tg = await startFakeTelegram()
@@ -93,7 +96,7 @@ async function open() {
     retryMs: [0, 20, 40],
     tickMs: 3_600_000,
     exists: () => true,
-    running: async () => false,
+    running: async () => already,
     launch: async () => {
       launched++
       if (!hangs) await obs.restart()
@@ -771,4 +774,65 @@ test('OBS 켜기가 든 묶음: 자동은 OBS 가 이어진 뒤 방송까지 시
   await soon(async () => expect(await result('start')).toBe('done'))
   expect(obs.streaming).toBe(true)
   expect(launched).toBe(1)
+})
+
+test('자동으로 OBS 를 켜려는데 사람이 막 켜서 뜨는 중이면 이어지기를 기다린다', async () => {
+  await prepare()
+  await set(
+    { start: { mode: 'auto' } },
+    { start: [{ ...own('obs.launch'), must: false }, own('start')] },
+  )
+  await obs.kill()
+  await soon(() => expect(broadcast.choices()).toBeNull())
+  await goTo('11:19:35')
+  already = true
+  await goTo('11:20:10')
+  await wait(400)
+  await obs.restart()
+  await soon(async () => expect(await result('start')).toBe('done'))
+  expect(obs.streaming).toBe(true)
+})
+
+test('PC 시계가 늦은 채 켜져도 자동 종료는 유튜브의 시각을 받은 뒤 60초를 다 알린다', async () => {
+  await prepare()
+  await server.api.press(PC, 'start', {}, true)
+  await wait(150)
+  await set({ end: { mode: 'auto' } })
+  server.close()
+  shift = at('13:09:30') - Date.now()
+  wrong = -10 * 60_000
+  await open()
+  server.tick()
+  expect(broadcast.youtube.timed()).toBe(false)
+  await soon(() => expect(broadcast.choices()).not.toBeNull())
+  await soon(() => expect(broadcast.youtube.timed()).toBe(true))
+  server.tick()
+  server.tick()
+  const [p] = await prompts()
+  expect(p).toMatchObject({ button: 'end', mode: 'auto', running: false })
+  expect(p.left).toBeGreaterThan(50)
+  expect(obs.streaming).toBe(true)
+})
+
+test('안 된 것을 사람이 해냈으면 나중에 화면을 바꿔도 옛 실패 경고가 다시 뜨지 않는다', async () => {
+  await prepare()
+  await server.api.press(PC, 'start', {}, true)
+  await wait(150)
+  await set({ worship: { mode: 'auto' } })
+  await goTo('11:29:35')
+  await obs.kill()
+  await soon(() => expect(broadcast.choices()).toBeNull())
+  await goTo('11:30:10')
+  await soon(async () => expect(await result('worship')).toBe('failed'))
+  expect(alerts()).toHaveLength(1)
+  await obs.restart()
+  await soon(() => expect(broadcast.choices()).not.toBeNull())
+  await server.api.press(PC, 'start', {}, true)
+  await wait(150)
+  expect(await server.api.press(PC, 'worship', {}, true)).toMatchObject({ ok: true })
+  await goTo('11:32')
+  expect(await result('worship')).toBe('done')
+  expect(await server.api.run(PC, 'broadcast', 'waiting', {}, true)).toMatchObject({ ok: true })
+  await goTo('11:45')
+  expect(alerts()).toEqual([])
 })

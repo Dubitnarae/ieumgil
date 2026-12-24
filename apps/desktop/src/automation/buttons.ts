@@ -93,7 +93,8 @@ export function createButtons(hub: Hub, stepsOf: (button: ButtonId) => Step[]) {
                 )
           if (steps.length === 1) return r
           // 사람은 이어진 뒤에 새 확인 글을 보고 다시 누르지만, 자동은 한 번뿐이라 기다렸다가 이어서 한다
-          if (r.ok && isLaunch(step) && by.how === 'auto') await linked()
+          // 사람이 막 켜서 아직 뜨는 중이면 켜기는 실패로 답하므로 됐는지는 따지지 않는다
+          if (isLaunch(step) && by.how === 'auto') await linked()
           const changed = !r.ok && r.need === 'confirm'
           said.push(
             `${step.label}: ${changed ? '확인할 내용이 달라져 실행하지 않았습니다. 다시 눌러 주세요.' : r.text}`,
