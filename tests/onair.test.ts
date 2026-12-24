@@ -655,8 +655,11 @@ test('시간표가 할 수 있는 것과 사람만 하는 것이 나뉘고, 보�
   // 그 로그인을 이미 쓸 수 없으면 끊고 새로 시작하는 길을 막지 않는다
   yt.scenario = 'logged-out'
   yt.expireTokens()
-  await pass(15_000)
-  expect(broadcast.youtube.view().state).toBe('expired')
+  await soon(async () => {
+    // 앞서 읽던 것이 끝나기 전이면 이번에는 읽지 않는다
+    await pass(15_000)
+    expect(broadcast.youtube.view().state).toBe('expired')
+  })
   await expect(api.youtubeDisconnect(admin)).resolves.toBeTruthy()
   // 로그인이 아예 없을 때도 송출 중에 새로 시작할 수 있다
   expect(broadcast.youtube.view().state).toBe('none')
@@ -1049,6 +1052,7 @@ test('자정 예배를 전날 밤에 켜도 예배 한가운데에 [방송 종�
   await ready({ privacy: 'public', weekday: 5, start: '00:00', end: '01:00' })
   obs.startStream()
   await soon(() => expect(today().state).toBe('live'))
+  await soon(() => expect(life()).toEqual(['live']))
   await goTo('2027-01-01T00:21')
   expect(next()).not.toContain('end')
   expect(alert('too-long')).toBeUndefined()
