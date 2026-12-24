@@ -243,7 +243,7 @@ test('할 수 없는 제안은 받지 않는다', async () => {
   // 카드에 보이지 않는 값은 함께 실행되지 않는다
   await suggest('pick', { n: '1', hidden: 'x' })
   await vi.waitFor(() => expect(items()).toHaveLength(1))
-  expect(card().suggestion!.values).toEqual([{ label: '번호', value: '하나' }])
+  expect(card().suggestion!.values).toEqual([{ label: '번호', value: '「하나」' }])
   await ok('answerSupport', card().id, true, false)
   expect(a.calls[0].params).toEqual({ n: '1' })
 })

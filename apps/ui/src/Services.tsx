@@ -7,11 +7,14 @@ import { api, settle, toast, useStore } from './store.ts'
 
 /** 고친 칸만 둔다. 10분 뒤 설정이 다시 잠겨도 적던 글이 남게 화면 밖에 두고, 연습 모드의 것은 따로 둔다 */
 const drafts = new Map<string, Partial<ServiceSettings>>()
+/** 고치던 예배(id)와, 새로 더하는 중이면 베낀 예배(from). 다른 탭에 다녀와도 그 칸이 다시 열리게 한다 */
+const opened = new Map<boolean, { id: string; from: string }>()
 /** 아직 더하지 않은 예배의 id */
 const NEW = ''
 /** 연습이 끝났거나 휴대폰에서 나갔을 때 */
 export function forgetService(demo: boolean) {
   for (const key of drafts.keys()) if (key.startsWith(`${demo} `)) drafts.delete(key)
+  opened.delete(demo)
 }
 const fail = (e: unknown) => toast((e as Error).message)
 
@@ -27,18 +30,19 @@ export function Services() {
 
 function List() {
   const [list, setList] = useState<ServiceSettings[] | null>(null)
-  const [id, setId] = useState('')
-  /** 새 예배가 시간표와 값을 베낄 예배. 새로 더하는 중이 아니면 빈 글 */
-  const [from, setFrom] = useState('')
+  const demo = useStore((s) => !!s.board?.demo)
+  const [, redraw] = useState(0)
+  /** from 은 새 예배가 시간표와 값을 베낄 예배. 새로 더하는 중이 아니면 빈 글 */
+  const { id, from } = opened.get(demo) ?? { id: '', from: '' }
   const load = () => api.services().then(setList, fail)
   useEffect(() => void load(), [])
   if (!list) return <p className="empty">예배 종류를 읽는 중입니다.</p>
 
   const source = list.find((s) => s.id === from)
   const saved = list.find((s) => s.id === id) ?? list[0]
-  const open = (next: string) => {
-    setId(next)
-    setFrom('')
+  const open = (next: string, copy = '') => {
+    opened.set(demo, { id: next, from: copy })
+    redraw((n) => n + 1)
   }
   const remove = async () => {
     const ok = await settle(async (confirmed) => {
@@ -74,7 +78,7 @@ function List() {
           </select>
         </label>
         <div className="actions">
-          <button type="button" onClick={() => setFrom(saved.id)}>
+          <button type="button" onClick={() => open(saved.id, saved.id)}>
             복사해서 새 예배 더하기
           </button>
           {list.length > 1 && (
@@ -84,7 +88,8 @@ function List() {
           )}
         </div>
       </div>
-      <Service key={saved.id} saved={saved} done={() => void load()} />
+      {/* 저장하면 차례가 바뀔 수 있어, 고치던 예배를 고른 것으로 둔다 */}
+      <Service key={saved.id} saved={saved} done={() => void load().then(() => open(saved.id))} />
     </>
   )
 }
@@ -151,7 +156,8 @@ function Service(p: {
       {from && (
         <p>
           새 예배입니다. 「{from.name}」의 값을 베껴 왔으니 다른 것만 고쳐 주세요. 시간표와 함께
-          하는 일은 시각에 맞춰 옮겨 둡니다.
+          하는 일은 시각에 맞춰 옮겨 둡니다. 재생목록은 비워 두었고, 「썸네일에 쓰는 글」의 예배
+          이름과 설명은 앞 예배의 것이니 꼭 확인해 주세요.
         </p>
       )}
       <label>

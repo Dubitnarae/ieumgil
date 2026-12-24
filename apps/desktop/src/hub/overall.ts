@@ -19,7 +19,9 @@ export function overall(modules: { info: { name: string }; status: ModuleStatus 
   const reason = at(level)
     .flatMap(({ info, status }) => {
       const texts = status.alerts.filter((a) => a.level === level).map((a) => a.text)
-      return (texts.length ? texts : [status.headline]).map((t) => `${info.name}: ${t}`)
+      return (
+        texts.length ? texts : [[status.headline, status.detail].filter(Boolean).join(' · ')]
+      ).map((t) => `${info.name}: ${t}`)
     })
     .join(' · ')
   return { level, title: TITLES[level], reason }

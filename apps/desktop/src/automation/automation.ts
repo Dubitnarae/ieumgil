@@ -223,6 +223,8 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
         r.mode === 'auto' &&
         row?.result !== 'again' &&
         !early.has(r.button) &&
+        // 끝낼 시각이 지나서 켠 방송이다. 막 켠 것을 저절로 끝내지 않고 묻는다
+        !(r.button === 'end' && prepare.current().startedAt > timeOf(day, r.at)) &&
         c < due + wait &&
         buttons.canAuto(r.button)
       if (!auto && c < due) return
@@ -525,7 +527,22 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     /** 곧 할 줄이 있어 PC 가 잠들면 안 되는지 */
     waiting() {
       const next = today() ? upcoming() : undefined
-      return !!next && timeOf(prepare.current().day, next.at) - clock() < AWAKE_MS
+      const c = clock()
+      if (next && timeOf(prepare.current().day, next.at) - c < AWAKE_MS) return true
+      // 앞 예배의 시간표가 꺼져 있어도 오늘 다음 예배의 줄이 가까우면 깨어 있어야 한다
+      const day = dayOf(c)
+      return (
+        ready() &&
+        prepare.services().some(
+          ({ id }) =>
+            id !== prepare.current().service &&
+            prepare.dayFor(id) === day &&
+            tableOf(id).rules.some((r) => {
+              const left = timeOf(day, r.at) - c
+              return r.mode !== 'off' && left > 0 && left < AWAKE_MS
+            }),
+        )
+      )
     },
     prompts,
     answer,

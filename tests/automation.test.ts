@@ -1099,3 +1099,141 @@ test('자정을 넘긴 예배도 마칠 때까지 그 회차이고, 누가 끝�
   await goTo('00:22', '2027-01-01')
   expect(broadcast.prepare.current()).toMatchObject({ service: 'sunday2', day: '2027-01-03' })
 })
+
+// ── v0.7.0 검토에서 나온 것 ─────────────────────────────────
+const cur = () => broadcast.prepare.current()
+const onAir = () => soon(() => expect(cur().state).toBe('live'))
+const only = async (id: string, rules: Partial<Record<ButtonId, Partial<Rule>>>) => {
+  const t = await table(id)
+  const next = t.rules.map((r) => ({ ...r, mode: 'off' as const, ...rules[r.button] }))
+  return server.api.saveAutomation(PC, { ...t, rules: next }, id)
+}
+
+test('다른 날 예배를 준비해 둔 채 OBS 에서 바로 시작해도 그 방송을 송출 중으로 적고, [방송 종료]로 끝낸다', async () => {
+  await set({})
+  await goTo('10:00', '2026-12-26')
+  const one = await addFirst()
+  await server.api.pickService(PC, 'sunday2')
+  expect(await prepare()).toMatchObject({ ok: true })
+  await server.api.pickService(PC, one.id)
+  obs.startStream()
+  await onAir()
+  expect(cur().service).toBe('sunday2')
+  const made = yt.broadcasts.get(cur().broadcastId)!
+  expect(await press('end')).toMatchObject({ ok: true })
+  expect(made.status.lifeCycleStatus).toBe('complete')
+})
+
+test('앞 예배의 확인 창에 늦게 답하면 다음 예배를 준비하거나 끝내지 않는다', async () => {
+  await set({})
+  await goTo('08:40')
+  await addFirst()
+  await prepare()
+  await press('start')
+  await onAir()
+  await goTo('10:24')
+  const endAsk = await server.api.press(PC, 'end', {}, false)
+  expect(endAsk.text).toContain('12/27 가상 1부')
+  expect(await server.api.press(PC, 'end', {}, endAsk.text)).toMatchObject({ ok: true })
+  const input = { sermon: '1부 설교' }
+  const { size } = yt.broadcasts
+  const again = await server.api.press(PC, 'prepare', input, false)
+  expect(again).toMatchObject({ ok: false, need: 'confirm' })
+  await goTo('10:26')
+  expect(cur().service).toBe('sunday2')
+  expect(await server.api.press(PC, 'prepare', input, again.text)).toMatchObject({
+    ok: false,
+    need: 'no',
+    text: expect.stringContaining('그사이 상황이 바뀌어'),
+  })
+  expect(yt.broadcasts.size).toBe(size)
+  expect(await prepare()).toMatchObject({ ok: true })
+  await press('start')
+  await onAir()
+  expect(await server.api.press(PHONE, 'end', {}, endAsk.text)).toMatchObject({
+    need: 'confirm',
+    text: expect.stringContaining('주일2부예배'),
+  })
+  expect(cur().state).toBe('live')
+})
+
+test('끝 시각이 지난 앞 예배의 방송을 켜면, 자동이라도 저절로 끝내지 않고 묻는다', async () => {
+  await goTo('08:30')
+  const one = await addFirst()
+  await only(one.id, { end: { mode: 'auto', lateMin: 30 } })
+  await prepare()
+  await goTo('10:21')
+  expect(cur().service).toBe('sunday2')
+  await goTo('10:40')
+  obs.startStream()
+  await onAir()
+  await goTo('10:41')
+  expect(await prompts()).toMatchObject([{ button: 'end', mode: 'ask' }])
+  await goTo('10:43')
+  expect(cur()).toMatchObject({ service: one.id, state: 'live' })
+})
+
+test('특별 예배 때문에 스튜디오에서 지운 매주 예배는 되살아나지 않는다', async () => {
+  await set({ start: { mode: 'ask' }, worship: { mode: 'ask' } })
+  await goTo('08:30')
+  await prepare()
+  const s = broadcast.prepare.service()
+  const day = { name: '가상 절기', date: DAY, start: '11:00', end: '12:30' }
+  const special = await server.api.addService(PC, { ...s, ...day }, s.id)
+  await goTo('08:32')
+  expect(cur().service).toBe(special.id)
+  expect((await prepare()).text).toContain('한 번에 한 예배만')
+  yt.broadcasts.clear()
+  expect(await prepare()).toMatchObject({ ok: true })
+  await goTo('11:00')
+  await press('start')
+  await onAir()
+  await goTo('12:31')
+  await press('end')
+  await goTo('12:34')
+  expect(cur().service).toBe(special.id)
+  expect(await prompts()).toEqual([])
+})
+
+test('앞 예배의 시간표가 모두 꺼져 있어도 다음 예배의 줄이 가까우면 PC 를 재우지 않는다', async () => {
+  await set({ 'obs.launch': { mode: 'auto' } })
+  await goTo('08:30')
+  const one = await addFirst()
+  await only(one.id, {})
+  expect(cur().service).toBe(one.id)
+  expect(server.waiting()).toBe(true)
+  await goTo('07:00')
+  expect(server.waiting()).toBe(false)
+})
+
+test('준비한 뒤 날짜를 고친 예배는 앞의 방송을 지우라고 알리고, 지우면 준비된다', async () => {
+  await set({})
+  await goTo('09:00', '2026-12-28')
+  const s = broadcast.prepare.service()
+  const eve = { name: '가상 절기', date: '2026-12-29', start: '19:00', end: '20:00' }
+  const made = await server.api.addService(PC, { ...s, ...eve }, s.id)
+  await prepare()
+  await server.api.saveService(PC, { ...made, date: '2026-12-30' })
+  await server.api.pickService(PC, made.id)
+  expect((await prepare()).text).toContain('날을 바꾸기 전에 준비한 방송')
+  yt.broadcasts.clear()
+  expect(await prepare()).toMatchObject({ ok: true })
+})
+
+test('스튜디오에서 먼저 끝낸 앞 예배를 나중에 [방송 종료]로 정리해도 그 예배의 기록에 남는다', async () => {
+  await set({})
+  await goTo('08:40')
+  const one = await addFirst()
+  await prepare()
+  await press('start')
+  await onAir()
+  await goTo('10:22')
+  for (const b of yt.broadcasts.values()) {
+    b.status.lifeCycleStatus = 'complete'
+    b.snippet.actualEndTime = new Date(now()).toISOString()
+  }
+  await goTo('10:25')
+  expect(await press('end')).toMatchObject({ ok: true })
+  const { text } = (await server.api.report(PC, `${DAY} ${one.id}`))!
+  expect(text).toContain('방송 종료 – 방송실 PC')
+})

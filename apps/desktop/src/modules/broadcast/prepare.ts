@@ -73,8 +73,6 @@ export const LEFT =
 const KEY_CHANGED =
   '유튜브에서 이음길 전용 스트림 키가 바뀌었습니다. 설정 → 유튜브에서 [새 전용 키로 바꾸기]와 [OBS에 넣기]를 누른 뒤 다시 눌러 주세요.'
 const FINISHED = '이 회차의 방송은 이미 끝났습니다. 한 번 더 누르면 새 방송을 하나 더 만듭니다.'
-const AGAIN =
-  '이 회차의 방송은 이미 끝났습니다. 새 방송을 하나 더 만듭니다. 끝난 방송은 그대로 둡니다.'
 
 const no = (text: string): ActionResult => ({ ok: false, need: 'no', text })
 const done = (text = ''): StepResult => ({ state: 'done', text })
@@ -227,13 +225,17 @@ export function createPrepare(o: Options) {
     return !!turn && turn !== due(all)
   }
   type Which = Pick<Run, 'service' | 'day'>
+  /** 이음길이 마친 것으로 적은 때. 스튜디오에서 먼저 끝냈으면 endedAt 은 그보다 앞이다 */
+  const closedAt = new Map<string, number>()
   /** 방금 마친 회차 */
   const just = () =>
     runs
       .all()
       .findLast(
         (r) =>
-          r.state === 'done' && !foreign(r) && Math.abs(youtube.clock() - r.endedAt) < SETTLE_MS,
+          r.state === 'done' &&
+          !foreign(r) &&
+          Math.abs(youtube.clock() - (closedAt.get(r.key) ?? r.endedAt)) < SETTLE_MS,
       )
   function which(): Which {
     // 송출 중인 것은 날짜가 바뀌어도 마칠 때까지 그것이다
@@ -328,6 +330,8 @@ export function createPrepare(o: Options) {
       if (current().state === 'live') return `${what}: 스튜디오의 콘텐츠 → 라이브에서 지워 주세요.`
       if (run && past().includes(run) && !ahead(run, b))
         return `${what}: [지난 회차 정리]를 누르면 지웁니다.`
+      if (run && run.key !== current().key && run.service === current().service)
+        return `${what}: 이 예배의 날을 바꾸기 전에 준비한 방송입니다. 스튜디오의 콘텐츠 → 라이브에서 지운 뒤 다시 눌러 주세요.`
       if (run && run.key !== current().key)
         return `${what}: 이음길은 한 번에 한 예배만 준비합니다. 그 방송을 마친 뒤에 준비해 주세요. 하지 않을 방송이면 스튜디오의 콘텐츠 → 라이브에서 지워 주세요.`
       return `${what}: 스튜디오의 콘텐츠 → 라이브에서 지우거나, 설정에서 [새 전용 키로 바꾸기]를 눌러 주세요.`
@@ -488,6 +492,15 @@ export function createPrepare(o: Options) {
       const { all, clash } = await others(j.api, j.stream, j.run.broadcastId)
       j.all = all
       if (clash) throw new Error(clash)
+      // 하라는 대로 스튜디오에서 지운 다른 예배의 방송을 잊는다. 두면 준비된 예배로 되살아난다
+      for (const r of runs.all()) {
+        if (r === j.run || !startable(r) || all.some((b) => b.id === r.broadcastId)) continue
+        // 방금 만든 것은 아직 안 보일 수 있다
+        if (j.readAt - r.madeAt < SHOW_MS || (await find(j.api, r.broadcastId))) continue
+        log.add('prepare-gone', { run: r.key })
+        Object.assign(r, noBroadcast(), { state: 'removed' })
+        save(r)
+      }
       return done('없습니다')
     },
     async make(j) {
@@ -673,7 +686,13 @@ export function createPrepare(o: Options) {
         (streaming() ? '송출 중에는 방송 준비를 할 수 없습니다.' : '') ||
         (stale(current()) ? LEFT : '') ||
         youtube.busy(),
-      confirm: () => (current().state === 'done' ? AGAIN : undefined),
+      confirm() {
+        const r = current()
+        // 어느 예배인지 적는다. 그사이 다음 예배로 넘어갔으면 앞의 확인으로 하지 않게
+        return r.state === 'done'
+          ? `${short(r.day)} ${serviceOf(r).name}의 방송은 이미 끝났습니다. 새 방송을 하나 더 만듭니다. 끝난 방송은 그대로 둡니다.`
+          : undefined
+      },
       run: prepare,
       late: '방송을 준비하는 중입니다. 단계가 모두 끝날 때까지 기다려 주세요.',
     },
@@ -780,8 +799,16 @@ export function createPrepare(o: Options) {
     current,
     save,
     startable,
-    /** 오늘 하려고 준비해 둔 회차. 고른 예배가 달라도 전용 키로 보내면 유튜브에서는 이것이 켜진다 */
-    waiting: () => runs.all().find((r) => r.day === dayOf(youtube.clock()) && startable(r)),
+    /** 전용 키에 걸어 둔 회차. 고른 예배나 날이 달라도 그 키로 보내면 유튜브에서는 이것이 켜진다.
+     *  새로 준비하려면 앞의 것을 지워야 하므로, 남아 있는 것은 가장 나중에 만든 것이다 */
+    waiting: () =>
+      runs
+        .all()
+        .filter((r) => r.day >= dayOf(youtube.clock()) && startable(r))
+        .toSorted((a, b) => b.madeAt - a.madeAt)
+        .at(0),
+    /** 이 회차를 마친 것으로 지금 적었다 */
+    closed: (run: Run) => void closedAt.set(run.key, youtube.clock()),
     stale,
     others,
     look,

@@ -34,3 +34,8 @@ test('연결하지 않은 모듈은 판정에 넣지 않는다', () => {
 test('문제를 따로 적지 않은 모듈은 상태 글로 대신한다', () => {
   expect(overall([view('a', { level: 'warn', headline: '느림' })]).reason).toBe('이름 a: 느림')
 })
+
+test('경고를 내지 않은 모듈은 까닭(detail)까지 적는다', () => {
+  const status = { level: 'warn', headline: '「찬양」', detail: '출력 대기' } as const
+  expect(overall([view('a', status)]).reason).toBe('이름 a: 「찬양」 · 출력 대기')
+})

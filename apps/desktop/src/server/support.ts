@@ -335,7 +335,9 @@ export function createSupport(o: Options) {
       const value = given[p.id]?.trim()
       // 비워 보내면 지금 있는 값이 지워지므로 그것도 카드에 보인다
       if (!value && p.optional) return { id: p.id, label: p.label, value: '', shown: '(비움)' }
-      const shown = p.type === 'choice' ? p.options?.find((c) => c.value === value)?.label : value
+      const label = p.options?.find((c) => c.value === value)?.label
+      // 고르기의 이름은 목록에서처럼 가려지게 「」 안에 적는다
+      const shown = p.type === 'choice' ? label && `「${label}」` : value
       if (!value || !shown) throw new Error(`${p.label}을(를) 넣어 주세요.`)
       // 가려진 제목이 칸에 든 채로 제안해, 유튜브 제목이 「○○」로 바뀌는 일을 막는다
       if (value.includes(HIDDEN))

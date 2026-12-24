@@ -284,6 +284,7 @@ export function createOnAir(o: Options) {
   function finish(run: Run) {
     run.state = 'done'
     run.endedAt = Date.parse(sameRun(run)?.b?.actualEndTime ?? '') || youtube.clock()
+    prepare.closed(run)
     log.add('off-air', { run: run.key })
     forget()
     keep(run)
@@ -866,10 +867,14 @@ export function createOnAir(o: Options) {
       },
       // 끝낼 것이 없다
       done: () => actions.end.blocked() === NOT_ON_AIR,
-      confirm: () =>
-        lost()
-          ? 'OBS와 끊겨 송출이 끝났는지 알 수 없습니다. 끝난 것으로 봅니다.'
-          : '방송을 끝냅니다. 유튜브 방송도 끝나서 다시 이어서 할 수 없습니다.',
+      confirm() {
+        // 어느 예배인지 적는다. 앞 예배 때 띄워 둔 확인 창으로 다음 예배를 끝내지 않게
+        const run = current()
+        const what = `${short(run.day)} ${prepare.serviceOf(run).name}`
+        return lost()
+          ? `${what}: OBS와 끊겨 송출이 끝났는지 알 수 없습니다. 끝난 것으로 봅니다.`
+          : `${what} 방송을 끝냅니다. 유튜브 방송도 끝나서 다시 이어서 할 수 없습니다.`
+      },
       run: () =>
         early(end(), replyMs, '방송을 끝내는 중입니다. 유튜브 마감까지 이어서 합니다.', (r) => {
           // 마감하지 못한 회차는 스스로 경고가 뜬다
