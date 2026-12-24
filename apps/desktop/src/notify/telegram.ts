@@ -33,10 +33,16 @@ type Options = {
 }
 
 export function createTelegram({ settings, log, now, url = URL_BASE, failed }: Options) {
-  let queue: { text: string; until: number }[] = []
+  let queue: { text: string; until: number; lost?: () => void }[] = []
   let nextAt = 0
   let sending = false
   let problem = ''
+  /** 남길 것만 두고, 보내지 못한 채 버리는 것은 보낸 쪽에 알린다 */
+  function keep(next: typeof queue) {
+    const gone = queue.filter((m) => !next.includes(m))
+    queue = next
+    for (const m of gone) m.lost?.()
+  }
   const account = () => settings.getSecret<Account>(SECRET)
 
   function trouble(text: string) {
@@ -71,7 +77,7 @@ export function createTelegram({ settings, log, now, url = URL_BASE, failed }: O
   /** 1초마다 부른다. 차례대로 보내고, 안 되면 10초 뒤에 다시 한다 */
   async function pump() {
     const t = now()
-    queue = queue.filter((m) => t < m.until)
+    keep(queue.filter((m) => t < m.until))
     const to = account()
     if (!to || sending || t < nextAt || !queue.length) return
     sending = true
@@ -86,6 +92,7 @@ export function createTelegram({ settings, log, now, url = URL_BASE, failed }: O
         }
         // 기다리는 사이에 앞의 것이 밀려났을 수 있다
         queue = queue.filter((m) => m !== first)
+        if (r.problem) first.lost?.()
       }
     } finally {
       sending = false
@@ -95,9 +102,10 @@ export function createTelegram({ settings, log, now, url = URL_BASE, failed }: O
   return {
     pump,
     /** 넣어 둔 봇이 없으면 보내지 않고 false 를 준다 */
-    send(text: string) {
+    send(text: string, lost?: () => void) {
       if (!account()) return false
-      queue = [...queue, { text, until: now() + KEEP_MS }].slice(-QUEUE_MAX)
+      queue.push({ text, until: now() + KEEP_MS, lost })
+      keep(queue.slice(-QUEUE_MAX))
       void pump()
       return true
     },
@@ -114,7 +122,7 @@ export function createTelegram({ settings, log, now, url = URL_BASE, failed }: O
           throw new Error('채팅 ID는 숫자로 넣어 주세요. 단체방이면 앞에 -가 붙습니다.')
       }
       settings.setSecret(SECRET, to.token ? to : null)
-      queue = []
+      keep([])
       nextAt = 0
       problem = ''
     },

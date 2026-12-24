@@ -32,6 +32,8 @@ export function createButtons(hub: Hub, stepsOf: (button: ButtonId) => Step[]) {
   return {
     own,
     confirm,
+    /** 누가 눌러 하는 중인지 */
+    busy: (button: ButtonId) => running.has(button),
     /** 사람 없이 실행해도 되는지. 연결되지 않은 프로그램은 어차피 건너뛰므로 보지 않는다 */
     canAuto: (button: ButtonId) => stepsOf(button).every((s) => find(s)?.auto !== false),
 
@@ -42,9 +44,10 @@ export function createButtons(hub: Hub, stepsOf: (button: ButtonId) => Step[]) {
       confirmed: Confirmed = false,
     ): Promise<ActionResult> {
       let steps = stepsOf(button)
-      // 방송 단계를 할 수 없으면 앞의 단계도 하지 않는다. 왜 안 되는지는 Hub 가 답한다
+      // 방송 단계를 할 수 없으면 앞의 단계도 하지 않는다. 왜 안 되는지는 Hub 가 답한다.
+      // OBS 켜기는 남긴다. OBS 가 꺼져 있어서 못 하는 때에 쓰라고 넣은 것이다
       if (by.role === 'viewer' || own(button)?.blocked)
-        steps = steps.filter((s) => isOwn(button, s))
+        steps = steps.filter((s) => isOwn(button, s) || isOwn('obs.launch', s))
       const texts = steps.map((s) => find(s)?.confirm)
       const all = texts.filter(Boolean).join('\n\n')
       if (by.how === 'button' && by.role !== 'viewer' && asks(all, confirmed))
@@ -55,23 +58,28 @@ export function createButtons(hub: Hub, stepsOf: (button: ButtonId) => Step[]) {
         const said: string[] = []
         let ok = true
         for (const [n, step] of steps.entries()) {
-          // 연결되지 않은 프로그램은 건너뛴다
-          const r = find(step)
-            ? await hub.run(
-                step.module,
-                step.action,
-                isOwn(button, step) ? params : step.params,
-                by,
-                texts[n] ?? false,
-              )
-            : no('연결 안 됨')
+          const found = find(step)
+          const seen = texts[n] ?? false
+          // 앞 단계를 하는 사이에 묻는 글이 달라졌으면 사람이 보지 못한 일이다.
+          // Hub 는 버튼으로 누른 것만 견주므로 시간표의 물음에 답한 것은 여기서 본다
+          const r: ActionResult = !found
+            ? no('연결 안 됨')
+            : by.how === 'ask' && asks(found.confirm, seen)
+              ? { ok: false, need: 'confirm', text: found.confirm }
+              : await hub.run(
+                  step.module,
+                  step.action,
+                  isOwn(button, step) ? params : step.params,
+                  by,
+                  seen,
+                )
           if (steps.length === 1) return r
-          // 앞 단계를 하는 사이에 묻는 글이 달라졌으면 사람이 보지 못한 일이다
           const changed = !r.ok && r.need === 'confirm'
           said.push(
             `${step.label}: ${changed ? '확인할 내용이 달라져 실행하지 않았습니다. 다시 눌러 주세요.' : r.text}`,
           )
-          if (!r.ok && step.must) {
+          // 연결되지 않은 프로그램은 꼭 해야 하는 단계여도 건너뛴다. 그 PC 가 꺼졌다고 방송을 막지 않는다
+          if (!r.ok && step.must && found) {
             ok = false
             const left = steps.length - n - 1
             if (left) said.push(`여기서 멈췄습니다. 남은 ${left}개는 하지 않았습니다.`)

@@ -692,6 +692,7 @@ export function createOnAir(o: Options) {
           }
           Object.assign(run, { state: 'ready', startedAt: 0, endedAt: 0, mainAt: 0, onMain: false })
           keep(run)
+          o.moment('off', run)
           return {
             ok: true,
             text: `송출을 멈췄습니다. 유튜브에서 켜진 적이 없는 방송이라 준비된 상태로 되돌렸습니다.${note}`,
@@ -792,7 +793,8 @@ export function createOnAir(o: Options) {
       label: '설교 시작',
       auto: true,
       blocked: airBlocked,
-      done: () => current().state === 'live' && current().sermonAt > 0,
+      // 예배 전에 눌러 본 것은 이 예배의 설교가 아니다
+      done: () => current().state === 'live' && current().sermonAt >= clockOf(current(), 'start'),
       async run() {
         const run = current()
         const start = clockOf(run, 'start')
@@ -819,7 +821,7 @@ export function createOnAir(o: Options) {
         if (run.state !== 'live') return NOT_ON_AIR
         return run.sermonAt ? '' : '[설교 시작]을 누른 뒤에 누를 수 있습니다.'
       },
-      done: () => current().state === 'live' && current().sermonEnd > 0,
+      done: () => current().state === 'live' && current().sermonEnd >= clockOf(current(), 'start'),
       async run() {
         const run = current()
         if (run.sermonEnd) return { ok: true, already: true, text: '이미 설교를 마쳤습니다.' }
@@ -943,7 +945,9 @@ export function createOnAir(o: Options) {
     // 준비된 회차 없이 전용 키로 보내는 것은 유튜브 어디에도 나오지 않는다. 예배 시각이 아니어도 알린다
     after('nobody', unready && wasted && run.state !== 'done', 0, 'bad', TEXT.nobody)
     const inTime = clock >= clockOf(run, 'start') - SOON_MS && clock < clockOf(run, 'end')
-    after('not-ready', unready && !s.streaming && inTime, 0, 'bad', TEXT.notReady)
+    // 전용 키도 만들지 않은 이음길은 아직 방송에 쓰지 않는 것이다
+    const used = !!streamKey.streamId()
+    after('not-ready', used && unready && !s.streaming && inTime, 0, 'bad', TEXT.notReady)
     // 예배 시각에만 알린다. 아침에 다른 예배를 원래 키로 보내는 것은 잘못이 아니다
     const other = s.link === 'on' && s.streaming && ours === false
     after('other-key', startable(run) && other && inTime, 0, 'bad', TEXT.otherKey)
@@ -960,7 +964,7 @@ export function createOnAir(o: Options) {
     after('yt-login', login === 'expired' || login === 'other', 0, 'bad', youtube.trouble())
     after('private', priv(run) && (live || (startable(run) && isDay(run))), 0, 'warn', TEXT.private)
     if (failed && failed.run === run.key && t - failed.at < FAILED_MS)
-      list.push({ id: 'start-failed', level: 'bad', text: failed.text, at: failed.at })
+      list.push({ id: 'start-failed', level: 'bad', text: failed.text, at: failed.at, once: true })
     // 점검에서 걸린 것은 오늘 회차가 준비된 날에만 알린다. 예배가 없는 날 OBS 가 꺼진 것은 문제가 아니다
     const care = startable(run) && isDay(run) && !s.streaming && !starting
     for (const id of Object.keys(CHECKS) as Check['id'][]) {

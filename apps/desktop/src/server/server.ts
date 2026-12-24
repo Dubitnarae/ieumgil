@@ -53,7 +53,16 @@ const VIEW_ONLY = '보기만 할 수 있는 역할입니다.'
 
 /** 원격 지원으로 들어온 개발자가 부를 수 있는 기능. 여기 없는 것은 모두 막는다 */
 export const SUPPORT_CAN: ReadonlySet<string> = new Set<keyof Api>([
-  ...(['journal', 'today', 'checks', 'preview', 'thumbnail', 'say', 'suggest'] as const),
+  ...([
+    'journal',
+    'today',
+    'checks',
+    'preview',
+    'thumbnail',
+    'automation',
+    'say',
+    'suggest',
+  ] as const),
 ])
 
 /** guest: 원격 지원 링크로 붙은 화면. 열쇠를 내기 전에는 me 가 없다 */
@@ -105,6 +114,8 @@ export function uiFile(uiDir: string, address: string, { join, sep } = nodePath)
 export async function startServer(o: Options) {
   const { db, log = NO_LOG, uiDir, version = '', devOrigin, settings, demo = false, updater } = o
   const { now = Date.now, autoStart } = o
+  // 경고와 텔레그램은 흐른 시간만 잰다. PC 시계를 뒤로 맞춰도 멈추지 않게 따로 잰다
+  const steady = o.now ?? (() => performance.now())
   const peers = new Set<Peer>()
   /** 원격 지원 화면으로 가는 것은 모두 여기서 가린다 */
   const send = ({ ws, guest }: Peer, msg: ServerMessage) => {
@@ -176,16 +187,16 @@ export async function startServer(o: Options) {
   const telegram = createTelegram({
     settings,
     log,
-    now,
+    now: steady,
     url: o.telegramUrl,
     failed: (problem) => addNote('이음길', `텔레그램: ${problem}`, service(), 'automation'),
   })
   /** 늦게 닿아도 언제 일인지 알게 시각을 적는다 */
-  const tell = (text: string) => {
+  const tell = (text: string, lost?: () => void) => {
     const at = new Date(now()).toLocaleTimeString('sv', { timeZone: 'Asia/Seoul' })
-    return telegram.send(`[이음길 ${at.slice(0, 5)}] ${text}`)
+    return telegram.send(`[이음길 ${at.slice(0, 5)}] ${text}`, lost)
   }
-  const notify = createNotify({ hub, journal, service, now, send: tell })
+  const notify = createNotify({ hub, journal, service, now: steady, send: tell })
   const automation =
     o.broadcast &&
     createAutomation({
@@ -558,7 +569,9 @@ export async function startServer(o: Options) {
     api,
     /** 시험용: 시계를 돌린 뒤에 1초마다 하는 일을 바로 한다 */
     tick,
-    /** 사람이 봐야 할 물음과 위험의 수. 이음길 창이 가려져 있으면 작은 창을 띄운다 */
+    /** 곧 시간표가 할 일이 있어 PC 가 잠들면 안 되는지 */
+    waiting: () => automation?.waiting() ?? false,
+    /** 사람이 봐야 할 물음(하는 중인 것까지)과 위험의 수. 이음길 창이 가려져 있으면 작은 창을 띄운다 */
     popups: () =>
       (automation?.prompts().length ?? 0) + notify.alerts().filter((a) => a.level === 'bad').length,
     close() {

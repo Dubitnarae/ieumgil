@@ -14,6 +14,7 @@ import { createUpdater } from './updater.ts'
 const PORT = 8940
 const AWAKE_MS = 5000
 const RELOAD_MS = 1000
+const RECHECK_MS = 5 * 60_000
 const POPUP_MS = 500
 /** 답한 결과를 읽을 만큼 두었다가 닫는다 */
 const POPUP_LEFT_MS = 4000
@@ -81,6 +82,8 @@ function popupWindow(main: BrowserWindow, home: string, count: () => number) {
     })
     made.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     made.webContents.on('will-navigate', (e) => e.preventDefault())
+    // 화면이 죽으면 빈 창이 맨 위에 남는다. 닫으면 다음 차례에 새로 뜬다
+    made.webContents.on('render-process-gone', () => made.destroy())
     // 글의 길이에 맞춰 높이를 바꾸고 오른쪽 아래에 붙인다
     made.webContents.on('preferred-size-changed', (_e, size) => {
       const height = Math.min(Math.max(size.height, 80), area.height - 40)
@@ -174,7 +177,8 @@ else {
           telegramUrl: fake && (process.env.IEUMGIL_FAKE_TELEGRAM ?? 'http://127.0.0.1:4490'),
           autoStart: app.isPackaged
             ? {
-                get: () => app.getLoginItemSettings().openAtLogin,
+                // Windows 의 시작 앱에서 끈 것까지 본다
+                get: () => app.getLoginItemSettings().executableWillLaunchAtLogin,
                 set: (on) => app.setLoginItemSettings({ openAtLogin: on }),
               }
             : undefined,
@@ -197,10 +201,10 @@ else {
           }),
       )
       ieumgil = server
-      // 방송 중에는 PC 가 절전에 들어가거나 화면이 꺼지지 않게 한다. 창을 닫거나 이음길이 꺼지면 저절로 풀린다
+      // 방송 중이거나 시간표가 곧 할 일이 있으면 PC 가 절전에 들어가거나 화면이 꺼지지 않게 한다. 창을 닫거나 이음길이 꺼지면 저절로 풀린다
       let awake: number | undefined
       const keepAwake = setInterval(() => {
-        const on = server.onAir()
+        const on = server.awake()
         if (on) awake ??= powerSaveBlocker.start('prevent-display-sleep')
         else if (awake !== undefined) {
           powerSaveBlocker.stop(awake)
@@ -247,8 +251,11 @@ else {
       })
       void win.loadURL(home)
       popupWindow(win, home, server.popups)
-      // 인터넷이 없어도 쓰는 데 지장이 없으므로 조용히 넘어간다
-      updater?.check().catch(() => {})
+      // 인터넷이 없어도 쓰는 데 지장이 없으므로 조용히 넘어간다.
+      // PC 와 함께 켜지면 인터넷이 아직 없을 수 있어 한 번 더 본다
+      updater?.check().catch(() => {
+        setTimeout(() => void updater.check().catch(() => {}), RECHECK_MS)
+      })
     } catch (e) {
       trouble('start-fail', e)
       const busy = (e as NodeJS.ErrnoException).code === 'EADDRINUSE'

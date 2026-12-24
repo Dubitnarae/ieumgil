@@ -29,8 +29,15 @@ export type Metric = {
   bar?: number
 }
 
-/** 지금 이어지고 있는 문제. 풀리면 목록에서 뺀다. id 는 같은 문제면 늘 같아야 한다 */
-export type Alert = { id: string; level: 'warn' | 'bad'; text: string; at: number }
+/** 지금 이어지고 있는 문제. 풀리면 목록에서 뺀다. id 는 같은 문제면 늘 같아야 한다.
+ *  once: 한 번 있었던 일을 잠시 보이는 것. 사라져도 풀린 것이 아니라서 풀렸다고 알리지 않는다 */
+export type Alert = {
+  id: string
+  level: 'warn' | 'bad'
+  text: string
+  at: number
+  once?: boolean
+}
 
 export type Param = {
   id: string

@@ -28,6 +28,9 @@ const VIEWER: Me = { name: '이가상', role: 'viewer', local: false }
 
 let shift = 0
 const now = () => Date.now() + shift
+/** PC 시계가 틀린 만큼 */
+let wrong = 0
+const pcNow = () => now() + wrong
 let obs: FakeObs
 let yt: FakeYoutube
 let tg: Awaited<ReturnType<typeof startFakeTelegram>>
@@ -44,6 +47,7 @@ let hangs = false
 
 beforeEach(async () => {
   shift = at('10:30') - Date.now()
+  wrong = 0
   launched = 0
   hangs = false
   obs = await startFakeObs({ password: PW })
@@ -78,7 +82,7 @@ afterEach(async () => {
 async function open() {
   broadcast = createBroadcast({
     ...fakePictures(),
-    ...{ db, settings, folder, log: openLog(logs), now },
+    ...{ db, settings, folder, log: openLog(logs), now: pcNow, steady: now },
     retry: () => 30,
     waitMs: 1500,
     readMs: 1500,
@@ -93,7 +97,7 @@ async function open() {
     youtube: { openUrl: (url) => fetch(url), endpoints: fakeGoogle(yt.url) },
   })
   server = await startServer({
-    ...{ db, settings, broadcast, now },
+    ...{ db, settings, broadcast, now: pcNow },
     log: openLog(logs),
     uiDir: folder,
     port: 0,
@@ -138,6 +142,11 @@ async function prompts() {
 const answer = (me: Me, id: number, what: 'run' | 'later' | 'skip' = 'run', params = {}) =>
   Promise.resolve().then(() => server.api.answerPrompt(me, id, what, params, true))
 const journal = () => db.journal(200).toReversed()
+const alerts = () => server.hub.views().at(-1)!.status.alerts
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms))
+const step = (id: string, must: boolean, params = {}) => ({
+  ...{ module: 'light', action: id, label: '', params, must },
+})
 const count = (type: string) => obs.requests.filter((r) => r === type).length
 const prepare = () => server.api.press(PC, 'prepare', { sermon: '가상 설교' }, true)
 
@@ -305,6 +314,8 @@ test('실행하다가 이음길이 꺼진 줄은 다시 켜도 또 하지 않는
   await goTo('11:21')
   expect(await prompts()).toEqual([])
   expect(count('StartStream')).toBe(0)
+  // 됐는지 모르는 채로 「실행함」이라고만 보이면 아무도 모른다
+  expect(alerts()).toMatchObject([{ id: 'failed-start', text: expect.stringContaining('꺼졌습') }])
 })
 
 test('미룬 자동 종료는 껐다 켜도 앞당겨지지 않는다', async () => {
@@ -378,14 +389,12 @@ test('예배가 끝난 뒤에 켜면 지난 것을 묻지 않는다', async () =
   await prepare()
   await goTo('15:00')
   expect(await prompts()).toEqual([])
-  expect(await result('start')).toBe('skipped')
-  expect(server.hub.views().at(-1)!.status.alerts).toEqual([])
+  // 시계가 틀렸던 것일 수 있어 적지는 않는다
+  expect(await result('start')).toBeUndefined()
+  expect(server.hub.views().at(-1)!.status).toMatchObject({ alerts: [], headline: '오늘 할 일 끝' })
 })
 
 test('버튼 묶음: 연결 안 된 프로그램은 건너뛰고, 꼭 해야 하는 단계가 안 되면 멈춘다', async () => {
-  const step = (id: string, must: boolean) => ({
-    ...{ module: 'light', action: id, label: '', params: {}, must },
-  })
   light.set({ actions: [action('on'), action('off')] })
   await set({}, { start: [step('on', true), own('start'), step('off', false)] })
   // 방송 단계를 할 수 없으면 앞의 단계도 하지 않는다
@@ -398,7 +407,8 @@ test('버튼 묶음: 연결 안 된 프로그램은 건너뛰고, 꼭 해야 하
     text: '이름 light 동작 on: 전원이 꺼짐\n여기서 멈췄습니다. 남은 2개는 하지 않았습니다.',
   })
   expect(count('StartStream')).toBe(0)
-  light.set({ actions: [action('on')] })
+  // 꼭 해야 하는 단계여도 그 프로그램이 꺼져 있으면 건너뛴다
+  light.set({ actions: [] })
   const r = await server.api.press(PC, 'start', {}, true)
   expect(r).toMatchObject({ ok: true, text: expect.stringContaining('동작 off: 연결 안 됨') })
   expect(count('StartStream')).toBe(1)
@@ -454,4 +464,220 @@ test('텔레그램 토큰과 다른 비밀값은 화면·기록·로그에 나�
   const secret = FAKE_TOKEN.split(':')[1]
   expect(JSON.stringify(all)).not.toContain(secret)
   expect(String(db.getSetting('secret.telegram'))).not.toContain(secret)
+})
+
+test('늦어서 묻기로 바뀐 자동 종료는 [5분 뒤]를 눌러도, 껐다 켜도 저절로 하지 않고 다시 묻는다', async () => {
+  await prepare()
+  await server.api.press(PC, 'start', {}, true)
+  await set({ end: { mode: 'auto', lateMin: 10 } })
+  await goTo('13:15')
+  const [p] = await prompts()
+  expect(p).toMatchObject({ button: 'end', mode: 'ask' })
+  expect(await answer(PC, p.id, 'later')).toMatchObject({ text: '5분 뒤에 다시 묻습니다.' })
+  await goTo('13:19:50')
+  expect(await prompts()).toEqual([])
+  await restart()
+  await goTo('13:20:10')
+  expect(await prompts()).toMatchObject([{ button: 'end', mode: 'ask' }])
+  await goTo('13:22')
+  expect(obs.streaming).toBe(true)
+  expect(count('StopStream')).toBe(0)
+})
+
+test('자동 실행 직전에 사람이 같은 버튼을 눌러 하는 중이면 기다린다. 실패했다고 알리지 않는다', async () => {
+  await prepare()
+  await set({ start: { mode: 'auto' }, end: { mode: 'auto' } })
+  await goTo('11:19:50')
+  obs.startMs = 400
+  const started = server.api.press(PC, 'start', {}, true)
+  await goTo('11:20:25')
+  expect(await started).toMatchObject({ ok: true })
+  await goTo('11:20:30')
+  expect(await result('start')).toBe('skipped')
+  await goTo('12:59:30')
+  obs.stopMs = 400
+  const ended = server.api.press(PC, 'end', {}, true)
+  await goTo('13:00:35')
+  expect(await ended).toMatchObject({ ok: true })
+  await goTo('13:00:40')
+  expect(await result('end')).toBeUndefined()
+  await goTo('13:31')
+  expect(await result('end')).toBe('skipped')
+  expect(tg.messages.join()).not.toContain('하지 못했습니다')
+  expect(count('StopStream')).toBe(1)
+})
+
+test('PC 시계가 크게 틀렸다가 맞춰져도 시간표는 유튜브의 시각대로 돌고, 하루치를 미리 끝내지 않는다', async () => {
+  await prepare()
+  await set({ start: { mode: 'ask' }, end: { mode: 'ask' } })
+  for (const hours of [-4, 4]) {
+    wrong = hours * 3_600_000
+    await restart()
+    await goTo('10:40')
+    await soon(() => expect(broadcast.youtube.timed()).toBe(true))
+    server.tick()
+    // Windows 가 시계를 맞춘다. 유튜브의 다음 답이 오기 전에 한 번 돈다
+    wrong = 0
+    expect(Math.abs(broadcast.youtube.clock() - now())).toBeLessThan(2000)
+    server.tick()
+    expect((await view()).results).toEqual({})
+  }
+  await goTo('11:20')
+  expect(await prompts()).toMatchObject([{ button: 'start' }])
+})
+
+test('자동 실행을 알리는 사이에 PC 가 잠들었다 깨면 하지 않는다', async () => {
+  await prepare()
+  await set({ start: { mode: 'auto' } })
+  await goTo('11:19:40')
+  expect(await prompts()).toMatchObject([{ mode: 'auto' }])
+  await goTo('11:40')
+  await goTo('11:40:01')
+  expect(await prompts()).toMatchObject([{ button: 'start', mode: 'ask' }])
+  expect(count('StartStream')).toBe(0)
+})
+
+test('정한 시각에 되어 있었어도 다시 할 일이 되면 묻는다: 시험 방송 뒤의 준비, 잘못 끝낸 뒤의 종료', async () => {
+  const s = broadcast.prepare.service()
+  broadcast.prepare.saveService({ ...s, privacy: 'private' })
+  await prepare()
+  await set({ prepare: { mode: 'ask' }, end: { mode: 'auto' } })
+  await goTo('10:45')
+  await server.api.press(PC, 'start', {}, true)
+  await wait(150)
+  await goTo('10:50')
+  await goTo('10:52')
+  await server.api.press(PC, 'end', {}, true)
+  await goTo('10:53')
+  expect(await prompts()).toMatchObject([{ button: 'prepare' }])
+  await prepare()
+  await server.api.press(PC, 'start', {}, true)
+  await wait(150)
+  await goTo('12:58')
+  await server.api.press(PC, 'end', {}, true)
+  await goTo('13:00')
+  await prepare()
+  await server.api.press(PC, 'start', {}, true)
+  await goTo('13:05')
+  // 방금 다시 켠 방송을 저절로 끝내지는 않는다
+  expect(await prompts()).toMatchObject([{ button: 'end', mode: 'ask' }])
+})
+
+test('예배 전에 눌러 본 [설교 시작]은 이 예배의 설교로 치지 않는다', async () => {
+  await prepare()
+  await server.api.press(PC, 'start', {}, true)
+  await set({ sermon: { mode: 'ask' } })
+  await goTo('11:10')
+  await server.api.press(PC, 'worship', {}, true)
+  await server.api.press(PC, 'sermon', {}, true)
+  await server.api.press(PC, 'sermonEnd', {}, true)
+  await goTo('11:50')
+  expect(await prompts()).toMatchObject([{ button: 'sermon' }])
+})
+
+test('자동 묶음에서 방송 단계는 됐는데 뒤의 꼭 해야 하는 단계가 안 되면 알린다', async () => {
+  await prepare()
+  light.set({ actions: [action('on', { blocked: '전원이 꺼짐' })] })
+  await set({ start: { mode: 'auto' } }, { start: [own('start'), step('on', true)] })
+  await goTo('11:19:40')
+  await goTo('11:20:20')
+  await soon(async () => expect(await result('start')).toBe('failed'))
+  expect(obs.streaming).toBe(true)
+  expect(alerts()).toMatchObject([{ id: 'failed-start', level: 'bad' }])
+})
+
+test('물음의 [실행] 도중에 뒤 단계의 확인 글이 달라지면 그 단계는 하지 않는다', async () => {
+  const did: string[] = []
+  light.module.run = async (id) => {
+    did.push(id)
+    light.set({ actions: [action('on'), action('off', { confirm: '새 글' })] })
+    return { ok: true, text: '했습니다.' }
+  }
+  light.set({ actions: [action('on'), action('off', { confirm: '옛 글' })] })
+  await set(
+    { prepare: { mode: 'ask' } },
+    { prepare: [step('on', false), step('off', true), own('prepare')] },
+  )
+  await goTo('10:50')
+  const [p] = await prompts()
+  const r = await server.api.answerPrompt(PC, p.id, 'run', { sermon: '가상 설교' }, p.text)
+  expect(r).toMatchObject({ ok: false, text: expect.stringContaining('확인할 내용이 달라져') })
+  expect(did).toEqual(['on'])
+})
+
+test('OBS 가 꺼져 있으면 [방송 시작]에 넣은 OBS 켜기는 한다', async () => {
+  await prepare()
+  await set({}, { start: [{ ...own('obs.launch'), must: false }, own('start')] })
+  await obs.kill()
+  await soon(() => expect(broadcast.choices()).toBeNull())
+  expect(await server.api.press(PC, 'start', {}, true)).toMatchObject({ ok: false })
+  expect(launched).toBe(1)
+})
+
+test('프로그램이 끊긴 채 시각만 바꿔 저장해도 같은 동작 두 단계의 값이 섞이지 않는다', async () => {
+  const scene = action('scene', { params: [{ id: 'name', label: '씬', type: 'text' }] })
+  light.set({ actions: [scene] })
+  const list = [step('scene', false, { name: '무대' }), step('scene', false, { name: '회중석' })]
+  await set({}, { sermon: [...list, own('sermon')] })
+  light.set({ actions: [] })
+  await set({ start: { at: '11:21' } })
+  const { steps } = await view()
+  expect(steps.sermon.map((x) => x.params.name)).toEqual(['무대', '회중석', undefined])
+})
+
+test('답을 받아 하는 동안에는 물음이 하는 중으로 남고, 또 답할 수 없다', async () => {
+  await prepare()
+  await set({ start: { mode: 'ask' } })
+  await goTo('11:20')
+  const [p] = await prompts()
+  obs.startMs = 500
+  const said = answer(PC, p.id)
+  await wait(150)
+  expect(await prompts()).toMatchObject([{ id: p.id, running: true }])
+  expect(server.popups()).toBe(1)
+  await expect(answer(PHONE, p.id, 'skip')).rejects.toThrow('이미 답했거나')
+  expect(await said).toMatchObject({ ok: true })
+  expect(server.popups()).toBe(0)
+})
+
+test('시간표가 곧 할 일이 있을 때만 PC 가 잠들지 않게 한다', async () => {
+  await prepare()
+  await set({ start: { mode: 'auto' } })
+  await goTo('08:00')
+  expect(server.waiting()).toBe(false)
+  await goTo('08:30')
+  expect(server.waiting()).toBe(true)
+  await goTo('11:19:40')
+  await answer(PC, (await prompts())[0].id, 'skip')
+  expect(server.waiting()).toBe(false)
+})
+
+test('텔레그램: 켜진 적 없이 거둔 방송도 마쳤다고 알리고, 지나서 거둔 실패 경고는 풀렸다고 하지 않는다', async () => {
+  yt.scenario = 'not-live'
+  await prepare()
+  await server.api.press(PC, 'start', {}, true)
+  await server.api.press(PC, 'end', {}, true)
+  await soon(() => expect(tg.messages.at(-1)).toContain('⏹️'))
+  await set({ start: { mode: 'auto' } })
+  await obs.kill()
+  await soon(() => expect(broadcast.choices()).toBeNull())
+  await goTo('11:19:35')
+  await goTo('11:20:10')
+  await soon(async () => expect(await result('start')).toBe('failed'))
+  await goTo('11:20:20')
+  await soon(() => expect(tg.messages.join()).toContain('🔴 시간표'))
+  await goTo('11:51')
+  await goTo('11:51:20')
+  await wait(100)
+  expect(alerts()).toEqual([])
+  expect(tg.messages.join()).not.toContain('풀림 · 시간표')
+})
+
+test('전용 키를 만들지 않은 이음길은 예배 시각이 되어도 창을 띄우지 않는다', async () => {
+  server.close()
+  db = openDb(':memory:')
+  settings = openSettings(db, FAKE_SECRET)
+  await open()
+  await goTo('11:25')
+  expect(server.popups()).toBe(0)
 })

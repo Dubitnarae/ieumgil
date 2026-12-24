@@ -21,20 +21,33 @@ function setup() {
   const journal: Omit<JournalItem, 'id'>[] = []
   const sent: string[] = []
   const bot = { on: true }
+  let drop = () => {}
   const hub = new Hub({ journal: () => {}, onChange: () => {} })
   const m = fakeModule('a')
   hub.add(m.module)
   const notify = createNotify({
     ...{ hub, now, service: () => '' },
     journal: (i) => void journal.push(i),
-    send: (text) => bot.on && !!sent.push(text),
+    send: (text, lost) => {
+      if (lost) drop = lost
+      return bot.on && !!sent.push(text)
+    },
   })
   const show = (...alerts: Alert[]) => m.set({ alerts, level: 'warn' })
   const pass = (ms: number) => {
     t += ms
     notify.tick()
   }
-  return { bot, notify, show, pass, sent, m, lines: () => journal.map((j) => j.text) }
+  return {
+    lose: () => drop(),
+    bot,
+    notify,
+    show,
+    pass,
+    sent,
+    m,
+    lines: () => journal.map((j) => j.text),
+  }
 }
 
 test('위험은 한 번 보내고, 10초 넘게 사라지면 풀렸다고 한 번 알린다. 주의는 기록만 한다', () => {
@@ -100,6 +113,53 @@ test('봇을 넣기 전에 난 위험은 풀림만 따로 알리지 않고, 이�
   show(bad)
   pass(1000)
   expect(sent).toHaveLength(1)
+})
+
+test('끝내 보내지 못한 위험은 아직 이어지면 다시 보내고, 그사이 풀렸으면 풀림도 보내지 않는다', () => {
+  const { lose, show, pass, sent } = setup()
+  show(bad)
+  pass(1000)
+  lose()
+  pass(9 * MIN)
+  expect(sent).toHaveLength(1)
+  pass(MIN)
+  expect(sent).toEqual(['🔴 이름 a: 끊김', '🔴 이름 a: 끊김'])
+  lose()
+  show()
+  pass(1000)
+  pass(11_000)
+  expect(sent).toHaveLength(2)
+})
+
+test('주의로 낮아졌다가 다시 위험이 되면 또 보내고, 경계에서 오르내려도 기록을 채우지 않는다', () => {
+  const { show, pass, sent, lines } = setup()
+  show(bad)
+  pass(1000)
+  for (let n = 0; n < 60; n++) {
+    show({ ...bad, level: n % 2 ? 'bad' : 'warn' })
+    pass(5000)
+  }
+  expect(lines()).toEqual(['끊김'])
+  expect(sent).toHaveLength(1)
+  show({ ...bad, level: 'warn' })
+  pass(MIN)
+  expect(sent.at(-1)).toBe('🟡 주의로 낮아짐 · 이름 a: 끊김')
+  pass(10 * MIN)
+  show(bad)
+  pass(1000)
+  expect(sent).toHaveLength(3)
+  expect(lines()).toEqual(['끊김', '끊김'])
+})
+
+test('한 번 있었던 일을 보이는 경고는 사라져도 풀렸다고 하지 않는다', () => {
+  const { show, pass, sent, lines } = setup()
+  show({ ...bad, once: true })
+  pass(1000)
+  show()
+  pass(1000)
+  pass(11_000)
+  expect(sent).toHaveLength(1)
+  expect(lines()).toEqual(['끊김'])
 })
 
 test('꺼진 모듈의 경고는 띄우지 않는다', () => {
@@ -189,4 +249,25 @@ test('텔레그램: 틀린 값은 되풀이하지 않고 고치는 법을 알린
   expect(fake.asked).toBe(asked)
   telegram.save('', '')
   expect(telegram.view()).toEqual({ set: false, problem: '' })
+})
+
+test('텔레그램: 버린 것과 거절된 것은 보낸 쪽에 알린다', async () => {
+  const { telegram } = botOf()
+  telegram.save(FAKE_TOKEN, FAKE_CHAT)
+  const lost = vi.fn()
+  fake.mode = 'drop'
+  telegram.send('늦은 것', lost)
+  await got(1)
+  await settled()
+  t += 6 * MIN
+  await telegram.pump()
+  expect(lost).toHaveBeenCalledTimes(1)
+  fake.mode = 'ok'
+  telegram.send('간 것', lost)
+  await vi.waitFor(() => expect(fake.messages).toEqual(['간 것']))
+  await settled()
+  expect(lost).toHaveBeenCalledTimes(1)
+  telegram.save(FAKE_TOKEN, '999999')
+  telegram.send('거절된 것', lost)
+  await vi.waitFor(() => expect(lost).toHaveBeenCalledTimes(2))
 })

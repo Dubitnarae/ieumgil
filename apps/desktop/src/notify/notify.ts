@@ -9,18 +9,22 @@ const HUSH_MS = 30 * 60_000
 const GONE_MS = 10_000
 /** 같은 경고를 텔레그램으로 다시 보내는 간격 */
 const AGAIN_MS = 10 * 60_000
+/** 등급이 경계에서 오르내릴 수 있어, 이만큼 주의로 있어야 위험이 낮아진 것으로 본다 */
+const EASED_MS = 60_000
 
 type Options = {
   hub: Hub
   journal: (item: Omit<JournalItem, 'id'>) => void
   service: () => string
-  /** 보내기로 했으면 true. 봇을 넣지 않았으면 false */
-  send: (text: string) => boolean
+  /** 보내기로 했으면 true. 봇을 넣지 않았으면 false. 끝내 보내지 못하고 버리면 lost 를 부른다 */
+  send: (text: string, lost?: () => void) => boolean
   now: () => number
 }
 type Seen = {
   alert: BoardAlert
   on: boolean
+  /** 마지막으로 위험이던 때 */
+  badAt: number
   /** 사라진 때 */
   goneAt: number
   /** 텔레그램으로 보낸 때 */
@@ -74,19 +78,30 @@ export function createNotify({ hub, journal, service, send, now }: Options) {
       const t = now()
       const list = all()
       for (const a of list) {
-        const s = seen.get(keyOf(a)) ?? {
+        const s: Seen = seen.get(keyOf(a)) ?? {
           alert: a,
           on: false,
+          badAt: -Infinity,
           goneAt: 0,
           sentAt: -Infinity,
           open: false,
         }
-        if (!s.on || s.alert.level !== a.level) write(a, a.text, false)
-        Object.assign(s, { alert: a, on: true, goneAt: 0 })
+        const bad = a.level === 'bad'
+        const eased = t - s.badAt >= EASED_MS
+        const worse = bad && s.alert.level !== 'bad' && eased
+        if (!s.on || worse) write(a, a.text, false)
+        Object.assign(s, { alert: a, on: true, goneAt: 0, ...(bad && { badAt: t }) })
         seen.set(keyOf(a), s)
-        const due = a.level === 'bad' && !s.open && !quiet(a) && t - s.sentAt >= AGAIN_MS
-        // 보내지 않은 경고가 풀렸다고만 알리지 않게, 보낸 것만 적어 둔다
-        if (due && send(`🔴 ${a.name}: ${a.text}`)) Object.assign(s, { open: true, sentAt: t })
+        // 낮아졌다고 알려 두어야 다시 심해졌을 때 또 보낸다
+        if (!bad && s.open && eased) {
+          send(`🟡 주의로 낮아짐 · ${a.name}: ${a.text}`)
+          s.open = false
+        }
+        const due = bad && !s.open && !quiet(a) && t - s.sentAt >= AGAIN_MS
+        // 보내지 않은 경고가 풀렸다고만 알리지 않게, 보낸 것만 적어 둔다.
+        // 인터넷이 오래 끊겨 버린 것은 보내지 않은 것이라, 아직 이어지면 다시 보낸다
+        if (due && send(`🔴 ${a.name}: ${a.text}`, () => void (s.open = false)))
+          Object.assign(s, { open: true, sentAt: t })
       }
       const live = new Set(list.map(keyOf))
       for (const [key, s] of seen) {
@@ -94,8 +109,8 @@ export function createNotify({ hub, journal, service, send, now }: Options) {
         s.goneAt ||= t
         if (s.on && t - s.goneAt >= GONE_MS) {
           s.on = false
-          write(s.alert, `풀림: ${s.alert.text}`, true)
-          if (s.open) send(`🟢 풀림 · ${s.alert.name}: ${s.alert.text}`)
+          if (!s.alert.once) write(s.alert, `풀림: ${s.alert.text}`, true)
+          if (s.open && !s.alert.once) send(`🟢 풀림 · ${s.alert.name}: ${s.alert.text}`)
           s.open = false
         }
         // 다시 보내는 간격이 지나면 기억할 것이 없다

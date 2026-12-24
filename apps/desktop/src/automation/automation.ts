@@ -39,7 +39,11 @@ const LATER_MIN = 5
 const LATER_END_MIN = 10
 /** 실패하거나 놓쳤다는 경고를 두는 시간 */
 const TOLD_MS = 30 * MIN
+/** 다음 줄이 이만큼 안에 있으면 PC 가 잠들지 않게 한다 */
+const AWAKE_MS = 180 * MIN
 const STEPS_MAX = 10
+/** 되어 있다가도 같은 날 다시 해야 할 수 있는 버튼. 시험 방송이나 잘못 누른 [방송 종료] 뒤가 그렇다 */
+const REDO: ButtonId[] = ['prepare', 'sermon', 'sermonEnd', 'end']
 const IDS = Object.keys(BUTTONS) as ButtonId[]
 /** 이음길이 스스로 실행할 때의 이름 */
 const SELF: By = { name: '이음길', role: 'admin', how: 'auto' }
@@ -70,6 +74,7 @@ const ownStep = (button: ButtonId): Step => ({
 const STEPS = Object.fromEntries(IDS.map((id) => [id, [ownStep(id)]])) as Automation['steps']
 
 const obj = (v: unknown) => (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
+const differs = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b)
 const line = (v: unknown, max: number) => String(v ?? '').slice(0, max)
 
 type Options = {
@@ -107,6 +112,8 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
   let key = ''
   let rows = new Map<string, RuleRow>()
   const asking = new Map<ButtonId, Asking>()
+  /** 정한 시각에 이미 되어 있던 줄. 그 뒤에 다시 할 일이 되면 자동이라도 묻는다 */
+  const early = new Set<ButtonId>()
 
   /** 저장한 것. 나중에 버튼이 늘어도 빠진 줄은 처음 값으로 채운다 */
   function read(): Automation {
@@ -144,10 +151,11 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     }
     change()
   }
+  const putOff = (row: RuleRow | undefined) => row?.result === 'later' || row?.result === 'again'
   /** 오늘 더 하지 않을 줄인지. 놓치거나 건너뛴 뒤에 시각을 바꿨으면 새로 한다. 한 번 실행한 것은 다시 하지 않는다 */
   function settled(r: Rule) {
     const row = rows.get(r.button)
-    if (!row || row.result === 'later') return false
+    if (!row || putOff(row)) return false
     return ['running', 'done', 'failed'].includes(row.result) || row.due === r.at
   }
 
@@ -164,7 +172,7 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     else if (by.how === 'auto') put(r, day, 'failed', result.text)
     // 사람이 눌렀는데 안 된 것은 고친 뒤에 다시 누를 수 있게 물음을 그대로 둔다
     else {
-      put(r, day, 'later', result.text, until)
+      put(r, day, 'again', result.text, until)
       Object.assign(a, { running: false, problem: result.text, from: clock() })
       return result
     }
@@ -172,26 +180,38 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     return result
   }
 
+  const over = (r: Rule, day: string, c: number) =>
+    r.button !== 'end' && c >= timeOf(day, prepare.service().end)
   function step(r: Rule, day: string) {
     const c = clock()
     const row = rows.get(r.button)
-    const due = Math.max(timeOf(day, r.at), row?.result === 'later' ? row.until : 0)
+    const due = Math.max(timeOf(day, r.at), row && putOff(row) ? row.until : 0)
     const lead = r.mode !== 'auto' ? 0 : r.button === 'end' ? LEAD_END_MS : LEAD_MS
     const a = asking.get(r.button)
-    if (a?.running) return
+    // 사람이 같은 버튼을 눌러 하는 중이면 끝난 뒤에 됐는지 보고 정한다
+    if (a?.running || buttons.busy(r.button)) return
     if (r.mode === 'off' || settled(r) || c < due - lead) return void asking.delete(r.button)
+    const wait = r.lateMin * MIN
     if (buttons.own(r.button)?.done) {
       // 사람이 먼저 눌렀다. 정한 시각 전이면 되돌릴 수도 있어 아직 적지 않는다
       asking.delete(r.button)
-      if (c >= due) put(r, key, 'skipped', '이미 되어 있었습니다')
+      if (c < due) return
+      early.add(r.button)
+      // PC 시계가 크게 틀린 채 켜졌을 수 있다. 유튜브의 시각을 받기 전에는 하루치를 정하지 않는다
+      if (broadcast.youtube.timed() && c >= due + (REDO.includes(r.button) ? wait : 0))
+        put(r, key, 'skipped', '이미 되어 있었습니다')
       return
     }
-    const wait = r.lateMin * MIN
     if (!a) {
-      // 예배가 끝날 때가 지나서 켰다. 끝내는 것 말고는 이제 할 일이 아니다
-      if (r.button !== 'end' && c >= timeOf(day, prepare.service().end))
-        return put(r, key, 'skipped', '예배가 끝날 시각이 지났습니다')
-      const auto = r.mode === 'auto' && c < due + wait && buttons.canAuto(r.button)
+      // 예배가 끝날 때가 지나서 켰다. 끝내는 것 말고는 이제 할 일이 아니다.
+      // 시계가 틀렸던 것일 수 있어 적지는 않는다
+      if (over(r, day, c)) return
+      const auto =
+        r.mode === 'auto' &&
+        row?.result !== 'again' &&
+        !early.has(r.button) &&
+        c < due + wait &&
+        buttons.canAuto(r.button)
       if (!auto && c < due) return
       asking.set(r.button, {
         id: ++lastId,
@@ -205,7 +225,9 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
       return change()
     }
     if (a.mode === 'auto') {
-      if (c >= a.runAt)
+      // 알리는 사이에 PC 가 잠들었다 깼다. 늦었으니 다시 정한다
+      if (c >= a.runAt + wait) asking.delete(r.button)
+      else if (c >= a.runAt)
         void execute(r, a, SELF, {}).catch((e) =>
           log.add('rule-fail', { rule: r.button, error: scrub((e as Error).message) }),
         )
@@ -230,7 +252,12 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     if (key !== `${day} ${service}`) {
       key = `${day} ${service}`
       asking.clear()
+      early.clear()
       rows = new Map(db.ruleRuns(key).map((r) => [r.rule, r]))
+      // 하는 도중에 이음길이 꺼졌다. 또 하지는 않지만 됐는지 모르므로 알린다
+      for (const r of conf.rules)
+        if (rows.get(r.button)?.result === 'running')
+          put(r, key, 'failed', '하는 도중에 이음길이 꺼졌습니다. 됐는지 확인해 주세요.')
     }
     for (const r of conf.rules) step(r, day)
   }
@@ -238,15 +265,15 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
   function prompts(): Prompt[] {
     return conf.rules.flatMap((r) => {
       const a = asking.get(r.button)
-      if (!a || a.running) return []
       const own = buttons.own(r.button)
-      if (own?.done) return []
+      if (!a || (own?.done && !a.running)) return []
       return {
         id: a.id,
         button: r.button,
         label: own?.label ?? BUTTONS[r.button],
         at: r.at,
         mode: a.mode,
+        running: a.running,
         left: a.mode === 'auto' ? Math.max(0, Math.ceil((a.runAt - clock()) / 1000)) : 0,
         text: buttons.confirm(r.button),
         blocked: own?.blocked ?? '',
@@ -267,7 +294,7 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     const p = prompts().find((x) => x.id === id)
     const r = conf.rules.find((x) => x.button === p?.button)
     const a = p && asking.get(p.button)
-    if (!p || !r || !a) throw new Error('다른 화면에서 이미 답했거나 지난 물음입니다.')
+    if (!p || !r || !a || a.running) throw new Error('다른 화면에서 이미 답했거나 지난 물음입니다.')
     if (what === 'run') {
       if (p.mode === 'auto') throw new Error('시간이 되면 저절로 실행합니다.')
       // 물음에 보인 글이 누르는 사이에 달라졌으면 새 글로 다시 묻는다
@@ -277,8 +304,9 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     const name = `${r.at} [${p.label}]`
     if (what === 'later' && p.later) {
       asking.delete(r.button)
-      // 자동은 실행하기로 한 때부터, 물음은 누른 때부터 센다
-      put(r, key, 'later', '', Math.max(clock(), a.runAt) + p.later * MIN)
+      // 자동은 실행하기로 한 때부터, 물음은 누른 때부터 센다. 물음에서 미룬 것은 자동이어도 다시 묻는다
+      if (a.mode === 'auto') put(r, key, 'later', '', a.runAt + p.later * MIN)
+      else put(r, key, 'again', '', clock() + p.later * MIN)
       write(me.name, `시간표의 ${name}을(를) ${p.later}분 미뤘습니다`)
       return {
         ok: true,
@@ -316,7 +344,11 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
       if (module === 'broadcast' && isButton(action) && action !== 'obs.launch')
         throw new Error(`[${BUTTONS[action]}]은(는) 다른 버튼에 넣을 수 없습니다.`)
       const found = hub.action(module, action)
-      const was = conf.steps[button].find((k) => k.module === module && k.action === action)
+      // 같은 동작을 다른 값으로 두 번 넣을 수 있다. 연결이 없으면 값을 검사할 수 없어 저장한 것과 같아야 한다
+      const was = conf.steps[button].find(
+        (k) =>
+          k.module === module && k.action === action && (found || !differs(k.params, s.params)),
+      )
       if (!found && !was) throw new Error('연결되지 않은 프로그램의 동작은 새로 넣을 수 없습니다.')
       const params: Params = {}
       for (const p of found?.params ?? []) {
@@ -352,7 +384,6 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
           `[${BUTTONS[r.button]}]은(는) 자동으로 할 수 없습니다. 「${by.label}」은(는) 사람이 눌러야 합니다.`,
         )
     }
-    const differs = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b)
     const changed = IDS.filter(
       (id, n) => differs(next.rules[n], conf.rules[n]) || differs(next.steps[id], conf.steps[id]),
     )
@@ -370,7 +401,10 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     if (!today()) return []
     return conf.rules.flatMap((r) => {
       const row = rows.get(r.button)
-      if (!row || Math.abs(clock() - row.at) > TOLD_MS || buttons.own(r.button)?.done) return []
+      if (!row || Math.abs(clock() - row.at) > TOLD_MS) return []
+      // 묶음은 방송 단계가 됐어도 뒤의 단계가 안 됐을 수 있다
+      const more = row.result === 'failed' && conf.steps[r.button].length > 1
+      if (buttons.own(r.button)?.done && !more) return []
       const name = `${row.due} [${BUTTONS[r.button]}]`
       const at = row.at
       if (row.result === 'failed')
@@ -379,6 +413,7 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
           level: 'bad' as const,
           text: `시간표가 ${name}을(를) 하지 못했습니다. ${row.text}`,
           at,
+          once: true,
         }
       if (row.result === 'missed')
         return {
@@ -386,14 +421,19 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
           level: 'warn' as const,
           text: `${name} 물음에 답이 없어 지나갔습니다. 필요하면 지금 눌러 주세요.`,
           at,
+          once: true,
         }
       return []
     })
   }
   /** 다음에 할 줄 */
   function upcoming() {
+    const { day } = prepare.current()
+    const c = clock()
+    const passed = (r: Rule) =>
+      over(r, day, c) || (c >= timeOf(day, r.at) && buttons.own(r.button)?.done)
     return conf.rules
-      .filter((r) => r.mode !== 'off' && !settled(r))
+      .filter((r) => r.mode !== 'off' && !settled(r) && !passed(r))
       .toSorted((a, b) => a.at.localeCompare(b.at))[0]
   }
   function when() {
@@ -429,6 +469,11 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     module,
     press: buttons.press,
     tick,
+    /** 곧 할 줄이 있어 PC 가 잠들면 안 되는지 */
+    waiting() {
+      const next = today() ? upcoming() : undefined
+      return !!next && timeOf(prepare.current().day, next.at) - clock() < AWAKE_MS
+    },
     prompts,
     answer,
     save,

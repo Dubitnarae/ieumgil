@@ -54,6 +54,8 @@ type Options = {
   subtitle?: () => Promise<boolean | undefined>
   log?: Log
   now?: () => number
+  /** 시험용: 흐른 시간을 재는 시계 */
+  steady?: () => number
   /** 브라우저를 여는 법, 가상 유튜브의 주소 */
   youtube?: Pick<Parameters<typeof createYoutube>[0], 'openUrl' | 'endpoints'>
   /** 방송실 PC 의 경고. 시작 전 점검에 함께 보인다 */
@@ -165,7 +167,14 @@ export function createBroadcast(o: Options) {
     }
     tell()
   })
-  const youtube = createYoutube({ settings, log, now, change: () => tell(), ...o.youtube })
+  const youtube = createYoutube({
+    settings,
+    log,
+    now: o.now,
+    steady: o.steady,
+    change: () => tell(),
+    ...o.youtube,
+  })
   // link 는 OBS 설정이 바뀌면 새것이 되므로 부를 때마다 지금 것을 쓴다
   const streamKey = createStreamKey({
     settings,

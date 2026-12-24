@@ -280,6 +280,8 @@ export async function startApp(
     onAir,
     /** 사람이 봐야 할 물음과 위험의 수 */
     popups: () => server.popups(),
+    /** PC 가 잠들면 안 되는지. 자는 동안에는 시간표가 돌지 않는다 */
+    awake: () => onAir() || (!demo && server.waiting()),
     /** 지금 새 버전을 받으면 안 되는 이유 */
     busy: () =>
       demo ? '연습 모드를 끝낸 뒤에 받아 주세요.' : onAir() ? '방송이 끝난 뒤에 받아 주세요.' : '',

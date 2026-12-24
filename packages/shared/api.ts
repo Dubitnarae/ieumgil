@@ -61,9 +61,10 @@ export type Mode = keyof typeof MODES
  *  이보다 늦게 켜졌으면 자동 실행도 묻기로 바뀐다 */
 export type Rule = { button: ButtonId; at: string; mode: Mode; lateMin: number }
 export type Automation = { rules: Rule[]; steps: Record<ButtonId, Step[]> }
-/** 오늘 어떻게 됐는지. later: 미룸 */
+/** 오늘 어떻게 됐는지. later: 자동 실행을 미룸, again: 물음에서 미루거나 안 되어 다시 묻기로 함 */
 export const RULE_RESULTS = {
   later: '미룸',
+  again: '미룸',
   running: '실행함',
   done: '실행함',
   skipped: '건너뜀',
@@ -86,6 +87,8 @@ export type Prompt = {
   label: string
   at: string
   mode: 'ask' | 'auto'
+  /** 답을 받아 하는 중. 끝나면 물음이 사라지고, 안 되면 이유와 함께 다시 묻는다 */
+  running: boolean
   /** auto: 실행할 때까지 남은 초 */
   left: number
   /** 무엇을 하게 되는지 */

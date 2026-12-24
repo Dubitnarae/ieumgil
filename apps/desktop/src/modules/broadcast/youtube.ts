@@ -124,6 +124,8 @@ type Options = {
   endpoints?: Endpoints
   log?: Log
   now?: () => number
+  /** 흐른 시간을 재는 시계. PC 시계를 맞춰도 튀지 않는 것 */
+  steady?: () => number
   /** 보이는 것이 바뀌었을 때 */
   change?: () => void
   askMs?: number
@@ -133,6 +135,7 @@ export type Youtube = ReturnType<typeof createYoutube>
 
 export function createYoutube(o: Options) {
   const { settings, endpoints = GOOGLE, log = NO_LOG, now = Date.now, change = () => {} } = o
+  const { steady = o.now ?? (() => performance.now()) } = o
   const { askMs = ASK_MS } = o
   const openUrl = o.openUrl ?? (() => Promise.reject(new Error('브라우저 없음')))
   let key = settings.getSecret<Key>(KEY)
@@ -146,7 +149,8 @@ export function createYoutube(o: Options) {
   let problem = ''
   let nextCheck = Infinity
   /** 유튜브 시계 - PC 시계 */
-  let skew = 0
+  /** 유튜브의 시각에서 steady 를 뺀 것. PC 시계에 더하지 않는다. Windows 가 시계를 맞추면 그만큼 틀어진다 */
+  let offset: number | undefined
   let doing = ''
   let closed = false
 
@@ -179,7 +183,7 @@ export function createYoutube(o: Options) {
       base: endpoints.api,
       askMs,
       log: quiet ? NO_LOG : log,
-      date: (at) => void (skew = at - now()),
+      date: (at) => void (offset = at - steady()),
       lost: () => {
         if (c === client) set('expired')
       },
@@ -422,7 +426,9 @@ export function createYoutube(o: Options) {
       return apiOf(client, quiet)
     },
     /** 유튜브 기준 지금 시각. 마지막 답의 시각으로 PC 시계가 틀린 만큼 고친다 */
-    clock: () => now() + skew,
+    clock: () => (offset === undefined ? now() : steady() + offset),
+    /** 유튜브의 시각을 받아 clock 을 믿을 수 있는지 */
+    timed: () => offset !== undefined,
     /** alone 이 하고 있는 일이 있으면 그것을 알리는 글. 없으면 빈 글 */
     busy,
     /** 유튜브나 OBS 에 무언가를 만들고 바꾸는 일은 한 번에 하나만. 두 번 눌러도 방송이나 키가 둘 생기지 않게 */
