@@ -9,6 +9,7 @@ import { Flow } from './Flow.tsx'
 import { Guide } from './Guide.tsx'
 import { Actions, Alerts, Bar, clock, Metrics, Modal } from './parts.tsx'
 import { Band, Popups, useCalm } from './Popups.tsx'
+import { Program } from './Program.tsx'
 import { Journal } from './Report.tsx'
 import { forgetService } from './Services.tsx'
 import { Settings } from './Settings.tsx'
@@ -99,6 +100,7 @@ function ModulePanel({ m }: { m: ModuleView }) {
       <Alerts module={info.id} list={status.alerts} />
       <Metrics list={status.metrics} />
       <Actions module={info.id} list={status.actions} />
+      {info.ui && <Program id={info.id} name={info.name} />}
       {!status.alerts.length && !status.metrics.length && !status.actions.length && (
         <p className="empty">
           {status.headline}. {status.detail}
@@ -273,7 +275,7 @@ export function App() {
               {picked?.info.id === 'broadcast' && <Broadcast m={picked} fill={fill} />}
               {picked?.info.id === 'automation' && <Automation m={picked} modules={modules} />}
               {picked && !['broadcast', 'automation'].includes(picked.info.id) && (
-                <ModulePanel m={picked} />
+                <ModulePanel key={picked.info.id} m={picked} />
               )}
               {tab === SETTINGS && settings && <Settings />}
               {tab === GUIDE && <Guide />}

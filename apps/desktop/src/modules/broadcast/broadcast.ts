@@ -1,7 +1,5 @@
 // 방송 모듈: OBS 와 유튜브를 이음 규격의 상태로 내준다. 하는 일은 저마다 파일이 있고, 여기서는 모으기만 한다.
-import { execFile, spawn } from 'node:child_process'
-import { once } from 'node:events'
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, win32 } from 'node:path'
 import { findRef, type ObsChoices } from '../../../../../packages/shared/api.ts'
 import type {
@@ -14,6 +12,7 @@ import type {
   ModuleStatus,
 } from '../../../../../packages/shared/module.ts'
 import type { Db } from '../../db/db.ts'
+import { isFile, isRunning, launchExe } from '../../launch.ts'
 import { NO_LOG, scrub, type Log } from '../../log.ts'
 import type { Settings } from '../../settings.ts'
 import { holder, toBar, toDb, Watch, type Channel } from './alerts.ts'
@@ -80,34 +79,11 @@ const hms = (ms: number) => {
   return `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`
 }
 
-/** Windows 작업 관리자에 그 이름의 프로그램이 떠 있는지 */
-const isRunning = (image: string) =>
-  new Promise<boolean>((done) =>
-    execFile(
-      'tasklist',
-      ['/FI', `IMAGENAME eq ${image}`, '/FO', 'CSV', '/NH'],
-      { windowsHide: true, timeout: 5000 },
-      (e, out) => done(!e && out.toLowerCase().includes(`"${image.toLowerCase()}"`)),
-    ),
-  )
-
 export type BroadcastModule = ReturnType<typeof createBroadcast>
 
 export function createBroadcast(o: Options) {
   const { db, settings, folder, log = NO_LOG, now = Date.now } = o
-  // 이름이 .exe 로 끝나는 폴더도 있으므로 파일인지까지 본다
-  const exists =
-    o.exists ?? ((file: string) => statSync(file, { throwIfNoEntry: false })?.isFile() === true)
-  const running = o.running ?? isRunning
-  // 설치 폴더를 작업 폴더로 해야 OBS 가 자기 파일(언어, 플러그인)을 찾는다. 이음길이 꺼져도 OBS 는 남게 떼어 낸다.
-  // 실행이 시작될 때까지 기다려, 못 켰는데(권한, 깨진 파일) 켰다고 답하지 않는다
-  const launch =
-    o.launch ??
-    (async (exe: string, cwd: string) => {
-      const child = spawn(exe, [], { cwd, detached: true, stdio: 'ignore' })
-      await once(child, 'spawn')
-      child.unref()
-    })
+  const { exists = isFile, running = isRunning, launch = launchExe } = o
   let launchedAt = -Infinity
   const hold = holder()
   let moment: (what: 'on' | 'off', run: Run) => void = () => {}

@@ -370,6 +370,9 @@ export type SupportState = {
 /** 확인받았는지. 글이면 사람이 보고 누른 확인 글이고, 그사이 달라졌으면 새 글로 다시 묻는다 */
 export type Confirmed = boolean | string
 /** 화면이 부르는 서버 기능 */
+/** 이음길 창 안의 자리(px) */
+export type Box = { x: number; y: number; width: number; height: number }
+
 export type Api = {
   run: (module: string, action: string, params: Params, confirmed: Confirmed) => ActionResult
   /** 예배 버튼을 누른다. 그 버튼에 묶어 둔 동작을 차례로 실행한다. params 는 방송 동작의 값 */
@@ -413,6 +416,9 @@ export type Api = {
   saveObs: (input: ObsInput) => SettingsView
   /** 자막(ProPresenter)의 주소. 방송실 PC 의 관리자만 */
   saveSubtitle: (input: SubtitleSettings) => SettingsView
+  /** 이어진 프로그램의 화면을 이음길 창 안의 그 자리에 연다. box 가 null 이면 닫고, shown 이 false 면 잠시 치운다.
+   *  방송실 PC 의 이음길 창에서만 */
+  showProgram: (module: string, box: Box | null, shown: boolean) => void
   /** OBS 에서 읽은 장면과 입력. 연결 전이면 null */
   obsChoices: () => ObsChoices | null
   /** 모듈의 작은 화면 미리보기. 없으면 null */

@@ -99,4 +99,6 @@ export type Module = {
   close: () => void
   /** 안에 든 모듈만: 작은 화면 미리보기(data URL). 상태판에 넣기엔 커서, 화면이 보고 있을 때만 부른다 */
   preview?: () => string | undefined
+  /** 바깥 프로그램만: 그동안 그 프로그램에서 바꾼 것. 예배 요약에 넣는다 */
+  journal?: (from: number, to: number) => Promise<{ at: number; text: string; ok: boolean }[]>
 }

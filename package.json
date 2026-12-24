@@ -23,6 +23,8 @@
     "fake-obs": "node tools/fake-obs/main.ts",
     "fake-youtube": "node tools/fake-youtube/main.ts",
     "fake-propresenter": "node tools/fake-propresenter/main.ts",
+    "fake-program": "node tools/fake-program/main.ts",
+    "ieum:check": "node tools/ieum-check.ts",
     "fake-telegram": "node tools/fake-telegram/main.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json",

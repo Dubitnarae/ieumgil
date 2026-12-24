@@ -52,6 +52,20 @@ test('문제는 방송 중에 생긴 것만 첫 문장으로 적고, 되풀이�
   )
 })
 
+test('다른 프로그램에서 받은 기록은 프로그램마다 마지막 것 하나를 요약에 넣는다', () => {
+  const from = { kind: 'note', module: 'sorijigi', ok: true, about: 'program' } as const
+  const items = [
+    row('12:20', '소리지기 기록: 옛것', from),
+    row('12:48', '소리지기 기록: 마이크 1번을 바꿈', from),
+    row('12:48', '사람이 바꾼 설정', { kind: 'note', ok: true }),
+  ]
+  expect(summarize(run(), '주일2부예배', items).split('\n').slice(2)).toEqual([
+    '문제: 없음',
+    '소리지기 기록: 마이크 1번을 바꿈',
+    '남은 일: 썸네일 바꾸기, 부제·설명 넣기',
+  ])
+})
+
 test('이어지는 동안 글이 바뀐 문제도 한 번으로 보고, 다른 때에 생긴 것은 따로 적는다', () => {
   const slow = { about: 'frames' }
   const disk = { about: 'disk', module: 'pc' }

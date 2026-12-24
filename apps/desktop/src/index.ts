@@ -1,7 +1,17 @@
 import { release } from 'node:os'
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, powerSaveBlocker, safeStorage, screen, shell } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  powerSaveBlocker,
+  safeStorage,
+  screen,
+  shell,
+  WebContentsView,
+} from 'electron'
 import electronUpdater from 'electron-updater'
+import type { Box } from '../../../packages/shared/api.ts'
 import { startApp } from './app.ts'
 import { openDb } from './db/db.ts'
 import { images, segmentWith } from './images.ts'
@@ -111,6 +121,61 @@ function popupWindow(main: BrowserWindow, home: string, count: () => number) {
   })
 }
 
+/** 이어진 프로그램의 화면을 이음길 창 안에 얹는다. 닫으면 화면을 없애 뒤에서 그려지지 않게 한다 */
+function programView(main: () => BrowserWindow | undefined) {
+  let now: { id: string; ui: string; view: WebContentsView } | undefined
+  function close() {
+    const old = now
+    now = undefined
+    if (!old) return
+    const win = main()
+    if (win && !win.isDestroyed()) win.contentView.removeChildView(old.view)
+    old.view.webContents.close()
+  }
+  function open(win: BrowserWindow, id: string, ui: string) {
+    // 프로그램마다 저장하는 곳을 나눠 서로의 것을 읽지 못하게 한다
+    const view = new WebContentsView({
+      webPreferences: { sandbox: true, spellcheck: false, partition: `persist:program-${id}` },
+    })
+    const { webContents: page } = view
+    const { origin } = new URL(ui)
+    page.session.setPermissionRequestHandler((_w, _p, answer) => answer(false))
+    page.on('will-navigate', (e) => {
+      if (URL.parse(e.url)?.origin !== origin) e.preventDefault()
+    })
+    page.setWindowOpenHandler(({ url }) => {
+      if (url.startsWith('https://') || URL.parse(url)?.origin === origin)
+        void shell.openExternal(url)
+      return { action: 'deny' }
+    })
+    page.on('render-process-gone', () => {
+      if (now?.view === view) close()
+    })
+    win.contentView.addChildView(view)
+    void page.loadURL(ui).catch(() => {})
+    now = { id, ui, view }
+  }
+  function show(id: string, ui: string, box: Box | null, shown: boolean) {
+    const win = main()
+    if (!win || win.isDestroyed()) return
+    if (!ui || !box) {
+      if (now?.id === id) close()
+      return
+    }
+    if (now?.id !== id || now.ui !== ui) {
+      close()
+      open(win, id, ui)
+    }
+    // 화면의 px 는 확대 배율이 들어가기 전 값이다
+    const zoom = win.webContents.getZoomFactor()
+    const at = (n: number) => Math.round(n * zoom)
+    const { x, y, width, height } = box
+    now!.view.setBounds({ x: at(x), y: at(y), width: at(width), height: at(height) })
+    now!.view.setVisible(shown)
+  }
+  return { show, close }
+}
+
 app.setAppUserModelId('com.dubitnarae.ieumgil')
 // 가상 유튜브(npm run fake-youtube)의 주소. 개발 모드에서만 보고, 설치한 앱에서는 무시한다
 const fake = app.isPackaged ? undefined : process.env.IEUMGIL_FAKE_YOUTUBE
@@ -124,6 +189,7 @@ if (!app.requestSingleInstanceLock()) app.quit()
 else {
   let win: BrowserWindow | undefined
   let ieumgil: Awaited<ReturnType<typeof startApp>> | undefined
+  const program = programView(() => win)
   app.on('second-instance', () => {
     if (win?.isMinimized()) win.restore()
     win?.focus()
@@ -177,6 +243,11 @@ else {
                 join(app.isPackaged ? process.resourcesPath : 'vendor', 'cloudflared.exe'),
               ),
           folder: app.getPath('userData'),
+          // 가상으로 시험할 때 진짜 소리지기에 붙지 않게 한다
+          links: fake
+            ? join(app.getPath('userData'), 'links')
+            : join(app.getPath('appData'), 'ieum', 'links'),
+          showProgram: program.show,
           // 가상으로 시험한 사진이 진짜 사진 폴더에 섞이지 않게 한다
           shotFolder: fake ? join(app.getPath('userData'), 'shots') : pictures(),
           images,
@@ -238,7 +309,12 @@ else {
         // 맞춤법 사전을 인터넷에서 받아 오지 않게 한다. 제목 칸에 빨간 줄도 생기지 않는다
         webPreferences: { sandbox: true, spellcheck: false },
       })
+      // 이음길 화면이 새로 열리면 얹어 둔 화면의 자리를 아는 것이 없다
+      win.webContents.on('did-start-navigation', (d) => {
+        if (d.isMainFrame && !d.isSameDocument) program.close()
+      })
       win.webContents.on('render-process-gone', (_e, d) => {
+        program.close()
         log.add('window-gone', { ...d })
         // 화면만 꺼진 것이라 다시 연다. 바로 또 꺼지더라도 쉬지 않고 되풀이하지는 않게 조금 기다린다
         if (d.reason !== 'clean-exit')

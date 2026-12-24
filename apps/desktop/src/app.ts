@@ -9,6 +9,7 @@ import { joinFakes } from '../../../tools/fake-join.ts'
 import { startFakeObs } from '../../../tools/fake-obs/obs.ts'
 import GOOGLE_KEY from '../../../tools/fake-youtube/fake-client.json'
 import { startFakeProPresenter } from '../../../tools/fake-propresenter/propresenter.ts'
+import { startFakeProgram } from '../../../tools/fake-program/program.ts'
 import { startFakeYoutube } from '../../../tools/fake-youtube/youtube.ts'
 import { RULES } from './automation/automation.ts'
 import { openDb, type Db } from './db/db.ts'
@@ -16,6 +17,7 @@ import { NO_LOG, type Log } from './log.ts'
 import { createBroadcast } from './modules/broadcast/broadcast.ts'
 import { kst } from './modules/broadcast/runs.ts'
 import { fakeGoogle } from './modules/broadcast/youtube.ts'
+import { createLinked, SORIJIGI } from './modules/linked.ts'
 import { createPc } from './modules/pc.ts'
 import { fakeSegment, type Images, type Segment } from './modules/broadcast/cutout.ts'
 import { createSubtitle } from './modules/subtitle.ts'
@@ -37,7 +39,10 @@ const OLD_MS = 1440 * MIN
 type BroadcastOptions = Parameters<typeof createBroadcast>[0]
 
 /** 서버를 닫으면 모듈도 닫히므로 서버를 열 때마다 새로 만든다 */
-function makeModules(folder: string, options: Omit<BroadcastOptions, 'pc' | 'folder'>) {
+function makeModules(
+  folder: string,
+  { links, ...options }: Omit<BroadcastOptions, 'pc' | 'folder'> & { links: string },
+) {
   // 사진의 폴더는 처음 저장할 때 생기므로 그 위 폴더를 본다
   const pc = createPc({ folders: [folder, dirname(options.shotFolder)] })
   const subtitle = createSubtitle({ settings: options.settings, log: options.log })
@@ -47,7 +52,9 @@ function makeModules(folder: string, options: Omit<BroadcastOptions, 'pc' | 'fol
     subtitle: subtitle.showing,
     pc: () => pc.status().alerts,
   })
-  return { broadcast, modules: [broadcast, subtitle, ...WAITING.map(createWaiting), pc] }
+  const sound = createLinked({ program: SORIJIGI, folder: links, log: options.log })
+  const modules = [broadcast, subtitle, sound, ...WAITING.map(createWaiting), pc]
+  return { broadcast, modules }
 }
 
 /** 연습하다가 이음길이 갑자기 꺼지면 남는 폴더를 지운다. 지금 다른 이음길이 쓰는 것일 수 있어 하루 지난 것만 */
@@ -88,6 +95,10 @@ async function makeDemo(log: Log, images: Images) {
     sweep()
     const folder = mkdtempSync(join(tmpdir(), DEMO_FOLDER))
     closers.push(() => rmSync(folder, { recursive: true, force: true }))
+    // 연습하다가 진짜 소리지기의 예배 모드를 바꾸지 않게 가짜를 잇는다
+    const links = join(folder, 'links')
+    const sound = await startFakeProgram({ folder: links })
+    closers.push(() => sound.kill())
     // 메모리에만 있고 모두 지어낸 값이라 잠그지 않는다
     const settings = openSettings(db, { seal: (t) => t, open: (t) => t })
     settings.saveObs({ ...OBS_DEFAULT, url: obs.url, password: PASSWORD })
@@ -98,6 +109,7 @@ async function makeDemo(log: Log, images: Images) {
       log,
       images,
       segment: fakeSegment,
+      links,
       shotFolder: join(folder, 'shots'),
       youtube: { endpoints: fakeGoogle(youtube.url), openUrl: (url) => fetch(url) },
       // [OBS 켜기]를 눌러도 이 PC 의 진짜 OBS 를 켜지 않는다
@@ -175,12 +187,15 @@ export async function startApp(
     | 'telegramUrl'
     | 'autoStart'
     | 'phone'
+    | 'showProgram'
   > & {
     db: Db
     settings: Settings
     log?: Log
     /** 저장하는 곳. 썸네일 그림과 저장 공간 확인에 쓴다 */
     folder: string
+    /** 다른 프로그램이 연결 카드를 두는 폴더 */
+    links: string
     /** 설교 사진을 두는 폴더 */
     shotFolder: string
     images: Images
@@ -195,7 +210,7 @@ export async function startApp(
   onFail: (e: unknown) => void = () => {},
 ) {
   const { db, settings, log = NO_LOG, folder, youtube, demoOnly = false, ...more } = options
-  const { shotFolder, images, segment, resetPin, ...rest } = more
+  const { shotFolder, images, segment, links, resetPin, ...rest } = more
   // 연습 모드로 바꿔도 들어온 휴대폰이 PIN 을 다시 넣지 않게 서버 밖에 둔다
   const access = createAccess(db)
   if (resetPin) access.reset()
@@ -217,6 +232,7 @@ export async function startApp(
         shotFolder,
         images,
         segment,
+        links,
         modelFolder,
       }),
     }

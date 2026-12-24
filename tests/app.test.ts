@@ -18,6 +18,7 @@ import { fakeGoogle } from '../apps/desktop/src/modules/broadcast/youtube.ts'
 import { OBS_DEFAULT, openSettings, type Settings } from '../apps/desktop/src/settings.ts'
 import { createUpdater } from '../apps/desktop/src/updater.ts'
 import { startFakeObs, type FakeObs } from '../tools/fake-obs/obs.ts'
+import { startFakeProgram } from '../tools/fake-program/program.ts'
 import { startFakeYoutube, type FakeYoutube } from '../tools/fake-youtube/youtube.ts'
 import { fakePictures, FAKE_SECRET } from './fake-module.ts'
 import { joinServer } from './join.ts'
@@ -55,6 +56,7 @@ async function start(more: Partial<Parameters<typeof startApp>[0]> = {}) {
     {
       ...fakePictures(),
       ...{ db, settings, folder, uiDir, port: 0, version: '0.0.0' },
+      links: join(folder, 'links'),
       youtube: { endpoints: fakeGoogle(yt.url), openUrl: (url) => fetch(url) },
       ...more,
     },
@@ -89,6 +91,8 @@ test('연습 모드에서 처음부터 끝까지 해도 실제 OBS·유튜브·�
   const app = await start(pictures)
   const real = await connect(app.url)
   expect(real.seen.board!.demo).toBe(false)
+  const program = await startFakeProgram({ folder: join(folder, 'links') })
+  closers.push(() => program.kill())
   await vi.waitFor(() => expect(real.broadcast().headline).toBe('송출 안 함'), { timeout: 5000 })
   expect((await real.call('setDemo', true)).value).toContain('켜는 중')
   const demo = await switched(app.url, true)
@@ -105,6 +109,13 @@ test('연습 모드에서 처음부터 끝까지 해도 실제 OBS·유튜브·�
   )
   expect(await demo.press('prepare', { sermon: '가상 설교' })).toMatchObject({ ok: true })
   expect(await demo.press('start')).toMatchObject({ ok: true })
+  // 다른 프로그램도 가짜라, 연습하다가 진짜 소리지기의 예배 모드를 바꾸지 않는다
+  const sound = () => demo.seen.board!.modules.find((m) => m.info.id === 'sorijigi')!
+  await vi.waitFor(() => expect(sound().status.level).toBe('ok'), 5000)
+  expect((await demo.call('run', 'sorijigi', 'service.on', {}, true)).value).toMatchObject({
+    ok: true,
+  })
+  expect(program.calls).toEqual([])
   // 연습에서 송출하는 것은 실제 방송이 아니다
   expect(app.onAir()).toBe(false)
   await vi.waitFor(
@@ -139,7 +150,8 @@ test('연습 모드에서 처음부터 끝까지 해도 실제 OBS·유튜브·�
   expect(db.journal(100)).toEqual([])
   expect(db.runs()).toEqual([])
   expect(settings.obs().url).toBe(obs.url)
-  expect(readdirSync(folder)).toEqual([])
+  // links 는 위에서 둔 가짜 프로그램의 카드
+  expect(readdirSync(folder)).toEqual(['links'])
 }, 40_000)
 
 test('방송이 나가는 중에는 켤 수 없고, 업데이트도 받지 않는다', async () => {

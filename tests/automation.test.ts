@@ -11,6 +11,7 @@ import { fakeGoogle } from '../apps/desktop/src/modules/broadcast/youtube.ts'
 import { startServer } from '../apps/desktop/src/server/server.ts'
 import { OBS_DEFAULT, openSettings, type Settings } from '../apps/desktop/src/settings.ts'
 import type { Automation, ButtonId, Me, Rule } from '../packages/shared/api.ts'
+import type { Module } from '../packages/shared/module.ts'
 import { joinFakes } from '../tools/fake-join.ts'
 import { startFakeObs, type FakeObs } from '../tools/fake-obs/obs.ts'
 import { FAKE_CHAT, FAKE_TOKEN, startFakeTelegram } from '../tools/fake-telegram/telegram.ts'
@@ -42,6 +43,8 @@ let folder: string
 let broadcast: ReturnType<typeof createBroadcast>
 let server: Awaited<ReturnType<typeof startServer>>
 let light: ReturnType<typeof fakeModule>
+/** 다른 프로그램에서 그동안 바꾼 것 */
+const facts = vi.fn<NonNullable<Module['journal']>>()
 let launched: number
 /** OBS 가 켜지다가 묻는 창에서 멈춤 */
 let hangs = false
@@ -69,7 +72,9 @@ beforeEach(async () => {
   settings.saveObs({ ...OBS_DEFAULT, url: obs.url, password: PW, waitingScene, mainScene })
   folder = join(mkdtempSync(join(tmpdir(), 'ieumgil-pictures-')), 'thumbnails')
   logs = mkdtempSync(join(tmpdir(), 'ieumgil-log-'))
+  facts.mockReset().mockResolvedValue([])
   light = fakeModule('light', { actions: [action('on'), action('off', { auto: false })] })
+  light.module.journal = facts
   await open()
   broadcast.youtube.saveKey(KEY)
   await broadcast.youtube.login()
@@ -298,6 +303,7 @@ test('예배 요약은 고른 때만, 방송을 마친 조금 뒤에 텔레그�
   await server.api.press(PC, 'start', {}, true)
   await soon(() => expect(broadcast.prepare.current().state).toBe('live'))
   await soon(() => expect([...yt.broadcasts.values()].at(-1)?.status.lifeCycleStatus).toBe('live'))
+  facts.mockResolvedValue([{ at: 1, text: '마이크 1번을 바꿈', ok: true }])
   await goTo('12:50')
   expect(await server.api.press(PHONE, 'end', {}, true)).toMatchObject({ ok: true })
   await goTo('12:50:05')
@@ -308,6 +314,12 @@ test('예배 요약은 고른 때만, 방송을 마친 조금 뒤에 텔레그�
   await soon(() => expect(sent()).toHaveLength(1))
   // 종료를 누른 사람까지 적힌 뒤에 보낸다
   expect(sent()[0]).toContain('방송 종료 – 김가상')
+  // 다른 프로그램에서 바꾼 것은 방송한 동안만 물어 함께 넣는다
+  expect(sent()[0]).toContain('이름 light 기록: 마이크 1번을 바꿈')
+  expect(facts).toHaveBeenCalledTimes(1)
+  const [from, to] = facts.mock.calls[0]
+  expect(Math.abs(from - at('11:20'))).toBeLessThan(15_000)
+  expect(Math.abs(to - at('12:50'))).toBeLessThan(15_000)
   // 마친 뒤에 올린 썸네일은 저절로 한 일이 된다
   await server.api.setThumbnail(PC, JPG)
   await server.api.run(PC, 'broadcast', 'thumbnail', {}, true)

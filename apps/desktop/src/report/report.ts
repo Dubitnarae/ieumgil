@@ -4,6 +4,7 @@ import {
   BUTTONS,
   TODOS,
   type JournalItem,
+  type NewJournal,
   type ReportView,
   type RunItem,
   type TodoId,
@@ -23,6 +24,8 @@ const KEEP_MS = 365 * 86_400_000
 /** 마친 뒤 이만큼 있다가 보낸다. 누가 끝냈는지와 풀린 문제가 그 뒤에 적힌다 */
 const SEND_MS = 15_000
 const TELEGRAM = 'report.telegram'
+/** 다른 프로그램에서 받은 기록이라는 표시 */
+const FROM_PROGRAM = 'program'
 
 const hm = (t: number) => kst(t).slice(11, 16)
 const secret = (run: Run) => run.seen?.privacy === 'private'
@@ -83,6 +86,10 @@ export function summarize(run: Run, service: string, items: JournalItem[]) {
     ...who(BUTTONS.end, pressed(BUTTONS.end).at(-1)),
   ]
   const bad = problems(run, items)
+  // 방송을 다시 이어 두 번 마쳤으면 나중 것이 처음부터의 기록이다
+  const others = new Map(
+    items.filter((i) => i.about === FROM_PROGRAM).map((i) => [i.module, i.text] as const),
+  )
   const left = TODO_IDS.filter((id) => !run.did.includes(id)).map((id) => TODOS[id])
   const day = `${short(run.day)}(${DAYS[new Date(`${run.day}T00:00Z`).getUTCDay()]})`
   return [
@@ -92,6 +99,7 @@ export function summarize(run: Run, service: string, items: JournalItem[]) {
     ...(bad.length ? bad : ['문제: 없음']),
     // OBS 에서 직접 시작하고 끝냈으면 누가 했는지 모른다
     ...(buttons.length ? [`버튼: ${buttons.join(', ')}`] : []),
+    ...others.values(),
     `남은 일: ${left.join(', ') || '없음'}`,
   ].join('\n')
 }
@@ -102,9 +110,12 @@ type Options = {
   /** 흐른 시간만 재는 시계 */
   steady: () => number
   send: (text: string) => unknown
+  /** 그동안 다른 프로그램에서 바꾼 것 */
+  gather: (from: number, to: number) => Promise<{ module: string; text: string }[]>
+  journal: (item: NewJournal) => void
 }
 
-export function createReport({ db, broadcast, steady, send }: Options) {
+export function createReport({ db, broadcast, steady, send, gather, journal }: Options) {
   const { prepare, youtube, air } = broadcast
   let cleaned = false
   // shortcut: 기억만 한다. 마치고 15초 안에 이음길을 끄면 보내지 않는다. 그래서 놓치는 일이 잦으면 DB 에 적는다
@@ -121,6 +132,17 @@ export function createReport({ db, broadcast, steady, send }: Options) {
     summarize(run, prepare.service().name, db.journal(-1, run.key).toReversed())
   const view = (run: Run): ReportView => ({ text: textOf(run), did: run.did })
   const sends = () => db.getSetting(TELEGRAM) === '1'
+
+  /** 다른 프로그램은 나중에 꺼질 수 있어, 마친 직후에 한 번 받아 기록에 남긴다 */
+  async function finish(run: Run) {
+    const { key: service, startedAt, endedAt } = run
+    for (const { module, text } of await gather(startedAt, endedAt))
+      journal({
+        ...{ service, kind: 'note', module, who: '이음길', how: '', text, ok: true },
+        about: FROM_PROGRAM,
+      })
+    if (sends()) send(textOf(run))
+  }
 
   return {
     sends,
@@ -149,7 +171,8 @@ export function createReport({ db, broadcast, steady, send }: Options) {
       if (due && steady() >= due.at) {
         const run = find(due.key)
         due = undefined
-        if (run && sends()) send(textOf(run))
+        // 받는 사이에 이음길을 끄면 DB 가 닫혀 적지 못한다
+        if (run) void finish(run).catch(() => {})
       }
       // PC 시계가 앞서 있으면 남길 기록까지 지우므로 유튜브의 시각을 안 뒤에, 켤 때마다 한 번 한다
       if (cleaned || !youtube.timed() || air.onAir()) return

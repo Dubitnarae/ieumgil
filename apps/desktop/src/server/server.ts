@@ -11,6 +11,7 @@ import {
   type AccessView,
   type Api,
   type Board,
+  type Box,
   type ClientMessage,
   type Me,
   type NewJournal,
@@ -142,6 +143,8 @@ export type Options = {
   telegramUrl?: string
   /** PC 를 켤 때 함께 켜기. 설치한 앱에만 있다 */
   autoStart?: { get: () => boolean; set: (on: boolean) => void }
+  /** 이어진 프로그램의 화면을 이음길 창 안에 연다. ui 가 빈 글이면 닫는다 */
+  showProgram?: (id: string, ui: string, box: Box | null, shown: boolean) => void
   /** 시험용: 기록, 경고, 텔레그램이 보는 시계 */
   now?: () => number
 }
@@ -307,9 +310,22 @@ export async function startServer(o: Options) {
       tell: (t) => tell(`🟡 ${t}`),
     })
   if (automation) hub.add(automation.module)
+  /** 회차의 시각은 유튜브의 것이고 다른 프로그램은 PC 시계로 적으므로 맞춰 묻는다. 답이 없는 프로그램은 뺀다 */
+  async function gather(from: number, to: number) {
+    const off = now() - o.broadcast!.youtube.clock()
+    const all = o.modules.map(async ({ info, journal: ask }) => {
+      const list = (await ask?.(from + off, to + off).catch(() => [])) ?? []
+      const program = info.name.split(' · ').at(-1)
+      return list.map((f) => ({ module: info.id, text: `${program} 기록: ${f.text}` }))
+    })
+    return (await Promise.all(all)).flat()
+  }
   const report =
     o.broadcast &&
-    createReport({ db, broadcast: o.broadcast, steady, send: (t) => telegram.send(t) })
+    createReport({
+      ...{ db, broadcast: o.broadcast, steady, gather, journal },
+      send: (t) => telegram.send(t),
+    })
   o.broadcast?.onMoment((what, run) => {
     if (what === 'off') report?.ended(run)
     const made = o.broadcast!.prepare.today().broadcast
@@ -547,6 +563,15 @@ export async function startServer(o: Options) {
       const names = settings.saveSubtitle(input)
       if (names.length) noteSetting(me, `자막 ${names.join(', ')}을(를) 바꿨습니다`)
       return settings.view()
+    },
+    showProgram(me, id, raw, shown) {
+      if (!me.local) throw new Error('방송실 PC의 이음길 창에서만 열 수 있습니다.')
+      const { x, y, width, height } = (raw ?? {}) as Partial<Box>
+      const sides = [x, y, width, height].map((n) => Math.round(Number(n)))
+      const right = !!raw && sides.every((n) => n >= 0 && n < 20_000)
+      const box = right ? { x: sides[0], y: sides[1], width: sides[2], height: sides[3] } : null
+      const ui = o.modules.find((m) => m.info.id === String(id))?.info.ui ?? ''
+      o.showProgram?.(String(id), ui, box, shown === true)
     },
     obsChoices: () => o.broadcast?.choices() ?? null,
     preview: (me, id) =>
@@ -836,6 +861,7 @@ export async function startServer(o: Options) {
       clearInterval(ticking)
       deaf?.()
       support.stop('이음길을 끄거나 연습 모드를 바꿈', true)
+      for (const m of o.modules) o.showProgram?.(m.info.id, '', null, false)
       door.close()
       hub.close()
       for (const ws of wss.clients) ws.terminate()

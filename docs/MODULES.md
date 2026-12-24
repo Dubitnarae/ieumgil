@@ -137,22 +137,24 @@ type ModuleStatus = {
 
 ### 소리지기 (음향)
 
+창구는 소리지기 v0.11.0부터 있습니다(`apps/desktop/src/server/ieum.ts`).
+
 지금도 이 PC 전용 문(8932)에 WebSocket으로 붙을 수 있지만, 그 문은 관리자 권한 전체라서 쓰지 않습니다. 필요한 것만 내주는 창구를 따로 만듭니다.
 
 | 내주는 것 | 소리지기의 어디에서 |
 | --- | --- |
 | `level` | 믹서 `status.phase`: `ready` → ok, `syncing` → warn, `offline` → 예배 모드면 bad, 아니면 warn. 하울링·방송 무음 경고가 있으면 warn 이상 |
-| `headline` / `detail` | 예배 모드 켜짐·꺼짐, 보기만 / 믹서 연결, 마지막 씬 |
+| `headline` / `detail` | 예배 모드 켜짐·꺼짐, 보기만 / 믹서 연결 |
 | `metrics` | 메인 레벨, 송출 버스 레벨(`analysis.summary`) |
 | `alerts` | 지금 화면에 뜨는 `alerts` 그대로(하울링, 찌그러짐, 방송) |
 
 | 동작 | 하는 일 | `auto` |
 | --- | --- | --- |
 | `service.on` | `service.set(true)` | 예. 소리지기 시간표도 하는 일 |
-| `service.off` | `service.set(false)` | 예 |
+| `service.off` | `service.set(false)`. 사람이 누를 때는 관리자만 | 예 |
 | `precheck` | `checkNow()`. 걸린 것이 있으면 글로 답함 | 예(읽기만) |
 
-- `journal`: `facts(from, to)`가 만드는 변경 요약
+- `journal`: `facts(from, to)`가 만드는 변경 요약. 바꾼 것이 없으면 빈 목록이고, 사람 이름은 넣지 않음
 - **내주지 않는 것**: 페이더·게인·EQ·뮤트, 되돌리기, 프리셋, 메인, 팬텀 전원, AI 제안 적용. 믹서 값을 바꾸는 일은 소리지기 화면에서 사람이 합니다.
 - 함께 고칠 것: `server.ts`의 접속 출처 확인(`verifyClient`)과 화면 파일 내주기(`files`)를 이음길 `server.ts`와 같게 맞춥니다(출처가 있는 접속만 받고, 내줄 파일이 화면 폴더 안인지 확인). 휴대폰용 문과 원격 지원 링크도 같은 함수를 씁니다. 소리지기에서 먼저 고쳤으면 건너뜁니다.
 
@@ -193,8 +195,8 @@ type ModuleStatus = {
 - ProPresenter는 이음길 안의 모듈입니다(`apps/desktop/src/modules/subtitle.ts`). 설정 → Network에서 켜고 포트를 넣습니다. 7.9부터 공식 API가 있습니다. 쓰는 요청은 읽기 세 가지입니다: `/version`, `/v1/status/layers`, `/v1/status/slide`.
 - Lumantek VS5는 제조사 소개에 웹 설정 화면이 있다고 나옵니다. 밖에서 조종하는 공개 규격은 찾지 못했습니다. 주소를 넣으면 이음길 탭에서 그 화면을 여는 데까지만 합니다.
 
-## 7. 확인 방법 (Phase 9에서 만듦)
+## 7. 확인 방법
 
-- `tools/fake-program`: 이 규격을 따르는 가짜 프로그램. 끊김, 느린 답, 규격 어김을 흉내 냄
-- `npm run ieum:check -- sorijigi`: 켜져 있는 프로그램의 카드를 읽어 규격대로 답하는지 검사. 상태를 읽기만 하고 동작은 실행하지 않음
+- `tools/fake-program`(`npm run fake-program`): 이 규격을 따르는 가짜 프로그램. 끊김, 느린 답, 규격 어김을 흉내 냄
+- `npm run ieum:check -- sorijigi`: 켜져 있는 프로그램의 카드를 읽어 규격대로 답하는지 검사. 상태와 기록을 읽기만 하고 동작은 실행하지 않음(있을 수 없는 이름의 동작만 보내 거절하는지 봄)
 - 각 프로그램 저장소에도 창구 테스트를 둠: 토큰 없음 401, `Origin` 있으면 거절, 모르는 동작, `auto` 거절
