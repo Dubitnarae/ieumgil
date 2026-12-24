@@ -4,18 +4,34 @@ import { once } from 'node:events'
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { join } from 'node:path'
-import type { ActionInfo, ActionResult, By, ModuleStatus } from '../../packages/shared/module.ts'
+import type {
+  ActionInfo,
+  ActionResult,
+  By,
+  ModuleStatus,
+  Params,
+} from '../../packages/shared/module.ts'
 
-type Options = { folder: string; id?: string; name?: string; exe?: string; ui?: string }
+const SCENES = [
+  { value: 'U-01', label: '예배 전' },
+  { value: 'U-02', label: '찬양' },
+  { value: 'U-03', label: '말씀' },
+]
+
+type Id = 'sorijigi' | 'bitgil'
+type Options = { folder: string; id?: Id; exe?: string; ui?: string }
 export type FakeProgram = Awaited<ReturnType<typeof startFakeProgram>>
 
 export async function startFakeProgram(o: Options) {
-  const { folder, id = 'sorijigi', name = '소리지기', exe = '', ui } = o
+  const { folder, id = 'sorijigi', exe = '', ui } = o
+  const name = id === 'bitgil' ? '빛길' : '소리지기'
   let http: Server | undefined
   let token = ''
   const fake = {
-    /** 예배 모드 */
+    /** 소리지기의 예배 모드, 빛길의 블랙아웃 */
     on: false,
+    /** 빛길에서 나가는 씬 */
+    scene: SCENES[0]!,
     /** 이만큼 늦게 답한다 */
     slowMs: 0,
     /** 있으면 상태 대신 이 글을 그대로 준다 */
@@ -36,7 +52,31 @@ export async function startFakeProgram(o: Options) {
     /** 갑자기 꺼진다. 카드는 옛 주소로 남는다 */
     kill: stop,
   }
-  const status = (): ModuleStatus => ({
+  const light = (): ModuleStatus => ({
+    level: fake.on ? 'warn' : 'ok',
+    headline: fake.on ? '블랙아웃' : `「${fake.scene.label}」`,
+    detail: '출력 중 · 전체 밝기 100%',
+    metrics: [{ id: 'master', label: '전체 밝기', value: '100%', bar: 1 }],
+    alerts: [],
+    actions: [
+      {
+        ...{ id: 'scene', label: '씬 바꾸기', auto: false },
+        confirm: '고른 씬으로 실제 조명이 바로 바뀝니다. 진행할까요?',
+        params: [{ id: 'scene', label: '씬', type: 'choice', options: SCENES }],
+      },
+      { id: 'default', label: '기본 조명', auto: false },
+      { id: 'blackout.on', label: '블랙아웃', auto: false, done: fake.on, confirm: '모두 끌까요?' },
+      {
+        id: 'blackout.off',
+        label: '블랙아웃 풀기',
+        auto: false,
+        done: !fake.on,
+        confirm: '켤까요?',
+      },
+    ],
+    ...fake.more,
+  })
+  const sound = (): ModuleStatus => ({
     level: 'ok',
     headline: fake.on ? '예배 모드' : '예배 모드 꺼짐',
     detail: '믹서 연결됨',
@@ -49,11 +89,19 @@ export async function startFakeProgram(o: Options) {
     ] satisfies ActionInfo[],
     ...fake.more,
   })
-  function run(action: string, by: By): ActionResult {
+  const status = () => (id === 'bitgil' ? light() : sound())
+  function run(action: string, params: Params, by: By): ActionResult {
     const found = status().actions.find((a) => a.id === action)
     if (!found || (by.how === 'auto' && !found.auto))
       return { ok: false, need: 'no', text: '할 수 없는 동작입니다.' }
     if (action === 'precheck') return { ok: true, text: '걸린 것이 없습니다.' }
+    if (id === 'bitgil') {
+      const scene = SCENES.find((s) => s.value === params.scene)
+      if (action === 'scene' && !scene) return { ok: false, need: 'no', text: '없는 씬입니다.' }
+      fake.on = action === 'blackout.on' || (action === 'scene' && fake.on)
+      if (!action.startsWith('blackout')) fake.scene = scene ?? SCENES[0]!
+      return { ok: true, text: `「${fake.scene.label}」 씬${fake.on ? ', 블랙아웃' : ''}입니다.` }
+    }
     fake.on = action === 'service.on'
     return { ok: true, text: `예배 모드를 ${fake.on ? '켰습니다' : '껐습니다'}.` }
   }
@@ -88,7 +136,7 @@ export async function startFakeProgram(o: Options) {
       if (Buffer.concat(parts).length > 64 * 1024) return reply(413, {})
       const { action, params, by } = JSON.parse(Buffer.concat(parts).toString('utf8'))
       fake.calls.push({ action, params, by })
-      reply(200, run(action, by))
+      reply(200, run(action, params, by))
     })
     http = server
     server.listen(0, '127.0.0.1')

@@ -124,15 +124,17 @@ export function mask<T>(value: T, names?: string[]): T {
     }
     return text
   }
-  const walk = (v: unknown, key = ''): unknown => {
+  const walk = (v: unknown, key = '', inOptions = false): unknown => {
     if (typeof v === 'string') {
       if (names && key === 'sermon') return v && HIDDEN
+      // 고를 수 있는 것의 글(빛길 씬 이름)에는 사람 이름이 있을 수 있다
+      if (names && inOptions && key === 'label') return HIDDEN
       if (names && key === 'who') return PROGRAMS.has(v) ? v : '교회'
       return CODES.has(key) ? v : clean(v)
     }
-    if (Array.isArray(v)) return v.map((x) => walk(x, key))
+    if (Array.isArray(v)) return v.map((x) => walk(x, key, key === 'options'))
     if (!v || typeof v !== 'object') return v
-    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, k)]))
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, k, inOptions)]))
   }
   return walk(value) as T
 }

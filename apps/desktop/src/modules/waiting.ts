@@ -2,7 +2,6 @@
 import type { Module } from '../../../../packages/shared/module.ts'
 
 export const WAITING = [
-  { id: 'bitgil', name: '조명 · 빛길', detail: '나중 버전에서 연결합니다' },
   { id: 'sorigil', name: '점검 · 소리길', detail: '나중 버전에서 연결합니다' },
 ]
 

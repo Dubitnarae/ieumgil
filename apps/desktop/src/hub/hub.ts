@@ -37,7 +37,10 @@ export class Hub {
   }
 
   views = (): ModuleView[] =>
-    [...this.#modules.values()].map((m) => ({ info: m.info, status: m.status() }))
+    [...this.#modules.values()].map(({ info, status }) => ({
+      info: { id: info.id, name: info.name, version: info.version, ui: !!info.ui },
+      status: status(),
+    }))
 
   action = (module: string, action: string) =>
     this.#modules

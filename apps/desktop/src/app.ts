@@ -17,7 +17,7 @@ import { NO_LOG, type Log } from './log.ts'
 import { createBroadcast } from './modules/broadcast/broadcast.ts'
 import { kst } from './modules/broadcast/runs.ts'
 import { fakeGoogle } from './modules/broadcast/youtube.ts'
-import { createLinked, SORIJIGI } from './modules/linked.ts'
+import { BITGIL, createLinked, SORIJIGI } from './modules/linked.ts'
 import { createPc } from './modules/pc.ts'
 import { fakeSegment, type Images, type Segment } from './modules/broadcast/cutout.ts'
 import { createSubtitle } from './modules/subtitle.ts'
@@ -52,8 +52,10 @@ function makeModules(
     subtitle: subtitle.showing,
     pc: () => pc.status().alerts,
   })
-  const sound = createLinked({ program: SORIJIGI, folder: links, log: options.log })
-  const modules = [broadcast, subtitle, sound, ...WAITING.map(createWaiting), pc]
+  const linked = [SORIJIGI, BITGIL].map((program) =>
+    createLinked({ program, folder: links, log: options.log }),
+  )
+  const modules = [broadcast, subtitle, ...linked, ...WAITING.map(createWaiting), pc]
   return { broadcast, modules }
 }
 
@@ -95,10 +97,12 @@ async function makeDemo(log: Log, images: Images) {
     sweep()
     const folder = mkdtempSync(join(tmpdir(), DEMO_FOLDER))
     closers.push(() => rmSync(folder, { recursive: true, force: true }))
-    // 연습하다가 진짜 소리지기의 예배 모드를 바꾸지 않게 가짜를 잇는다
+    // 연습하다가 진짜 소리지기의 예배 모드나 빛길의 조명을 바꾸지 않게 가짜를 잇는다
     const links = join(folder, 'links')
-    const sound = await startFakeProgram({ folder: links })
-    closers.push(() => sound.kill())
+    for (const id of ['sorijigi', 'bitgil'] as const) {
+      const fake = await startFakeProgram({ folder: links, id })
+      closers.push(() => fake.kill())
+    }
     // 메모리에만 있고 모두 지어낸 값이라 잠그지 않는다
     const settings = openSettings(db, { seal: (t) => t, open: (t) => t })
     settings.saveObs({ ...OBS_DEFAULT, url: obs.url, password: PASSWORD })

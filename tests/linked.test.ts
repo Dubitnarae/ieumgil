@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { openDb, type Db } from '../apps/desktop/src/db/db.ts'
-import { createLinked, readStatus, SORIJIGI } from '../apps/desktop/src/modules/linked.ts'
+import { Hub } from '../apps/desktop/src/hub/hub.ts'
+import { BITGIL, createLinked, readStatus, SORIJIGI } from '../apps/desktop/src/modules/linked.ts'
 import { startServer } from '../apps/desktop/src/server/server.ts'
 import { openSettings } from '../apps/desktop/src/settings.ts'
 import type { Me } from '../packages/shared/api.ts'
@@ -172,6 +173,42 @@ test('[켜기]는 그 프로그램의 실행 파일만 켜고, 켜는 중이거�
   await soon(() => expect(ids(m)).toEqual([]))
   expect(await m.run('ieum.launch', {}, BY)).toMatchObject({ ok: false })
   expect(launch).toHaveBeenCalledTimes(1)
+})
+
+test('빛길은 고른 씬까지 전하고, 한 번 더 묻고, 사람 없이는 바꾸지 않는다', async () => {
+  const lamp = await startFakeProgram({ folder, id: 'bitgil', exe: 'C:\\가상\\빛길.exe', ui: UI })
+  closers.push(() => lamp.kill())
+  const m = link({ program: BITGIL })
+  const hub = new Hub({ journal: () => {}, onChange: () => {} })
+  hub.add(m)
+  await headline(m, '「예배 전」')
+  expect(m.status().actions.find((a) => a.id === 'scene')!.params![0]!.options).toHaveLength(3)
+  const go = { scene: 'U-03' }
+  expect(await hub.run('bitgil', 'scene', go, BY)).toMatchObject({ need: 'confirm' })
+  expect(await hub.run('bitgil', 'scene', {}, BY, true)).toMatchObject({ ok: false })
+  const auto: By = { ...BY, how: 'auto' }
+  expect(await hub.run('bitgil', 'scene', go, auto)).toMatchObject({ ok: false })
+  expect(lamp.calls).toEqual([])
+  expect(await hub.run('bitgil', 'scene', go, BY, true)).toMatchObject({ ok: true })
+  expect(lamp.calls).toEqual([{ action: 'scene', params: go, by: BY }])
+  await headline(m, '「말씀」')
+  // 소리지기를, 빛길을
+  await lamp.close()
+  await headline(m, '꺼짐')
+  expect(m.status().detail).toBe('빛길을 켜면 저절로 이어집니다')
+  expect(link().status().detail).toContain('소리지기')
+  expect(await m.run('scene', go, BY)).toMatchObject({ text: '빛길이 꺼져 있습니다.' })
+})
+
+test('화면 주소에는 접속 코드가 있을 수 있어, 상태판에는 화면이 있는지만 나간다', async () => {
+  fake = await startFakeProgram({ folder, exe: EXE, ui: `${UI}app/?code=secret-code` })
+  const m = link()
+  await headline(m, '예배 모드 꺼짐')
+  expect(m.info.ui).toContain('secret-code')
+  const hub = new Hub({ journal: () => {}, onChange: () => {} })
+  hub.add(m)
+  expect(hub.views()[0]!.info.ui).toBe(true)
+  expect(JSON.stringify(hub.views())).not.toContain('secret-code')
 })
 
 test('모르는 칸은 버리고 글은 자르고 막대는 0과 1 사이로 둔다', () => {

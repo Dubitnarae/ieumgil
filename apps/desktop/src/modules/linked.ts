@@ -40,6 +40,10 @@ export const SORIJIGI: Program = {
   ...{ id: 'sorijigi', name: '음향 · 소리지기', program: '소리지기' },
   ...{ exe: '소리지기.exe', since: '0.11.0' },
 }
+export const BITGIL: Program = {
+  ...{ id: 'bitgil', name: '조명 · 빛길', program: '빛길' },
+  ...{ exe: '빛길.exe', since: '0.1.71' },
+}
 
 export type Card = { version: string; url: string; token: string; ui: string; exe: string }
 
@@ -213,6 +217,9 @@ type Options = {
 export function createLinked(o: Options): Module {
   const { program: p, folder, log = NO_LOG, everyMs = EVERY_MS, askMs = ASK_MS } = o
   const { exists = isFile, running = isRunning, launch = launchExe } = o
+  /** 이름에 조사를 붙인다: 소리지기를, 빛길을 */
+  const nameWith = (pair: '이가' | '을를' | '은는' | '과와') =>
+    p.program + pair[(p.program.charCodeAt(p.program.length - 1) - 0xac00) % 28 ? 0 : 1]
   let card: Card | undefined
   /** 마지막으로 받은 상태. 이어져 있을 때만 있다 */
   let seen: ModuleStatus | undefined
@@ -283,10 +290,15 @@ export function createLinked(o: Options): Module {
         ...none,
         level: 'warn',
         headline: '규격이 맞지 않음',
-        detail: `${p.program}와 이음길을 새 버전으로 맞춰 주세요`,
+        detail: `${nameWith('과와')} 이음길을 새 버전으로 맞춰 주세요`,
       }
     return card
-      ? { ...none, level: 'off', headline: '꺼짐', detail: `${p.program}를 켜면 저절로 이어집니다` }
+      ? {
+          ...none,
+          level: 'off',
+          headline: '꺼짐',
+          detail: `${nameWith('을를')} 켜면 저절로 이어집니다`,
+        }
       : {
           ...none,
           level: 'off',
@@ -297,25 +309,31 @@ export function createLinked(o: Options): Module {
 
   const no = (said: string): ActionResult => ({ ok: false, need: 'no', text: said })
   async function start(): Promise<ActionResult> {
-    if (seen) return { ok: true, already: true, text: `${p.program}가 이미 켜져 있습니다.` }
+    if (seen) return { ok: true, already: true, text: `${nameWith('이가')} 이미 켜져 있습니다.` }
     if (performance.now() - launchedAt < LAUNCH_WAIT_MS)
-      return { ok: true, already: true, text: `${p.program}를 켜는 중입니다. 잠시 기다려 주세요.` }
+      return {
+        ok: true,
+        already: true,
+        text: `${nameWith('을를')} 켜는 중입니다. 잠시 기다려 주세요.`,
+      }
     const file = exe()
-    if (!file || !exists(file)) return no(`${p.program}를 찾지 못했습니다. 직접 켜 주세요.`)
+    if (!file || !exists(file)) return no(`${nameWith('을를')} 찾지 못했습니다. 직접 켜 주세요.`)
     if (await running(p.exe))
-      return no(`${p.program}는 켜져 있는데 이어지지 않습니다. ${p.program}를 껐다 켜 주세요.`)
+      return no(
+        `${nameWith('은는')} 켜져 있는데 이어지지 않습니다. ${nameWith('을를')} 껐다 켜 주세요.`,
+      )
     try {
       await launch(file, win32.dirname(file))
     } catch (e) {
       log.add('linked-launch-fail', { program: p.id, error: scrub((e as Error).message) })
-      return no(`${p.program}를 켜지 못했습니다. 직접 켜 주세요.`)
+      return no(`${nameWith('을를')} 켜지 못했습니다. 직접 켜 주세요.`)
     }
     launchedAt = performance.now()
-    return { ok: true, text: `${p.program}를 켰습니다. 곧 이어집니다.` }
+    return { ok: true, text: `${nameWith('을를')} 켰습니다. 곧 이어집니다.` }
   }
   async function run(action: string, params: Params, by: By): Promise<ActionResult> {
     if (action === LAUNCH) return start()
-    if (!card?.url) return no(`${p.program}가 꺼져 있습니다.`)
+    if (!card?.url) return no(`${nameWith('이가')} 꺼져 있습니다.`)
     try {
       return readResult(await askProgram(card, 'run', RUN_MS, { action, params, by }))
     } catch (e) {

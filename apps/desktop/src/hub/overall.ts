@@ -1,5 +1,6 @@
 // 맨 위 큰 판정. 가장 나쁜 모듈을 따라가고, 연결하지 않은 모듈(off)은 세지 않는다.
-import type { ModuleView, Overall } from '../../../../packages/shared/api.ts'
+import type { Overall } from '../../../../packages/shared/api.ts'
+import type { ModuleStatus } from '../../../../packages/shared/module.ts'
 
 const TITLES: Record<Overall['level'], string> = {
   ok: '모두 정상입니다',
@@ -7,7 +8,7 @@ const TITLES: Record<Overall['level'], string> = {
   bad: '바로 확인이 필요합니다',
 }
 
-export function overall(modules: ModuleView[]): Overall {
+export function overall(modules: { info: { name: string }; status: ModuleStatus }[]): Overall {
   const at = (level: 'bad' | 'warn') => modules.filter((m) => m.status.level === level)
   const level = at('bad').length ? 'bad' : at('warn').length ? 'warn' : 'ok'
   if (level === 'ok') {

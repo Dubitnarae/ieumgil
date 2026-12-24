@@ -5,19 +5,26 @@ import { createInterface } from 'node:readline'
 import { startFakeProgram } from './program.ts'
 
 const folder = process.argv[2] ?? join(process.env.APPDATA ?? '.', '이음길-fake', 'links')
-const fake = await startFakeProgram({ folder })
-console.log(`가짜 소리지기 준비: ${folder}`)
-console.log('명령: slow(느리게) · broken(규격 어김) · kill(갑자기 꺼짐) · start · quit')
+const fakes = {
+  sorijigi: await startFakeProgram({ folder }),
+  bitgil: await startFakeProgram({ folder, id: 'bitgil' }),
+}
+console.log(`가짜 소리지기와 빛길 준비: ${folder}`)
+console.log(
+  '명령: sorijigi 또는 bitgil 뒤에 slow(느리게) · broken(규격 어김) · kill(갑자기 꺼짐) · start, 끝내기는 quit',
+)
 const lines = createInterface({ input: process.stdin })
 lines.on('line', async (raw) => {
-  const cmd = raw.trim()
+  const [id, cmd] = raw.trim().split(/\s+/)
+  if (id === 'quit') {
+    for (const fake of Object.values(fakes)) await fake.close()
+    return lines.close()
+  }
+  if (id !== 'sorijigi' && id !== 'bitgil') return id && console.log('모르는 명령입니다.')
+  const fake = fakes[id]
   if (cmd === 'slow') fake.slowMs = fake.slowMs ? 0 : 5000
   else if (cmd === 'broken') fake.broken = fake.broken ? undefined : '{"level":"?"}'
   else if (cmd === 'kill') await fake.kill()
   else if (cmd === 'start') await fake.start()
-  else if (cmd === 'quit') {
-    await fake.close()
-    return lines.close()
-  } else if (cmd) return console.log('모르는 명령입니다.')
-  console.log(`예배 모드 ${fake.on ? '켜짐' : '꺼짐'}`)
+  else console.log('모르는 명령입니다.')
 })

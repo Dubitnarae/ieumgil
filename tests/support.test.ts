@@ -413,6 +413,13 @@ test('이름 가리기는 숫자와 프로그램 낱말을 건드리지 않는�
     text: '○○ 12 ○○ 끝',
   })
   expect(mask({ who: '방송실 PC' }, []).who).toBe('방송실 PC')
+  // 빛길 씬 이름처럼 고를 수 있는 것의 글은 가리고, 제안할 때 쓰는 값은 둔다
+  const params = [{ id: 'scene', label: '씬', options: [{ value: 'U-01', label: '홍길동 특송' }] }]
+  expect(mask({ params }, []).params[0]).toEqual({
+    ...{ id: 'scene', label: '씬' },
+    options: [{ value: 'U-01', label: '○○' }],
+  })
+  expect(mask({ params })).toEqual({ params })
   expect(mask({ who: '홍길동', text: '전용 키(끝 ab-1)' })).toEqual({
     who: '홍길동',
     text: '전용 키',

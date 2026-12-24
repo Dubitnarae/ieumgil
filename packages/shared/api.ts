@@ -23,7 +23,11 @@ export type Me = {
 }
 export const SUPPORT_NAME = '원격 지원'
 
-export type ModuleView = { info: ModuleInfo; status: ModuleStatus }
+/** ui 는 화면이 있는지만 알린다. 주소에 그 프로그램의 접속 코드가 들어 있을 수 있어 화면, 휴대폰, 원격 지원으로 보내지 않는다 */
+export type ModuleView = {
+  info: Omit<ModuleInfo, 'ui'> & { ui: boolean }
+  status: ModuleStatus
+}
 
 /** 맨 위 큰 판정 */
 export type Overall = { level: Exclude<Level, 'off'>; title: string; reason: string }

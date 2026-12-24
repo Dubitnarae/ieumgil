@@ -93,6 +93,8 @@ test('연습 모드에서 처음부터 끝까지 해도 실제 OBS·유튜브·�
   expect(real.seen.board!.demo).toBe(false)
   const program = await startFakeProgram({ folder: join(folder, 'links') })
   closers.push(() => program.kill())
+  const light = await startFakeProgram({ folder: join(folder, 'links'), id: 'bitgil' })
+  closers.push(() => light.kill())
   await vi.waitFor(() => expect(real.broadcast().headline).toBe('송출 안 함'), { timeout: 5000 })
   expect((await real.call('setDemo', true)).value).toContain('켜는 중')
   const demo = await switched(app.url, true)
@@ -109,13 +111,19 @@ test('연습 모드에서 처음부터 끝까지 해도 실제 OBS·유튜브·�
   )
   expect(await demo.press('prepare', { sermon: '가상 설교' })).toMatchObject({ ok: true })
   expect(await demo.press('start')).toMatchObject({ ok: true })
-  // 다른 프로그램도 가짜라, 연습하다가 진짜 소리지기의 예배 모드를 바꾸지 않는다
-  const sound = () => demo.seen.board!.modules.find((m) => m.info.id === 'sorijigi')!
-  await vi.waitFor(() => expect(sound().status.level).toBe('ok'), 5000)
+  // 다른 프로그램도 가짜라, 연습하다가 진짜 소리지기의 예배 모드나 빛길의 조명을 바꾸지 않는다
+  const levels = () =>
+    ['sorijigi', 'bitgil'].map(
+      (id) => demo.seen.board!.modules.find((m) => m.info.id === id)!.status.level,
+    )
+  await vi.waitFor(() => expect(levels()).toEqual(['ok', 'ok']), 5000)
   expect((await demo.call('run', 'sorijigi', 'service.on', {}, true)).value).toMatchObject({
     ok: true,
   })
-  expect(program.calls).toEqual([])
+  expect((await demo.call('run', 'bitgil', 'scene', { scene: 'U-02' }, true)).value).toMatchObject({
+    ok: true,
+  })
+  expect([...program.calls, ...light.calls]).toEqual([])
   // 연습에서 송출하는 것은 실제 방송이 아니다
   expect(app.onAir()).toBe(false)
   await vi.waitFor(

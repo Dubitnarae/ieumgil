@@ -1,10 +1,9 @@
 import { expect, test } from 'vitest'
 import { overall } from '../apps/desktop/src/hub/overall.ts'
-import type { ModuleView } from '../packages/shared/api.ts'
 import type { ModuleStatus } from '../packages/shared/module.ts'
 import { fakeModule } from './fake-module.ts'
 
-const view = (id: string, s: Partial<ModuleStatus>): ModuleView => {
+const view = (id: string, s: Partial<ModuleStatus>) => {
   const { module } = fakeModule(id, s)
   return { info: module.info, status: module.status() }
 }
