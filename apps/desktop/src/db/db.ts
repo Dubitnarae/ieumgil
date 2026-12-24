@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
-import type { JournalItem } from '../../../../packages/shared/api.ts'
+import type { JournalItem, NewJournal } from '../../../../packages/shared/api.ts'
 
 export type Db = ReturnType<typeof openDb>
 export type RunRow = {
@@ -75,6 +75,8 @@ export function openDb(path: string) {
     'INSERT INTO journal (at, service, kind, module, who, how, text, ok) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
   )
   const recent = sql.prepare('SELECT * FROM journal ORDER BY id DESC LIMIT ?')
+  const ofRun = sql.prepare('SELECT * FROM journal WHERE service = ? ORDER BY id DESC LIMIT ?')
+  const dropJournal = sql.prepare('DELETE FROM journal WHERE at < ?')
   const getService = sql.prepare('SELECT data FROM services WHERE id = ?')
   const putService = sql.prepare('INSERT OR REPLACE INTO services (id, data) VALUES (?, ?)')
   const runs = sql.prepare('SELECT * FROM runs ORDER BY key')
@@ -100,12 +102,17 @@ export function openDb(path: string) {
     sql,
     getSetting: (key: string) => get.get(key)?.value as string | undefined,
     setSetting: (key: string, value: string) => void put.run(key, value),
-    addJournal(i: Omit<JournalItem, 'id'>): JournalItem {
+    addJournal(i: NewJournal & { at: number }): JournalItem {
       const r = add.run(i.at, i.service, i.kind, i.module, i.who, i.how, i.text, i.ok ? 1 : 0)
       return { ...i, id: Number(r.lastInsertRowid) }
     },
-    journal: (limit: number) =>
-      recent.all(limit).map((r) => ({ ...r, ok: r.ok === 1 }) as unknown as JournalItem),
+    /** 새것부터. limit 이 -1 이면 모두, run 을 주면 그 회차의 것만 */
+    journal: (limit: number, run = '') =>
+      (run ? ofRun.all(run, limit) : recent.all(limit)).map(
+        (r) => ({ ...r, ok: r.ok === 1 }) as unknown as JournalItem,
+      ),
+    /** 이보다 오래된 기록을 지운다 */
+    dropJournal: (before: number) => void dropJournal.run(before),
     /** 예배 종류의 JSON */
     getService: (id: string) => getService.get(id)?.data as string | undefined,
     putService: (id: string, data: string) => void putService.run(id, data),

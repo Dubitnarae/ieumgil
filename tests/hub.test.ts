@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { Hub } from '../apps/desktop/src/hub/hub.ts'
-import type { JournalItem } from '../packages/shared/api.ts'
+import type { NewJournal } from '../packages/shared/api.ts'
 import type { By } from '../packages/shared/module.ts'
 import { action, fakeModule } from './fake-module.ts'
 
@@ -9,7 +9,7 @@ const ask: By = { ...button, how: 'ask' }
 const auto: By = { ...button, how: 'auto' }
 
 function make(runMs?: number) {
-  const journal: Omit<JournalItem, 'id'>[] = []
+  const journal: NewJournal[] = []
   let changes = 0
   const hub = new Hub({ journal: (i) => journal.push(i), onChange: () => changes++, runMs })
   return { hub, journal, changes: () => changes }

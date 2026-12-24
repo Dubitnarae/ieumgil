@@ -109,7 +109,7 @@ export function createTelegram({ settings, log, now, url = URL_BASE, failed }: O
       void pump()
       return true
     },
-    view: (): TelegramView => ({ set: !!account(), problem }),
+    view: (): Omit<TelegramView, 'summary'> => ({ set: !!account(), problem }),
     /** 둘 다 빈 글이면 지운다 */
     save(token: unknown, chat: unknown) {
       const to = { token: String(token ?? '').trim(), chat: String(chat ?? '').trim() }

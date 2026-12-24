@@ -8,8 +8,8 @@ import {
   type AutomationView,
   type ButtonId,
   type Confirmed,
-  type JournalItem,
   type Me,
+  type NewJournal,
   type Prompt,
   type Rule,
   type RuleResult,
@@ -82,7 +82,7 @@ type Options = {
   db: Db
   broadcast: BroadcastModule
   log: Log
-  journal: (item: Omit<JournalItem, 'id'>) => void
+  journal: (item: NewJournal) => void
   /** 물음에 아무도 답하지 않고 지나갔을 때 밖에 알린다 */
   tell: (text: string) => unknown
 }
@@ -132,7 +132,6 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
   const today = () => ready() && prepare.current().day === dayOf(clock())
   const write = (who: string, text: string, ok = true) =>
     journal({
-      at: Date.now(),
       service: prepare.runKey(),
       kind: 'note',
       module: 'automation',

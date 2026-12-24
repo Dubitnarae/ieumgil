@@ -1,16 +1,15 @@
 // 모든 모듈의 상태를 모으고, 모든 동작을 여기 한 곳(run)에서만 실행한다.
 // 버튼, 시간표, 휴대폰이 모두 같은 길을 지나므로 막을 것과 남길 것이 빠지지 않는다.
-import type { Confirmed, JournalItem, ModuleView } from '../../../../packages/shared/api.ts'
+import type { Confirmed, ModuleView, NewJournal } from '../../../../packages/shared/api.ts'
 import type { ActionResult, By, Module, Params } from '../../../../packages/shared/module.ts'
 
 export const RUN_MS = 20_000
 
 type Deps = {
-  journal: (item: Omit<JournalItem, 'id'>) => void
+  journal: (item: NewJournal) => void
   onChange: () => void
   /** 지금 진행 중인 예배. 없으면 빈 글 */
   service?: () => string
-  now?: () => number
   runMs?: number
 }
 
@@ -105,7 +104,6 @@ export class Hub {
 
   #write(module: string, by: By, text: string, ok: boolean) {
     this.#d.journal({
-      at: (this.#d.now ?? Date.now)(),
       service: this.#d.service?.() ?? '',
       kind: 'action',
       module,

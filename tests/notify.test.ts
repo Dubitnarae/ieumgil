@@ -6,7 +6,7 @@ import { NO_LOG } from '../apps/desktop/src/log.ts'
 import { createNotify } from '../apps/desktop/src/notify/notify.ts'
 import { createTelegram } from '../apps/desktop/src/notify/telegram.ts'
 import { openSettings } from '../apps/desktop/src/settings.ts'
-import type { JournalItem } from '../packages/shared/api.ts'
+import type { NewJournal } from '../packages/shared/api.ts'
 import type { Alert } from '../packages/shared/module.ts'
 import { FAKE_CHAT, FAKE_TOKEN, startFakeTelegram } from '../tools/fake-telegram/telegram.ts'
 import { FAKE_SECRET, fakeModule } from './fake-module.ts'
@@ -18,7 +18,7 @@ const bad: Alert = { id: 'x', level: 'bad', text: '끊김', at: 1 }
 const warn: Alert = { id: 'y', level: 'warn', text: '느림', at: 1 }
 
 function setup() {
-  const journal: Omit<JournalItem, 'id'>[] = []
+  const journal: NewJournal[] = []
   const sent: string[] = []
   const bot = { on: true }
   let drop = () => {}

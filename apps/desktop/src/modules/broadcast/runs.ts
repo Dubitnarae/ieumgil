@@ -7,6 +7,7 @@ import {
   type ServiceSettings,
   type StepId,
   type StepResult,
+  type TodoId,
 } from '../../../../../packages/shared/api.ts'
 import type { Db } from '../../db/db.ts'
 import { rec } from './youtube-api.ts'
@@ -105,6 +106,8 @@ export type Run = {
   /** [설교 시작]과 [설교 끝]을 누른 때. 아직이면 0 */
   sermonAt: number
   sermonEnd: number
+  /** 예배 후 할 일 가운데 한 것 */
+  did: TodoId[]
   /** 마지막으로 저장한 때 */
   at: number
 }
@@ -139,6 +142,7 @@ export const newRun = (service: string, day: string): Run => ({
   sermon: '',
   passage: '',
   preacher: '',
+  did: [],
   at: 0,
 })
 

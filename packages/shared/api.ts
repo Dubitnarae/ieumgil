@@ -40,6 +40,8 @@ export type JournalItem = {
   text: string
   ok: boolean
 }
+/** 새로 적을 기록. 번호와 시각은 적는 곳(server.ts)에서 붙인다 */
+export type NewJournal = Omit<JournalItem, 'id' | 'at'>
 
 /** 예배 버튼. id 는 방송 모듈의 동작과 같고, 그 동작은 늘 그 버튼의 묶음에 들어 있다 */
 export const BUTTONS = {
@@ -169,8 +171,9 @@ export type SettingsView = {
   obs: ObsSettings & { passwordSet: boolean }
   subtitle: SubtitleSettings
 }
-/** 텔레그램. 토큰과 채팅 ID 는 넣어 두었는지만 알린다. problem: 마지막에 보내지 못한 이유 */
-export type TelegramView = { set: boolean; problem: string }
+/** 텔레그램. 토큰과 채팅 ID 는 넣어 두었는지만 알린다. problem: 마지막에 보내지 못한 이유,
+ *  summary: 방송이 끝나면 예배 요약도 보내는지 */
+export type TelegramView = { set: boolean; problem: string; summary: boolean }
 export type ObsChoices = { scenes: ObsRef[]; inputs: (ObsRef & { kind: string })[] }
 
 /** picture 는 data URL. 못 받았으면 빈 글 */
@@ -290,6 +293,14 @@ export type RunView = {
   card: Card
 }
 
+/** 예배 후 할 일 */
+export const TODOS = { thumbnail: '썸네일 바꾸기', text: '부제·설명 넣기' }
+export type TodoId = keyof typeof TODOS
+/** 마친 회차. at 은 방송을 시작한 때, secret 이면 비공개 시험 */
+export type RunItem = { key: string; day: string; sermon: string; at: number; secret: boolean }
+/** 회차의 요약 글과 할 일 가운데 한 것 */
+export type ReportView = { text: string; did: TodoId[] }
+
 /** 설교 중에 저장한 사진. subtitle 이 null 이면 자막이 있었는지 모름, used 면 썸네일로 썼음 */
 export type ShotView = { id: number; at: number; subtitle: boolean | null; used: boolean }
 
@@ -382,8 +393,17 @@ export type Api = {
   autoStart: () => boolean | null
   /** 방송실 PC 의 관리자만 */
   setAutoStart: (on: boolean) => boolean
-  /** 최근 기록, 새것부터 */
-  journal: (limit: number) => JournalItem[]
+  /** 방송이 끝나면 예배 요약을 텔레그램으로 보낼지. 방송실 PC 의 관리자만 */
+  setSummary: (on: boolean) => TelegramView
+  /** 최근 기록, 새것부터. run 을 주면 그 회차의 것만 */
+  journal: (limit: number, run?: string) => JournalItem[]
+  /** 최근 1년의 마친 회차, 새것부터 */
+  runs: () => RunItem[]
+  /** 마친 회차의 요약. 없으면 null */
+  report: (run: string) => ReportView | null
+  setTodo: (run: string, id: TodoId, on: boolean) => ReportView
+  /** 개발자에게 줄 기록(JSON). 사람·교회·채널 이름과 제목은 가린다. 방송실 PC 의 관리자만 */
+  exportJournal: () => string
   /** 화면에서 난 오류를 기록에 남긴다 */
   logError: (text: string) => void
   settings: () => SettingsView

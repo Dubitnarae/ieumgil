@@ -21,6 +21,7 @@ import { joinServer } from './join.ts'
 const KEY = readFileSync(new URL('../tools/fake-youtube/fake-client.json', import.meta.url), 'utf8')
 const PW = 'pw-가나다-1234'
 const DAY = '2026-12-27'
+const JPG = `data:image/jpeg;base64,${Buffer.from('ffd8ffe000104a464946', 'hex').toString('base64')}`
 const at = (hm: string, day = DAY) => Date.parse(`${day}T${hm.length > 5 ? hm : `${hm}:00`}+09:00`)
 const PC: Me = { name: '방송실 PC', role: 'admin', local: true }
 const PHONE: Me = { name: '김가상', role: 'volunteer', local: false }
@@ -213,6 +214,14 @@ test('주일 하루(10:40–13:30): 물어보기와 자동 실행으로 방송�
   await goTo('11:49:40')
   await goTo('11:50:15')
   await soon(() => expect(broadcast.prepare.current().sermonAt).toBeGreaterThan(0))
+  // 40초 동안 이어진 문제. 풀림은 10초 넘게 사라진 뒤에 적힌다
+  light.set({
+    alerts: [{ id: 'x', level: 'warn', text: '조명이 끊겼습니다. 선을 보세요.', at: 1 }],
+  })
+  await goTo('11:52')
+  light.set({ alerts: [] })
+  await goTo('11:52:40')
+  await goTo('11:52:51')
   await goTo('12:29:40')
   await goTo('12:30:15')
   await soon(() => expect(broadcast.prepare.current().sermonEnd).toBeGreaterThan(0))
@@ -250,6 +259,81 @@ test('주일 하루(10:40–13:30): 물어보기와 자동 실행으로 방송�
   ])
   await soon(() => expect(tg.messages.join('\n')).toContain('방송을 마쳤습니다'))
   expect(tg.messages[0]).toContain('방송이 나가기 시작했습니다')
+
+  // 이 하루의 기록으로 요약을 만든다. 고르지 않았으면 텔레그램으로 보내지 않는다
+  const [run] = await server.api.runs(VIEWER)
+  expect(run).toMatchObject({ day: DAY, sermon: '가상 설교' })
+  const { text, did } = (await server.api.report(VIEWER, run.key))!
+  const peak = broadcast.prepare.current().peak
+  // 서버의 1초 타이머가 먼저 볼 수 있어 1~2초는 다를 수 있다
+  const same = text.replace(/ \(1시간 \d+분\)/, '').replace(/\((39|4[0-2])초\)/, '(40초)')
+  expect(same.split('\n')).toEqual([
+    '[이음길] 12/27(주일) 주일2부예배',
+    `방송 11:20 – 13:10${peak ? ` · 가장 많을 때 ${peak}명` : ''}`,
+    '문제: 11:52 조명이 끊겼습니다(40초)',
+    '버튼: 방송 시작 – 방송실 PC(승인), 방송 종료 – 이음길(자동)',
+    '남은 일: 썸네일 바꾸기, 부제·설명 넣기',
+  ])
+  expect(did).toEqual([])
+  expect(tg.messages.join('\n')).not.toContain('남은 일')
+  // 할 일은 사람이 표시한다. 껐다 켜도 남는다
+  expect(() => server.api.setTodo(VIEWER, run.key, 'text', true)).toThrow('보기만')
+  server.api.setTodo(PHONE, run.key, 'text', true)
+  await restart()
+  expect((await server.api.report(PC, run.key))?.text).toContain('남은 일: 썸네일 바꾸기')
+  // 회차를 골라 그날의 기록만 본다
+  const items = await server.api.journal(PC, 500, run.key)
+  expect(items.length).toBeGreaterThan(8)
+  expect(items.every((i) => i.service === run.key)).toBe(true)
+})
+
+test('예배 요약은 고른 때만, 방송을 마친 조금 뒤에 텔레그램으로 한 번 보낸다', async () => {
+  expect(() => server.api.setSummary(PHONE, true)).toThrow('관리자')
+  expect(await server.api.setSummary(PC, true)).toMatchObject({ set: true, summary: true })
+  await set({})
+  await goTo('11:20')
+  await prepare()
+  await server.api.press(PC, 'start', {}, true)
+  await soon(() => expect(broadcast.prepare.current().state).toBe('live'))
+  await soon(() => expect([...yt.broadcasts.values()].at(-1)?.status.lifeCycleStatus).toBe('live'))
+  await goTo('12:50')
+  expect(await server.api.press(PHONE, 'end', {}, true)).toMatchObject({ ok: true })
+  await goTo('12:50:05')
+  const sent = () => tg.messages.filter((m) => m.includes('남은 일'))
+  expect(sent()).toEqual([])
+  await goTo('12:50:30')
+  await goTo('12:51')
+  await soon(() => expect(sent()).toHaveLength(1))
+  // 종료를 누른 사람까지 적힌 뒤에 보낸다
+  expect(sent()[0]).toContain('방송 종료 – 김가상')
+  // 마친 뒤에 올린 썸네일은 저절로 한 일이 된다
+  await server.api.setThumbnail(PC, JPG)
+  await server.api.run(PC, 'broadcast', 'thumbnail', {}, true)
+  const { key } = broadcast.prepare.current()
+  expect((await server.api.report(PC, key))?.did).toEqual(['thumbnail'])
+})
+
+test('1년이 지난 기록은 유튜브의 시각을 안 뒤에 지우고, 그 회차는 목록에서 뺀다', async () => {
+  const old = { service: '', kind: 'note', module: 'a', who: '', how: '', ok: true } as const
+  db.addJournal({ ...old, at: at('10:00', '2025-12-26'), text: '옛것' })
+  db.addJournal({ ...old, at: at('10:00', '2026-01-02'), text: '남길 것' })
+  await restart()
+  await goTo('10:31')
+  await soon(() => {
+    server.tick()
+    expect(journal().map((j) => j.text)).not.toContain('옛것')
+  })
+  expect(journal().map((j) => j.text)).toContain('남길 것')
+})
+
+test('내보낸 기록에는 이름과 제목이 없고, 방송실 PC 의 관리자만 받는다', async () => {
+  await prepare()
+  expect(() => server.api.exportJournal(PHONE)).toThrow('관리자')
+  expect(() => server.api.exportJournal({ ...PHONE, role: 'admin' })).toThrow('방송실 PC')
+  const file = await server.api.exportJournal(PC)
+  expect(JSON.parse(file).journal.length).toBeGreaterThan(0)
+  for (const secret of ['가상 설교', FAKE_TOKEN, PW, KEY.match(/"client_secret":\s*"([^"]+)/)![1]])
+    expect(file).not.toContain(secret)
 })
 
 test('두 화면에서 동시에 [실행]을 눌러도 한 번만 실행하고, 늦은 쪽에는 이미 답했다고 한다', async () => {

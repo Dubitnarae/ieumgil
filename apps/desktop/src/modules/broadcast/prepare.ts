@@ -11,6 +11,7 @@ import {
   type ServiceSettings,
   type StepId,
   type StepResult,
+  type TodoId,
 } from '../../../../../packages/shared/api.ts'
 import type {
   ActionInfo,
@@ -180,6 +181,11 @@ export function createPrepare(o: Options) {
     if (closed) throw new Error('이음길을 끄는 중입니다.')
     runs.put(run)
     change()
+  }
+  /** 예배 후 할 일을 했는지 적는다 */
+  function did(run: Run, id: TodoId, on: boolean) {
+    run.did = [...run.did.filter((d) => d !== id), ...(on ? [id] : [])]
+    save(run)
   }
   const stale = (run: Run) => run.state === 'live' && youtube.clock() - run.startedAt > LEFT_MS
   /** 예정 시각이 오늘이거나 앞날인지. 사람이 스튜디오에서 다른 날로 미뤘을 수 있다 */
@@ -379,7 +385,9 @@ export function createPrepare(o: Options) {
     if (run.uploaded === sha) return false
     await api.setThumbnail(run.broadcastId, type, data)
     run.uploaded = sha
-    save(run)
+    // 예배 전에 올린 것은 임시 그림이다
+    if (run.state === 'done') did(run, 'thumbnail', true)
+    else save(run)
     return true
   }
 
@@ -697,6 +705,9 @@ export function createPrepare(o: Options) {
     /** 방송 준비를 하는 중인지 */
     preparing: () => !!doing,
     stateOf,
+    // 아래 둘은 예배 요약(report.ts)이 쓴다
+    all: runs.all,
+    did,
 
     /** 교회나 사람이 드러나는 말. 원격 지원에 보내지 않는다. 제목은 앞의 것도 가려지게 글에서 늘 「」 안에 적는다 */
     names: () => [

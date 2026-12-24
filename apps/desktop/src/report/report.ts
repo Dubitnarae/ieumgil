@@ -1,0 +1,156 @@
+// 예배 기록과 요약: 마친 회차에 적힌 것과 그 회차의 기록으로 규칙에 따라 글을 만든다. AI 는 쓰지 않는다.
+// 저장하지 않고 볼 때마다 새로 만든다. 할 일을 표시하거나 뒤늦게 적힌 것이 바로 보인다.
+import {
+  BUTTONS,
+  TODOS,
+  type JournalItem,
+  type ReportView,
+  type RunItem,
+  type TodoId,
+} from '../../../../packages/shared/api.ts'
+import { HOWS } from '../../../../packages/shared/module.ts'
+import type { Db } from '../db/db.ts'
+import type { BroadcastModule } from '../modules/broadcast/broadcast.ts'
+import { PRIVATE } from '../modules/broadcast/onair.ts'
+import { short } from '../modules/broadcast/prepare.ts'
+import { kst, type Run } from '../modules/broadcast/runs.ts'
+import { GONE, GONE_MS } from '../notify/notify.ts'
+
+const DAYS = ['주일', '월', '화', '수', '목', '금', '토']
+const TODO_IDS = Object.keys(TODOS) as TodoId[]
+/** 기록과 회차 목록을 두는 기간 */
+const KEEP_MS = 365 * 86_400_000
+/** 마친 뒤 이만큼 있다가 보낸다. 누가 끝냈는지와 풀린 문제가 그 뒤에 적힌다 */
+const SEND_MS = 15_000
+const TELEGRAM = 'report.telegram'
+
+const hm = (t: number) => kst(t).slice(11, 16)
+const secret = (run: Run) => run.seen?.privacy === 'private'
+function length(ms: number) {
+  const s = Math.round(ms / 1000)
+  if (s < 60) return `${s}초`
+  const m = Math.round(s / 60)
+  const rest = m % 60 ? ` ${m % 60}분` : ''
+  return m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간${rest}`
+}
+
+/** 방송 중에 생긴 문제. 같은 것은 묶는다 */
+function problems({ startedAt, endedAt }: Run, items: JournalItem[]) {
+  const all = new Map<string, { text: string; at: number; count: number; ms: number }>()
+  /** 아직 풀리지 않은 것과 생긴 때 */
+  const open = new Map<string, number>()
+  for (const { kind, module, ok, at, text } of items) {
+    if (kind !== 'alert') continue
+    const key = `${module}/${ok ? text.slice(GONE.length) : text}`
+    const from = open.get(key)
+    if (ok && from !== undefined) {
+      all.get(key)!.ms += Math.max(0, at - GONE_MS - from)
+      open.delete(key)
+    }
+    // 심해지면 풀리기 전에 또 적힌다
+    if (ok || from !== undefined || at < startedAt || at > endedAt || text === PRIVATE) continue
+    open.set(key, at)
+    const p = all.get(key) ?? { text, at, count: 0, ms: 0 }
+    p.count++
+    all.set(key, p)
+  }
+  return [...all].map(([key, p]) => {
+    // 뒤의 문장은 그때 할 일이라 지난 뒤에는 필요 없다
+    const what = p.text.split('. ')[0].replace(/\.$/, '')
+    // 끝까지 풀리지 않은 것은 얼마나 이어졌는지 모른다
+    const time = open.has(key) ? '' : length(p.ms)
+    const more = p.count > 1 ? [`${p.count}번`, time && `모두 ${time}`] : [time]
+    const note = more.filter(Boolean).join(', ')
+    return `문제: ${hm(p.at)} ${what}${note && `(${note})`}`
+  })
+}
+
+/** items 는 그 회차의 기록, 오래된 것부터 */
+export function summarize(run: Run, service: string, items: JournalItem[]) {
+  const pressed = (label: string) =>
+    items.filter(
+      (i) =>
+        i.kind === 'action' && i.module === 'broadcast' && i.ok && i.text.startsWith(`${label}:`),
+    )
+  const who = (label: string, i: JournalItem | undefined) =>
+    i ? [`${label} – ${i.who}${i.how && i.how !== 'button' ? `(${HOWS[i.how]})` : ''}`] : []
+  const buttons = [
+    ...who(BUTTONS.start, pressed(BUTTONS.start)[0]),
+    ...who(BUTTONS.end, pressed(BUTTONS.end).at(-1)),
+  ]
+  const bad = problems(run, items)
+  const left = TODO_IDS.filter((id) => !run.did.includes(id)).map((id) => TODOS[id])
+  const day = `${short(run.day)}(${DAYS[new Date(`${run.day}T00:00Z`).getUTCDay()]})`
+  return [
+    `[이음길] ${day} ${service}${secret(run) ? ' · 비공개 시험' : ''}`,
+    `방송 ${hm(run.startedAt)} – ${hm(run.endedAt)} (${length(run.endedAt - run.startedAt)})` +
+      (run.peak ? ` · 가장 많을 때 ${run.peak}명` : ''),
+    ...(bad.length ? bad : ['문제: 없음']),
+    // OBS 에서 직접 시작하고 끝냈으면 누가 했는지 모른다
+    ...(buttons.length ? [`버튼: ${buttons.join(', ')}`] : []),
+    `남은 일: ${left.join(', ') || '없음'}`,
+  ].join('\n')
+}
+
+type Options = {
+  db: Db
+  broadcast: BroadcastModule
+  /** 흐른 시간만 재는 시계 */
+  steady: () => number
+  send: (text: string) => unknown
+}
+
+export function createReport({ db, broadcast, steady, send }: Options) {
+  const { prepare, youtube, air } = broadcast
+  let cleaned = false
+  // shortcut: 기억만 한다. 마치고 15초 안에 이음길을 끄면 보내지 않는다. 그래서 놓치는 일이 잦으면 DB 에 적는다
+  let due: { key: string; at: number } | undefined
+
+  /** 마친 회차, 새것부터. 기록을 지운 회차는 문제가 없었던 것처럼 보이므로 뺀다 */
+  const finished = () =>
+    prepare
+      .all()
+      .filter((r) => r.state === 'done' && r.startedAt > youtube.clock() - KEEP_MS)
+      .toSorted((a, b) => b.startedAt - a.startedAt)
+  const find = (key: unknown) => finished().find((r) => r.key === key)
+  const textOf = (run: Run) =>
+    summarize(run, prepare.service().name, db.journal(-1, run.key).toReversed())
+  const view = (run: Run): ReportView => ({ text: textOf(run), did: run.did })
+  const sends = () => db.getSetting(TELEGRAM) === '1'
+
+  return {
+    sends,
+    setSends: (on: boolean) => db.setSetting(TELEGRAM, on ? '1' : ''),
+    list: (): RunItem[] =>
+      finished().map((r) => ({
+        ...{ key: r.key, day: r.day, sermon: r.sermon, at: r.startedAt, secret: secret(r) },
+      })),
+    view(key: unknown) {
+      const run = find(key)
+      return run ? view(run) : null
+    },
+    setTodo(key: unknown, id: unknown, on: boolean): ReportView {
+      const run = find(key)
+      const todo = TODO_IDS.find((t) => t === id)
+      if (!run || !todo) throw new Error('이 회차를 찾지 못했습니다.')
+      prepare.did(run, todo, on)
+      return view(run)
+    },
+    /** 방송을 마쳤다. 켜진 적이 없어 준비된 상태로 되돌린 것은 요약하지 않는다 */
+    ended(run: Run) {
+      if (run.state === 'done') due = { key: run.key, at: steady() + SEND_MS }
+    },
+    /** 1초마다 부른다 */
+    tick() {
+      if (due && steady() >= due.at) {
+        const run = find(due.key)
+        due = undefined
+        if (run && sends()) send(textOf(run))
+      }
+      // PC 시계가 앞서 있으면 남길 기록까지 지우므로 유튜브의 시각을 안 뒤에, 켤 때마다 한 번 한다
+      if (cleaned || !youtube.timed() || air.onAir()) return
+      cleaned = true
+      db.dropJournal(youtube.clock() - KEEP_MS)
+    },
+  }
+}

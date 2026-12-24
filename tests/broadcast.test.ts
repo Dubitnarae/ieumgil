@@ -13,7 +13,7 @@ import { createBroadcast } from '../apps/desktop/src/modules/broadcast/broadcast
 import { READS, retryMs } from '../apps/desktop/src/modules/broadcast/obs.ts'
 import { startServer } from '../apps/desktop/src/server/server.ts'
 import { OBS_DEFAULT, openSettings, type Settings } from '../apps/desktop/src/settings.ts'
-import type { Board, JournalItem, ObsInput, ServerMessage } from '../packages/shared/api.ts'
+import type { Board, NewJournal, ObsInput, ServerMessage } from '../packages/shared/api.ts'
 import type { By } from '../packages/shared/module.ts'
 import { startFakeObs, type FakeObs } from '../tools/fake-obs/obs.ts'
 import { FAKE_SECRET, fakePictures } from './fake-module.ts'
@@ -294,7 +294,7 @@ test('[OBS 켜기]: 이미 붙었으면 이미 됨, 못 켜면 이유를 알리�
       launched.push([file, cwd])
     },
   })
-  const journal: Omit<JournalItem, 'id'>[] = []
+  const journal: NewJournal[] = []
   const hub = new Hub({ journal: (i) => journal.push(i), onChange: () => {} })
   hub.add(broadcast)
   const by: By = { name: '방송실 PC', role: 'admin', how: 'button' }

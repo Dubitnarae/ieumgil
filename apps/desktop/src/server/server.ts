@@ -12,8 +12,8 @@ import {
   type Api,
   type Board,
   type ClientMessage,
-  type JournalItem,
   type Me,
+  type NewJournal,
   type ObsInput,
   type ServerMessage,
 } from '../../../../packages/shared/api.ts'
@@ -28,11 +28,12 @@ import type { BroadcastModule } from '../modules/broadcast/broadcast.ts'
 import type { Done } from '../modules/broadcast/youtube.ts'
 import { createNotify } from '../notify/notify.ts'
 import { createTelegram } from '../notify/telegram.ts'
+import { createReport } from '../report/report.ts'
 import type { Settings } from '../settings.ts'
 import type { Updater } from '../updater.ts'
 import { createAccess, type Access, type Session } from './access.ts'
 import { createDoor } from './door.ts'
-import { cleanParams, createSupport, type Guest, type OpenTunnel } from './support.ts'
+import { cleanParams, createSupport, mask, type Guest, type OpenTunnel } from './support.ts'
 
 const FLUSH_MS = 100 // 바뀐 상태를 모아서 보내는 간격
 const TICK_MS = 1000 // 시간표와 경고를 보는 간격
@@ -57,6 +58,8 @@ const ENTER_MS = 10_000
 /** 원격 지원에서 처음 훑을 때 보내는 기록과 문제 기록의 줄 수 */
 const REPORT_JOURNAL = 30
 const REPORT_LOG = 40
+/** 개발자에게 줄 파일에 넣는 줄 수 */
+const EXPORT_LINES = 5000
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
@@ -92,6 +95,8 @@ export const VIEWER_CAN: ReadonlySet<string> = new Set<keyof Api>([
     'preview',
     'thumbnail',
     'automation',
+    'runs',
+    'report',
     'logError',
     'resume',
     'logout',
@@ -137,7 +142,7 @@ export type Options = {
   telegramUrl?: string
   /** PC 를 켤 때 함께 켜기. 설치한 앱에만 있다 */
   autoStart?: { get: () => boolean; set: (on: boolean) => void }
-  /** 시험용: 경고와 텔레그램이 보는 시계 */
+  /** 시험용: 기록, 경고, 텔레그램이 보는 시계 */
   now?: () => number
 }
 
@@ -187,10 +192,12 @@ export async function startServer(o: Options) {
   const broadcast = (msg: ServerMessage) => {
     for (const p of peers) if (p.me) send(p, msg)
   }
-  /** 저장 공간이 없어 적지 못해도, 이미 한 일을 실패로 만들지 않는다 */
-  const journal = (item: Omit<JournalItem, 'id'>) => {
+  /** 저장 공간이 없어 적지 못해도, 이미 한 일을 실패로 만들지 않는다.
+   *  회차의 시각과 견줄 수 있게, PC 시계가 틀려도 맞는 유튜브의 시각으로 적는다 */
+  const journal = (item: NewJournal) => {
     try {
-      broadcast({ t: 'journal', item: db.addJournal(item) })
+      const at = o.broadcast?.youtube.clock() ?? now()
+      broadcast({ t: 'journal', item: db.addJournal({ ...item, at }) })
     } catch (e) {
       log.add('journal-fail', { error: scrub((e as Error).message) })
     }
@@ -199,7 +206,6 @@ export async function startServer(o: Options) {
   /** 동작(Hub.run) 말고 사람이 바꾼 것의 기록. service 는 어느 회차의 일인지 */
   const addNote = (who: string, text: string, service = '', module = 'broadcast') =>
     journal({
-      at: Date.now(),
       service,
       kind: 'note',
       module,
@@ -301,7 +307,11 @@ export async function startServer(o: Options) {
       tell: (t) => tell(`🟡 ${t}`),
     })
   if (automation) hub.add(automation.module)
-  o.broadcast?.onMoment((what) => {
+  const report =
+    o.broadcast &&
+    createReport({ db, broadcast: o.broadcast, steady, send: (t) => telegram.send(t) })
+  o.broadcast?.onMoment((what, run) => {
+    if (what === 'off') report?.ended(run)
     const made = o.broadcast!.prepare.today().broadcast
     tell(
       what === 'on'
@@ -313,9 +323,17 @@ export async function startServer(o: Options) {
     if (!automation) throw new Error('방송 모듈이 없습니다.')
     return automation
   }
+  function reports() {
+    if (!report) throw new Error('방송 모듈이 없습니다.')
+    return report
+  }
+  const telegramView = () => ({ ...telegram.view(), summary: report?.sends() ?? false })
   /** 하나가 잘못돼도 다른 것은 계속 돈다 */
   function tick() {
-    const jobs = [() => automation?.tick(), notify.tick, () => void telegram.pump(), sweep]
+    const jobs = [
+      ...[() => automation?.tick(), notify.tick, () => report?.tick()],
+      ...[() => void telegram.pump(), sweep],
+    ]
     for (const job of jobs)
       try {
         job()
@@ -358,6 +376,17 @@ export async function startServer(o: Options) {
     }
   }
   const http = createServer((req, res) => void files(req, res))
+  const names = () => o.broadcast?.names() ?? []
+  /** 개발자가 문제를 찾을 때 보는 것. 내보내기 전에 이름을 가린다 */
+  const facts = (journalLines: number, logLines: number) => ({
+    ...board(),
+    at: new Date().toLocaleString('sv'),
+    checks: o.broadcast?.air.checks(),
+    today: o.broadcast?.prepare.today(),
+    scenes: o.broadcast?.choices()?.scenes.map((s) => s.name) ?? null,
+    journal: db.journal(journalLines),
+    log: log.read().slice(-logLines).map(parsed),
+  })
   const support = createSupport({
     openTunnel: o.openTunnel,
     hub,
@@ -367,17 +396,8 @@ export async function startServer(o: Options) {
       serve({ ws, guest })
     },
     watching: () => [...peers].filter((p) => p.guest && p.me).length,
-    names: () => o.broadcast?.names() ?? [],
-    report: () => ({
-      app: 'ieumgil-support',
-      ...board(),
-      at: new Date().toLocaleString('sv'),
-      checks: o.broadcast?.air.checks(),
-      today: o.broadcast?.prepare.today(),
-      scenes: o.broadcast?.choices()?.scenes.map((s) => s.name) ?? null,
-      journal: db.journal(REPORT_JOURNAL),
-      log: log.read().slice(-REPORT_LOG).map(parsed),
-    }),
+    names,
+    report: () => ({ app: 'ieumgil-support', ...facts(REPORT_JOURNAL, REPORT_LOG) }),
     note: (who, text) => void addNote(who, text, service(), 'support'),
     tell: tellSupport,
   })
@@ -456,13 +476,21 @@ export async function startServer(o: Options) {
         String(module),
       )
     },
-    telegram: () => telegram.view(),
+    telegram: telegramView,
     saveTelegram(me, token, chat) {
       pcAdmin(me, '텔레그램은')
       if (demo) throw new Error('연습 모드에서는 텔레그램을 바꿀 수 없습니다.')
       telegram.save(token, chat)
       noteSetting(me, telegram.view().set ? '텔레그램을 넣었습니다' : '텔레그램을 지웠습니다')
-      return telegram.view()
+      return telegramView()
+    },
+    setSummary(me, on) {
+      pcAdmin(me, '텔레그램은')
+      if (demo) throw new Error('연습 모드에서는 텔레그램을 바꿀 수 없습니다.')
+      reports().setSends(on === true)
+      const what = on === true ? '보내기로 했습니다' : '보내지 않기로 했습니다'
+      noteSetting(me, `예배 요약을 텔레그램으로 ${what}`)
+      return telegramView()
     },
     async testTelegram(me) {
       pcAdmin(me, '텔레그램은')
@@ -477,7 +505,20 @@ export async function startServer(o: Options) {
       noteSetting(me, `PC를 켤 때 이음길도 함께 켜기를 ${on === true ? '켰습니다' : '껐습니다'}`)
       return autoStart.get()
     },
-    journal: (_me, limit) => db.journal(Math.min(Math.max(Number(limit) || 50, 1), JOURNAL_MAX)),
+    journal: (_me, limit, run) =>
+      db.journal(Math.min(Math.max(Number(limit) || 50, 1), JOURNAL_MAX), String(run ?? '')),
+    runs: () => report?.list() ?? [],
+    report: (_me, run) => report?.view(run) ?? null,
+    setTodo(me, run, id, on) {
+      if (me.role === 'viewer') throw new Error(VIEW_ONLY)
+      return reports().setTodo(run, id, on === true)
+    },
+    exportJournal(me) {
+      adminOnly(me)
+      if (!me.local) throw new Error('기록은 방송실 PC에서만 내보낼 수 있습니다.')
+      const all = { app: 'ieumgil-export', ...facts(EXPORT_LINES, EXPORT_LINES) }
+      return JSON.stringify(mask(all, names()), null, 1)
+    },
     logError: (me, text) => log.add('ui-error', { who: me.name, error: scrub(text) }),
     settings: () => settings.view(),
     saveObs(me, input) {

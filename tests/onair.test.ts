@@ -13,7 +13,7 @@ import { createBroadcast } from '../apps/desktop/src/modules/broadcast/broadcast
 import { fakeGoogle } from '../apps/desktop/src/modules/broadcast/youtube.ts'
 import { startServer } from '../apps/desktop/src/server/server.ts'
 import { OBS_DEFAULT, openSettings, type Settings } from '../apps/desktop/src/settings.ts'
-import type { JournalItem, Me, ServiceSettings } from '../packages/shared/api.ts'
+import type { NewJournal, Me, ServiceSettings } from '../packages/shared/api.ts'
 import type { Alert, By } from '../packages/shared/module.ts'
 import { joinFakes } from '../tools/fake-join.ts'
 import { startFakeObs, type FakeObs } from '../tools/fake-obs/obs.ts'
@@ -40,7 +40,7 @@ let folder: string
 let pc: Alert[]
 let broadcast: ReturnType<typeof createBroadcast>
 let hub: Hub
-const journal: Omit<JournalItem, 'id'>[] = []
+const journal: NewJournal[] = []
 const closers: (() => unknown)[] = []
 
 beforeEach(async () => {
@@ -95,7 +95,7 @@ function open(more: Partial<Parameters<typeof createBroadcast>[0]> = {}) {
     youtube: { openUrl: (url) => fetch(url), endpoints: fakeGoogle(yt.url) },
     ...more,
   })
-  hub = new Hub({ journal: (i) => void journal.push(i), onChange: () => {}, now })
+  hub = new Hub({ journal: (i) => void journal.push(i), onChange: () => {} })
   hub.add(broadcast)
 }
 /** 이음길을 껐다 켠다. DB 는 그대로다 */

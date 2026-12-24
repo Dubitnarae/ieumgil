@@ -61,6 +61,8 @@ const FAILED_MS = 30 * MIN
 const RUNNING = 500
 const NOT_RUNNING = 501
 
+/** 문제가 아니라 알림이라 예배 요약에서는 뺀다 */
+export const PRIVATE = '시험 방송(비공개)입니다. 다른 사람은 볼 수 없습니다.'
 const TEXT = {
   notLive:
     '유튜브에서 방송이 켜지지 않았습니다. 스튜디오 「콘텐츠 → 라이브」에서 이 방송을 열어 확인해 주세요.',
@@ -78,7 +80,7 @@ const TEXT = {
   otherKey:
     'OBS가 이음길 키가 아닌 다른 키로 보내고 있어, 오늘 준비한 방송은 켜지지 않습니다. OBS에서 그 방송을 끝낸 뒤 [방송 시작]을 눌러 주세요.',
   tooLong: '방송이 아직 나가고 있습니다. 끝났으면 [방송 종료]를 눌러 주세요.',
-  private: '시험 방송(비공개)입니다. 다른 사람은 볼 수 없습니다.',
+  private: PRIVATE,
 }
 const OBS_OFF = 'OBS와 연결되어 있지 않습니다. OBS를 켠 뒤 다시 눌러 주세요.'
 const NOT_ON_AIR = '송출 중이 아닙니다.'

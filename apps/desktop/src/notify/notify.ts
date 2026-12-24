@@ -1,12 +1,14 @@
 // 경고 모으기: 모든 모듈의 경고를 1초마다 견주어 새로 생긴 것과 풀린 것을 기록하고, 위험은 텔레그램으로 보낸다.
 // 화면의 띠와 팝업은 [괜찮음]을 누르지 않은 것만 보인다.
-import type { BoardAlert, JournalItem } from '../../../../packages/shared/api.ts'
+import type { BoardAlert, NewJournal } from '../../../../packages/shared/api.ts'
 import type { Hub } from '../hub/hub.ts'
 
 /** [괜찮음]을 누른 경고를 띄우지 않는 시간 */
 const HUSH_MS = 30 * 60_000
 /** 붙었다 끊겼다 하는 문제가 기록과 텔레그램을 채우지 않게, 이만큼 없어야 풀린 것으로 본다 */
-const GONE_MS = 10_000
+export const GONE_MS = 10_000
+/** 풀린 것의 기록 앞에 붙는 말. 예배 요약이 이것으로 짝을 찾는다 */
+export const GONE = '풀림: '
 /** 같은 경고를 텔레그램으로 다시 보내는 간격 */
 const AGAIN_MS = 10 * 60_000
 /** 등급이 경계에서 오르내릴 수 있어, 이만큼 주의로 있어야 위험이 낮아진 것으로 본다 */
@@ -14,7 +16,7 @@ const EASED_MS = 60_000
 
 type Options = {
   hub: Hub
-  journal: (item: Omit<JournalItem, 'id'>) => void
+  journal: (item: NewJournal) => void
   service: () => string
   /** 보내기로 했으면 true. 봇을 넣지 않았으면 false. 끝내 보내지 못하고 버리면 lost 를 부른다 */
   send: (text: string, lost?: () => void) => boolean
@@ -50,7 +52,6 @@ export function createNotify({ hub, journal, service, send, now }: Options) {
       .flatMap((m) => m.status.alerts.map((a) => ({ ...a, module: m.info.id, name: m.info.name })))
   const write = (a: BoardAlert, text: string, ok: boolean) =>
     journal({
-      at: Date.now(),
       service: service(),
       kind: 'alert',
       module: a.module,
@@ -109,7 +110,7 @@ export function createNotify({ hub, journal, service, send, now }: Options) {
         s.goneAt ||= t
         if (s.on && t - s.goneAt >= GONE_MS) {
           s.on = false
-          if (!s.alert.once) write(s.alert, `풀림: ${s.alert.text}`, true)
+          if (!s.alert.once) write(s.alert, `${GONE}${s.alert.text}`, true)
           if (s.open && !s.alert.once) send(`🟢 풀림 · ${s.alert.name}: ${s.alert.text}`)
           s.open = false
         }
