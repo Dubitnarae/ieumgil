@@ -5,15 +5,16 @@ import {
   type ModuleView,
   type Overall,
 } from '../../../packages/shared/api.ts'
-import { HOWS, type Level } from '../../../packages/shared/module.ts'
+import { HOWS, ROLES, type Level } from '../../../packages/shared/module.ts'
 import { setDemo } from './About.tsx'
+import { Login } from './Access.tsx'
 import { Automation, forgetTable } from './Automation.tsx'
 import { Broadcast } from './Broadcast.tsx'
 import { Flow } from './Flow.tsx'
 import { Actions, Alerts, Bar, clock, Metrics, Modal, when } from './parts.tsx'
 import { Band, Popups } from './Popups.tsx'
 import { Settings } from './Settings.tsx'
-import { useStore } from './store.ts'
+import { api, ask, toast as say, useStore } from './store.ts'
 import { SupportBar, SupportCards, Why } from './Support.tsx'
 import { forgetDemo } from './Today.tsx'
 
@@ -40,8 +41,10 @@ function Clock() {
   )
 }
 
-function Hero({ overall, modules }: { overall: Overall; modules: ModuleView[] }) {
-  const main = modules
+/** brief: 휴대폰에서는 예배 버튼이 바로 보이게 숫자 칸을 뺀다 */
+function Hero(p: { overall: Overall; modules: ModuleView[]; brief: boolean }) {
+  const { overall, modules, brief } = p
+  const main = (brief ? [] : modules)
     .flatMap((m) =>
       m.status.metrics.filter((x) => x.main).map((x) => ({ ...x, key: `${m.info.id}/${x.id}` })),
     )
@@ -55,19 +58,21 @@ function Hero({ overall, modules }: { overall: Overall; modules: ModuleView[] })
         </div>
         <div>
           <h1>{overall.title}</h1>
-          <p>{overall.reason}</p>
+          <p title={overall.reason}>{overall.reason}</p>
         </div>
       </div>
-      <dl className="kpis">
-        {main.map((k) => (
-          <div key={k.key} className="kpi">
-            <dt>{k.label}</dt>
-            <dd>{k.value}</dd>
-            {k.bar !== undefined && <Bar value={k.bar} />}
-            <small>{k.sub}</small>
-          </div>
-        ))}
-      </dl>
+      {main.length > 0 && (
+        <dl className="kpis">
+          {main.map((k) => (
+            <div key={k.key} className="kpi">
+              <dt>{k.label}</dt>
+              <dd>{k.value}</dd>
+              {k.bar !== undefined && <Bar value={k.bar} />}
+              <small>{k.sub}</small>
+            </div>
+          ))}
+        </dl>
+      )}
     </section>
   )
 }
@@ -171,6 +176,9 @@ export function App() {
   const toast = useStore((s) => s.toast)
   const ended = useStore((s) => s.ended)
   const me = useStore((s) => s.me)
+  const needPin = useStore((s) => s.needPin)
+  /** 휴대폰처럼 좁은 화면에서는 판정, 예배 버튼, 경고만 먼저 보인다 */
+  const [more, setMore] = useState(() => !matchMedia('(max-width: 700px)').matches)
   const [tab, setTab] = useState('broadcast')
   /** 줄에서 [방송 준비]를 누른 횟수. 늘어나면 설교 제목 칸으로 간다 */
   const [fill, setFill] = useState(0)
@@ -187,6 +195,8 @@ export function App() {
   }, [demo])
   const modules = board?.modules ?? []
   const picked = modules.find((m) => m.info.id === tab)
+  /** 설정은 관리자만 바꾼다. 방송실 PC 는 잠겨 있어도 여는 칸이 보이게 둔다 */
+  const settings = !me?.support && (me?.local || me?.role === 'admin')
   if (ended)
     return (
       <main>
@@ -195,6 +205,11 @@ export function App() {
         </p>
       </main>
     )
+  if (needPin && online) return <Login />
+  const leave = async () => {
+    if (await ask('이 기기에서 나갈까요? 다시 들어올 때 PIN을 넣어야 합니다.'))
+      await api.logout().catch((e: Error) => say(e.message))
+  }
   return (
     <>
       <header>
@@ -219,60 +234,79 @@ export function App() {
       {board && (
         // 연습과 실제가 바뀌면 화면에 남아 있던 값(적던 글, 읽어 둔 설정)을 버린다
         <main key={String(board.demo)}>
-          <Hero overall={board.overall} modules={modules} />
+          <Hero overall={board.overall} modules={modules} brief={!more} />
           <Flow
             modules={modules}
             fill={() => {
               setFill(fill + 1)
               setTab('broadcast')
+              setMore(true)
             }}
           />
           {/* 예배 버튼 아래에 두어, 카드가 떠도 누르려던 버튼의 자리가 밀리지 않게 한다 */}
           <Band />
           <SupportCards />
-          <nav className="tiles" aria-label="프로그램과 장비">
-            {modules.map((m) => (
-              <Tile key={m.info.id} m={m} open={m.info.id === tab} onOpen={() => go(m.info.id)} />
-            ))}
-          </nav>
-          <div className="tabs">
-            <button aria-pressed={!!picked} onClick={() => go(picked?.info.id ?? 'broadcast')}>
-              자세히
-            </button>
-            <button aria-pressed={tab === JOURNAL} onClick={() => go(JOURNAL)}>
-              기록
-            </button>
-            {!me?.support && (
-              <button aria-pressed={tab === SETTINGS} onClick={() => go(SETTINGS)}>
-                설정
-              </button>
-            )}
-          </div>
-          {/* 전용 화면이 필요한 모듈만 따로 두고, 나머지는 공통 화면으로 본다 */}
-          {picked?.info.id === 'broadcast' && <Broadcast m={picked} fill={fill} />}
-          {picked?.info.id === 'automation' && <Automation m={picked} modules={modules} />}
-          {picked && !['broadcast', 'automation'].includes(picked.info.id) && (
-            <ModulePanel m={picked} />
-          )}
-          {tab === SETTINGS && <Settings />}
-          {tab === JOURNAL && (
-            <Journal
-              items={journal}
-              names={
-                new Map([
-                  ['support', SUPPORT_NAME],
-                  ...modules.map(({ info }) => [info.id, info.name] as const),
-                ])
-              }
-            />
+          <button className="more" aria-expanded={more} onClick={() => setMore(!more)}>
+            {more ? '간단히 보기' : '자세히 보기'}
+          </button>
+          {more && (
+            <>
+              <nav className="tiles" aria-label="프로그램과 장비">
+                {modules.map((m) => (
+                  <Tile
+                    key={m.info.id}
+                    m={m}
+                    open={m.info.id === tab}
+                    onOpen={() => go(m.info.id)}
+                  />
+                ))}
+              </nav>
+              <div className="tabs">
+                <button aria-pressed={!!picked} onClick={() => go(picked?.info.id ?? 'broadcast')}>
+                  자세히
+                </button>
+                <button aria-pressed={tab === JOURNAL} onClick={() => go(JOURNAL)}>
+                  기록
+                </button>
+                {settings && (
+                  <button aria-pressed={tab === SETTINGS} onClick={() => go(SETTINGS)}>
+                    설정
+                  </button>
+                )}
+              </div>
+              {/* 전용 화면이 필요한 모듈만 따로 두고, 나머지는 공통 화면으로 본다 */}
+              {picked?.info.id === 'broadcast' && <Broadcast m={picked} fill={fill} />}
+              {picked?.info.id === 'automation' && <Automation m={picked} modules={modules} />}
+              {picked && !['broadcast', 'automation'].includes(picked.info.id) && (
+                <ModulePanel m={picked} />
+              )}
+              {tab === SETTINGS && settings && <Settings />}
+              {tab === JOURNAL && (
+                <Journal
+                  items={journal}
+                  names={
+                    new Map([
+                      ['support', SUPPORT_NAME],
+                      ['access', '접속'],
+                      ...modules.map(({ info }) => [info.id, info.name] as const),
+                    ])
+                  }
+                />
+              )}
+            </>
           )}
         </main>
       )}
       <footer>
+        {me && !me.local && !me.support && (
+          <p>
+            {me.name} ({ROLES[me.role]}) <button onClick={() => void leave()}>나가기</button>
+          </p>
+        )}
         개발자 KIM YEONGDO · 이음길 {board && `v${board.version}`}
         {board?.newVersion && ` · 새 버전이 있습니다: ${board.newVersion} (설정 → 업데이트)`}
       </footer>
-      <Popups />
+      <Popups band={!more} />
       <Ask />
       <Why />
       {toast && (

@@ -20,6 +20,7 @@ import { createPc } from './modules/pc.ts'
 import { fakeSegment, type Images, type Segment } from './modules/broadcast/cutout.ts'
 import { createSubtitle } from './modules/subtitle.ts'
 import { createWaiting, WAITING } from './modules/waiting.ts'
+import { createAccess } from './server/access.ts'
 import { startServer, type Options } from './server/server.ts'
 import { OBS_DEFAULT, openSettings, type Settings } from './settings.ts'
 
@@ -173,6 +174,7 @@ export async function startApp(
     | 'openTunnel'
     | 'telegramUrl'
     | 'autoStart'
+    | 'phone'
   > & {
     db: Db
     settings: Settings
@@ -186,12 +188,17 @@ export async function startApp(
     youtube: BroadcastOptions['youtube']
     /** 연습 모드로만 켠다(npm run demo) */
     demoOnly?: boolean
+    /** PIN 과 문, 설정 잠금을 처음으로 되돌리고 켠다 */
+    resetPin?: boolean
   },
   /** 바꾸다가 실패했을 때 */
   onFail: (e: unknown) => void = () => {},
 ) {
   const { db, settings, log = NO_LOG, folder, youtube, demoOnly = false, ...more } = options
-  const { shotFolder, images, segment, ...rest } = more
+  const { shotFolder, images, segment, resetPin, ...rest } = more
+  // 연습 모드로 바꿔도 들어온 휴대폰이 PIN 을 다시 넣지 않게 서버 밖에 둔다
+  const access = createAccess(db)
+  if (resetPin) access.reset()
   const modelFolder = join(folder, 'models')
   const demoLog: Log = { ...log, add: (kind, data) => log.add(kind, { ...data, demo: true }) }
   let demo = demoOnly ? await makeDemo(demoLog, images) : undefined
@@ -225,6 +232,7 @@ export async function startApp(
         modules,
         demo: !!demo,
         setDemo,
+        access,
       })
       return { ...server, onAir: () => broadcast.air.onAir() }
     } catch (e) {

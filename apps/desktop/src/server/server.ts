@@ -1,6 +1,6 @@
 // 앱 내부 서버: 화면 파일을 내주고, 상태판을 WebSocket 으로 보낸다.
 // 방송실 PC 창은 이 PC 에서만 닿는 문(127.0.0.1)으로만 들어온다. 원격 지원의 문은 요청한 동안만 따로 연다(support.ts).
-// 휴대폰용 문은 Phase 6 에서 따로 연다.
+// 휴대폰용 문은 켰을 때만 따로 연다(door.ts). 누가 무엇을 할 수 있는지는 answer 와 api 에서 가린다.
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -8,6 +8,7 @@ import nodePath, { extname } from 'node:path'
 import { WebSocketServer, type WebSocket } from 'ws'
 import {
   PC_NAME,
+  type AccessView,
   type Api,
   type Board,
   type ClientMessage,
@@ -16,7 +17,7 @@ import {
   type ObsInput,
   type ServerMessage,
 } from '../../../../packages/shared/api.ts'
-import type { Module } from '../../../../packages/shared/module.ts'
+import { ROLES, type Module } from '../../../../packages/shared/module.ts'
 import { createAutomation } from '../automation/automation.ts'
 import { isButton } from '../automation/buttons.ts'
 import type { Db } from '../db/db.ts'
@@ -29,11 +30,19 @@ import { createNotify } from '../notify/notify.ts'
 import { createTelegram } from '../notify/telegram.ts'
 import type { Settings } from '../settings.ts'
 import type { Updater } from '../updater.ts'
+import { createAccess, type Access, type Session } from './access.ts'
+import { createDoor } from './door.ts'
 import { cleanParams, createSupport, type Guest, type OpenTunnel } from './support.ts'
 
 const FLUSH_MS = 100 // 바뀐 상태를 모아서 보내는 간격
 const TICK_MS = 1000 // 시간표와 경고를 보는 간격
 const JOURNAL_MAX = 500
+/** 휴대폰에는 Wi-Fi 가 막히지 않게 천천히 보내고, 끊긴 것을 화면이 알 수 있게 바뀐 것이 없어도 가끔 보낸다 */
+const PHONE_MS = 1000
+const BEAT_MS = 5000
+const BACKLOG = 64 * 1024
+/** 서버가 접속을 끝냄(내보냄, 시간 지남, PIN 바뀜) */
+const ENDED = 4001
 /** 원격 지원 링크로 붙어 열쇠를 내지 않는 화면을 두는 시간. 자리가 정해져 있어 진짜 지원이 못 들어온다 */
 const ENTER_MS = 10_000
 /** 원격 지원에서 처음 훑을 때 보내는 기록과 문제 기록의 줄 수 */
@@ -65,8 +74,31 @@ export const SUPPORT_CAN: ReadonlySet<string> = new Set<keyof Api>([
   ] as const),
 ])
 
-/** guest: 원격 지원 링크로 붙은 화면. 열쇠를 내기 전에는 me 가 없다 */
-type Peer = { ws: WebSocket; me?: Me; guest?: Guest }
+/** 보기 역할이 부를 수 있는 기능. 여기 없는 것은 모두 막는다 */
+export const VIEWER_CAN: ReadonlySet<string> = new Set<keyof Api>([
+  ...([
+    'journal',
+    'today',
+    'checks',
+    'preview',
+    'thumbnail',
+    'automation',
+    'logError',
+    'resume',
+    'logout',
+  ] as const),
+])
+
+/** guest: 원격 지원 링크로 붙은 화면. phone: 휴대폰용 문으로 붙은 화면. 열쇠나 PIN 을 내기 전에는 me 가 없다 */
+type Peer = {
+  ws: WebSocket
+  me?: Me
+  guest?: Guest
+  phone?: { ip: string; session?: Session }
+  /** 상태판이 바뀌었는데 아직 보내지 않음, 마지막으로 보낸 때 */
+  old?: boolean
+  sentAt?: number
+}
 
 export type Options = {
   db: Db
@@ -88,6 +120,10 @@ export type Options = {
   updater?: Updater
   /** 원격 지원 때 인터넷 주소를 얻는 법. 없으면 원격 지원을 쓸 수 없다 */
   openTunnel?: OpenTunnel
+  /** PIN 과 접속. 연습 모드로 바꿔도 휴대폰이 그대로 이어지게 밖에서 넣는다 */
+  access?: Access
+  /** 휴대폰용 문을 열 곳. 없으면 휴대폰을 쓸 수 없다 */
+  phone?: { host: string; port: number }
   /** 가상 텔레그램의 주소. 없으면 진짜 텔레그램 */
   telegramUrl?: string
   /** PC 를 켤 때 함께 켜기. 설치한 앱에만 있다 */
@@ -113,7 +149,7 @@ export function uiFile(uiDir: string, address: string, { join, sep } = nodePath)
 
 export async function startServer(o: Options) {
   const { db, log = NO_LOG, uiDir, version = '', devOrigin, settings, demo = false, updater } = o
-  const { now = Date.now, autoStart } = o
+  const { now = Date.now, autoStart, access = createAccess(db) } = o
   // 경고와 텔레그램은 흐른 시간만 잰다. PC 시계를 뒤로 맞춰도 멈추지 않게 따로 잰다
   const steady = o.now ?? (() => performance.now())
   const peers = new Set<Peer>()
@@ -148,10 +184,40 @@ export async function startServer(o: Options) {
   const noteSetting = (me: Me, text: string) => addNote(me.name, `설정: ${text}`)
   function adminOnly(me: Me) {
     if (me.role !== 'admin') throw new Error(ADMIN_ONLY)
+    if (me.local) access.touch()
   }
   function pcAdmin(me: Me, what: string) {
     adminOnly(me)
     if (!me.local) throw new Error(`${what} 방송실 PC에서만 바꿀 수 있습니다.`)
+  }
+  /** 연습하다가 진짜 PIN 과 문을 바꾸지 않게 */
+  function doorAdmin(me: Me, what: string) {
+    pcAdmin(me, what)
+    if (demo) throw new Error(`연습 모드에서는 ${what} 바꿀 수 없습니다.`)
+  }
+  const accessView = (): AccessView => ({
+    ...door.state(),
+    pins: access.pins(),
+    lock: access.lock(),
+    devices: access.sessions().map((s) => ({
+      ...{ id: s.id, name: s.name, role: s.role, ip: s.ip, at: s.at },
+      online: [...peers].some((p) => p.phone?.session === s),
+    })),
+  })
+  const accessNote = (who: string, text: string) => addNote(who, text, '', 'access')
+  const manyWrong = (where: string) => () =>
+    accessNote('이음길', `${where}에서 PIN을 5번 틀려 1분 동안 막았습니다`)
+  /** 접속이 끝난 기기를 끊고, 설정 잠금이 바뀌었으면 방송실 PC 의 역할을 맞춘다 */
+  function sweep() {
+    const role = access.pcRole()
+    for (const p of peers) {
+      const { session } = p.phone ?? {}
+      // 나가기나 시간이 끝났다는 답이 먼저 가게 한다
+      if (session && !access.valid(session)) setImmediate(() => p.ws.close(ENDED, 'session ended'))
+      if (!p.me?.local || p.me.role === role) continue
+      p.me = { ...p.me, role }
+      send(p, { t: 'me', me: p.me })
+    }
   }
   function onAir() {
     if (!o.broadcast) throw new Error('방송 모듈이 없습니다.')
@@ -222,7 +288,8 @@ export async function startServer(o: Options) {
   }
   /** 하나가 잘못돼도 다른 것은 계속 돈다 */
   function tick() {
-    for (const job of [() => automation?.tick(), () => notify.tick(), () => void telegram.pump()])
+    const jobs = [() => automation?.tick(), notify.tick, () => void telegram.pump(), sweep]
+    for (const job of jobs)
       try {
         job()
       } catch (e) {
@@ -246,7 +313,8 @@ export async function startServer(o: Options) {
     }
   }
 
-  const files = async (req: IncomingMessage, res: ServerResponse) => {
+  /** socket: 이 화면이 붙을 WebSocket 주소. 옛 Safari 는 'self' 에 넣어 주지 않는다 */
+  const files = async (req: IncomingMessage, res: ServerResponse, socket = '') => {
     try {
       const file = uiFile(uiDir, req.url!)
       if (!file) throw new Error('화면 폴더 밖')
@@ -254,19 +322,20 @@ export async function startServer(o: Options) {
       res.writeHead(200, {
         'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
         'content-security-policy':
-          "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'",
+          `default-src 'self'; connect-src 'self' ${socket}; ` +
+          "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'",
       })
       res.end(body)
     } catch {
       res.writeHead(404).end()
     }
   }
-  const http = createServer(files)
+  const http = createServer((req, res) => void files(req, res))
   const support = createSupport({
     openTunnel: o.openTunnel,
     hub,
     log,
-    page: files,
+    page: (req, res) => void files(req, res),
     join(ws, guest) {
       serve({ ws, guest })
     },
@@ -288,6 +357,15 @@ export async function startServer(o: Options) {
   function tellSupport() {
     for (const p of peers) if (p.me) send(p, { t: 'support', support: support.state(p.me) })
   }
+  const door = createDoor({
+    ...(o.phone ?? { host: '127.0.0.1', port: 0 }),
+    page: (req, res, socket) => void files(req, res, socket),
+    join(ws, ip) {
+      const peer: Peer = { ws, phone: { ip } }
+      serve(peer)
+      send(peer, { t: 'login' })
+    },
+  })
   http.listen(o.port, '127.0.0.1')
   await once(http, 'listening')
   const url = `http://127.0.0.1:${(http.address() as { port: number }).port}`
@@ -471,6 +549,59 @@ export async function startServer(o: Options) {
         ? '이음길에서만 뺐습니다. 유튜브에 올린 그림은 그대로이니, 바꾸려면 새 그림을 넣어 올려 주세요.'
         : `썸네일 그림을 ${done}.`
     },
+    access(me) {
+      // 설정 화면이 되풀이해 읽으므로, 잠기는 때를 미루지 않게 역할만 본다
+      if (me.role !== 'admin') throw new Error(ADMIN_ONLY)
+      return accessView()
+    },
+    async savePin(me, role, pin) {
+      doorAdmin(me, 'PIN은')
+      await access.savePin(role, pin)
+      sweep()
+      accessNote(me.name, `설정: ${ROLES[role]} PIN을 ${pin ? '정했습니다' : '지웠습니다'}`)
+      return accessView()
+    },
+    async setDoor(me, on) {
+      doorAdmin(me, '휴대폰 접속은')
+      if (!o.phone) throw new Error('여기서는 휴대폰 접속을 쓸 수 없습니다.')
+      if (on === true && !access.pins().length) throw new Error('먼저 역할의 PIN을 정해 주세요.')
+      await door.turn(on === true)
+      access.setDoor(on === true)
+      accessNote(me.name, `설정: 휴대폰 접속을 ${on === true ? '켰습니다' : '껐습니다'}`)
+      return accessView()
+    },
+    setLock(me, on) {
+      doorAdmin(me, '설정 잠금은')
+      access.setLock(on === true)
+      sweep()
+      accessNote(me.name, `설정: 설정 잠금을 ${on === true ? '켰습니다' : '껐습니다'}`)
+      return accessView()
+    },
+    async unlock(me, pin) {
+      if (!me.local) throw new Error('설정 잠금은 방송실 PC에서만 풀 수 있습니다.')
+      await access.unlock(pin, manyWrong(PC_NAME))
+      sweep()
+    },
+    lockNow(me) {
+      if (!me.local) throw new Error('설정은 방송실 PC에서만 잠글 수 있습니다.')
+      access.lockNow()
+      sweep()
+    },
+    kick(me, id) {
+      adminOnly(me)
+      const found = access.sessions().find((s) => s.id === Number(id))
+      if (!found) return
+      access.kick(found.id)
+      sweep()
+      // 「」 안의 글은 원격 지원으로 나갈 때 가려진다
+      accessNote(me.name, `「${found.name}」의 접속을 끊었습니다`)
+    },
+    login() {
+      throw new Error('이미 들어와 있습니다.')
+    },
+    resume: () => true,
+    // 휴대폰은 answer 에서 내보낸다. 방송실 PC 는 나갈 것이 없다
+    logout: () => {},
     startSupport(me, problem, names) {
       if (!me.local || me.role === 'viewer')
         throw new Error('원격 지원은 방송실 PC에서만 요청할 수 있습니다.')
@@ -503,9 +634,29 @@ export async function startServer(o: Options) {
     if (me.support) tellSupport()
     else send(peer, { t: 'support', support: support.state(me) })
   }
+  /** 휴대폰이 들어오는 길. PIN 이나 전에 받은 열쇠로만 들어온다 */
+  async function enter(peer: Peer, phone: { ip: string; session?: Session }, msg: ClientMessage) {
+    const accept = (s: Session) => {
+      phone.session = s
+      welcome(peer, { name: s.name, role: s.role, local: false })
+    }
+    if (msg.name === 'resume') {
+      const found = access.resume(msg.args[0])
+      if (found) accept(found)
+      return !!found
+    }
+    if (msg.name !== 'login') throw new Error('먼저 PIN을 넣어 주세요.')
+    const { ip } = phone
+    const [name, pin] = msg.args
+    const { token, session } = await access.login(ip, name, pin, manyWrong(`휴대폰(${ip})`))
+    accept(session)
+    accessNote(session.name, `휴대폰으로 들어왔습니다(${ROLES[session.role]})`)
+    return token
+  }
   /** 화면이 부른 기능 하나 */
   function answer(peer: Peer, msg: ClientMessage): unknown {
-    const { me, guest } = peer
+    if (peer.me?.local) sweep()
+    const { me, guest, phone } = peer
     if (typeof msg.name !== 'string' || !Array.isArray(msg.args) || !Object.hasOwn(api, msg.name))
       throw new Error('모르는 요청입니다.')
     if (guest && !me) {
@@ -514,9 +665,19 @@ export async function startServer(o: Options) {
       welcome(peer, guest.me)
       return true
     }
+    if (phone && !me) return enter(peer, phone, msg)
+    if (phone?.session && !access.valid(phone.session)) {
+      sweep()
+      throw new Error('접속 시간이 끝났습니다. PIN을 다시 넣어 주세요.')
+    }
+    if (phone?.session && msg.name === 'logout') {
+      access.kick(phone.session.id)
+      return sweep()
+    }
     guest?.check()
     if (guest && !SUPPORT_CAN.has(msg.name))
       throw new Error('원격 지원에서는 보기와 제안만 할 수 있습니다.')
+    if (!guest && me!.role === 'viewer' && !VIEWER_CAN.has(msg.name)) throw new Error(VIEW_ONLY)
     return (api[msg.name] as (me: Me, ...args: unknown[]) => unknown)(me!, ...msg.args)
   }
   function serve(peer: Peer) {
@@ -541,8 +702,8 @@ export async function startServer(o: Options) {
         send(peer, { t: 'reply', id: msg.id, value: await answer(peer, msg) })
       } catch (e) {
         const error = (e as Error).message
-        // 링크로 붙은 쪽이 문제 기록을 채우지 못하게 한다
-        if (!peer.guest)
+        // 링크로 붙은 쪽과 아직 PIN 을 넣지 않은 쪽이 문제 기록을 채우지 못하게 한다
+        if (!peer.guest && peer.me)
           log.add('error', { name: String(msg.name).slice(0, 40), error: scrub(error) })
         send(peer, { t: 'reply', id: msg.id, error })
       }
@@ -551,16 +712,29 @@ export async function startServer(o: Options) {
   wss.on('connection', (ws) => {
     const peer: Peer = { ws }
     serve(peer)
-    welcome(peer, { name: PC_NAME, role: 'admin', local: true })
+    welcome(peer, { name: PC_NAME, role: access.pcRole(), local: true })
   })
 
   const flush = setInterval(() => {
     support.expire()
-    if (!changed) return
+    if (changed) for (const p of peers) p.old = true
     changed = false
-    broadcast({ t: 'board', board: board() })
+    const at = performance.now()
+    let msg: ServerMessage | undefined
+    for (const p of peers) {
+      const since = at - (p.sentAt ?? 0)
+      const wait = p.phone && (since < PHONE_MS || p.ws.bufferedAmount > BACKLOG)
+      if (!p.me || wait || !(p.old || (p.phone && since > BEAT_MS))) continue
+      p.old = false
+      p.sentAt = at
+      msg ??= { t: 'board', board: board() }
+      send(p, msg)
+    }
   }, FLUSH_MS)
   const ticking = setInterval(tick, TICK_MS)
+  // 못 열면 설정의 「휴대폰·태블릿」 칸에 이유가 보인다. 이음길은 그대로 쓴다
+  if (o.phone && access.door())
+    void door.turn(true).catch((e: Error) => log.add('door-fail', { error: scrub(e.message) }))
 
   return {
     url,
@@ -579,6 +753,7 @@ export async function startServer(o: Options) {
       clearInterval(ticking)
       deaf?.()
       support.stop('이음길을 끄거나 연습 모드를 바꿈', true)
+      door.close()
       hub.close()
       for (const ws of wss.clients) ws.terminate()
       wss.close()

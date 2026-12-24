@@ -1,15 +1,16 @@
 // 예배 버튼 줄: 예배 때 누르는 버튼을 누르는 차례대로 늘어놓는다. 자리와 크기가 바뀌지 않아 두 번 눌러도 옆 버튼이 눌리지 않는다.
 import type { ModuleView } from '../../../packages/shared/api.ts'
-import { run } from './store.ts'
+import { run, useCan } from './store.ts'
 
 /** 이 줄에 놓는 방송 모듈의 동작, 누르는 차례대로 */
 export const FLOW = ['prepare', 'start', 'worship', 'sermon', 'sermonEnd', 'waiting', 'end']
 
 /** fill: 값을 적어야 하는 동작을 눌렀을 때. 적는 칸으로 데려간다 */
 export function Flow({ modules, fill }: { modules: ModuleView[]; fill: () => void }) {
+  const can = useCan()
   const broadcast = modules.find((m) => m.info.id === 'broadcast')
   const list = FLOW.flatMap((id) => broadcast?.status.actions.find((a) => a.id === id) ?? [])
-  if (!list.length) return null
+  if (!list.length || !can) return null
   const turn = list.find((a) => a.next)
   return (
     <section className="flow" aria-label="예배 버튼">

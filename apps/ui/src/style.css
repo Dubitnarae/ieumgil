@@ -140,8 +140,14 @@ main {
   font-weight: 800;
   letter-spacing: -0.02em;
 }
+/* 까닭이 길어져도 예배 버튼이 밀리지 않게 늘 두 줄만큼이다. 다 못 보인 경고는 아래의 띠에 있다 */
 .hero p {
+  display: -webkit-box;
+  height: 3em;
+  overflow: hidden;
   color: var(--text2);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .kpis {
   display: grid;
@@ -866,6 +872,40 @@ details > summary {
   border-radius: 8px;
 }
 
+/* 좁은 화면에서만 쓴다 */
+.more {
+  display: none;
+}
+.login {
+  max-width: 480px;
+  margin: 0 auto;
+}
+.devices {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+}
+.devices li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--surface2);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.devices button {
+  flex: none;
+}
+.actions [aria-pressed='true'] {
+  border-color: var(--accent);
+}
+.form form {
+  display: grid;
+  gap: 8px;
+}
+
 footer {
   padding: 4px 20px 20px;
   color: var(--text2);
@@ -882,6 +922,24 @@ footer {
   }
   .hero h1 {
     font-size: 21px;
+  }
+  .hero-main {
+    flex-basis: 100%;
+  }
+  header .dim {
+    display: none;
+  }
+  .more {
+    display: block;
+  }
+  /* 물음이 떠 있어도 끝까지 내리면 예배 버튼과 나가기가 가려지지 않게 한다 */
+  .popups:not(.alone) {
+    right: 12px;
+    bottom: 12px;
+    max-height: 45vh;
+  }
+  #root:has(.popups:not(.alone)) {
+    padding-bottom: 47vh;
   }
   .tiles,
   .flow-row {

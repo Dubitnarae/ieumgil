@@ -13,7 +13,7 @@ import type {
 import type { Card } from './thumb.ts'
 
 export const PC_NAME = '방송실 PC'
-/** local: 방송실 PC 의 창인지(휴대폰·태블릿이 아닌지) */
+/** local: 방송실 PC 의 창인지(휴대폰·태블릿이 아닌지). 설정을 잠가 두면 방송실 PC 도 봉사자다 */
 export type Me = {
   name: string
   role: Role
@@ -115,6 +115,29 @@ export type Board = {
   /** 지금 이어지는 경고 가운데 [괜찮음]을 누르지 않은 것 */
   alerts: BoardAlert[]
   prompts: Prompt[]
+}
+
+/** 들어온 휴대폰·태블릿. online: 지금 화면이 붙어 있는지 */
+export type Device = {
+  id: number
+  name: string
+  role: Role
+  ip: string
+  at: number
+  online: boolean
+}
+/** 휴대폰용 문과 권한. PIN 은 정해 두었는지만 알린다 */
+export type AccessView = {
+  on: boolean
+  /** 휴대폰에서 열 주소. 앞의 것부터 써 본다 */
+  urls: string[]
+  /** 문을 열지 못한 이유. 없으면 빈 글 */
+  problem: string
+  /** PIN 을 정해 둔 역할 */
+  pins: Role[]
+  devices: Device[]
+  /** 방송실 PC 의 설정을 관리자 PIN 으로 잠그는지 */
+  lock: boolean
 }
 
 /** 새 버전. found: 있음, loading: 받는 중, ready: 다 받아 끌 때 설치함 */
@@ -427,6 +450,21 @@ export type Api = {
   ) => string
   /** 지난번 썸네일에 쓴 사람(data URL). 없으면 null */
   lastPerson: () => string | null
+  /** 휴대폰용 문과 들어온 기기. 관리자만 */
+  access: () => AccessView
+  /** 역할의 PIN. 빈 글이면 그 역할로 들어오지 못한다. 이 아래 다섯은 방송실 PC 에서만 */
+  savePin: (role: Role, pin: string) => AccessView
+  setDoor: (on: boolean) => AccessView
+  setLock: (on: boolean) => AccessView
+  /** 잠근 설정을 관리자 PIN 으로 연다. 관리자 일을 10분 쉬면 다시 잠긴다 */
+  unlock: (pin: string) => void
+  lockNow: () => void
+  /** 들어온 기기를 내보낸다. 관리자만 */
+  kick: (id: number) => void
+  /** 아래 셋은 휴대폰에서 쓴다. 들어오면 다음에 PIN 없이 들어올 열쇠를 돌려준다 */
+  login: (name: string, pin: string) => string
+  resume: (token: string) => boolean
+  logout: () => void
   /** 원격 지원을 연다. 방송실 PC 에서만. 열리거나 실패할 때까지 기다린다.
    *  names 가 true 면 사람·채널 이름과 화면 그림도 보낸다 */
   startSupport: (problem: string, names: boolean) => void
@@ -443,6 +481,8 @@ export type Api = {
 /** 서버 → 화면 */
 export type ServerMessage =
   | { t: 'me'; me: Me }
+  /** 휴대폰: PIN 을 넣거나 열쇠로 들어와야 함 */
+  | { t: 'login' }
   | { t: 'board'; board: Board }
   | { t: 'journal'; item: JournalItem }
   /** 원격 지원 중이 아니면 null */

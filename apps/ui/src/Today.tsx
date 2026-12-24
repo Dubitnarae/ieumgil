@@ -17,7 +17,7 @@ import { makeTitle, TITLE_MAX, titleProblem } from '../../../packages/shared/tit
 import { HEIGHT, sheet, toJpg, WIDTH } from './draw.ts'
 import { forgetWorks, Maker, useWork } from './Maker.tsx'
 import { Actions, clock, usePoll } from './parts.tsx'
-import { api, run as start, toast, useStore } from './store.ts'
+import { api, run as start, toast, useCan, useStore } from './store.ts'
 
 const LOAD_MS = 1000
 const STEP_STATES: Record<RunView['steps'][number]['state'], string> = {
@@ -109,6 +109,7 @@ function Run(p: Props & { run: RunView; load: () => Promise<void> }) {
     redraw((n) => n + 1)
   }
   const admin = useStore((s) => s.me?.role === 'admin')
+  const can = useCan()
   const { work, change, clear } = useWork(id)
   const { sermon, passage } = { ...run, ...draft }
   const title = makeTitle(sermon, run.day, run.service)
@@ -126,49 +127,60 @@ function Run(p: Props & { run: RunView; load: () => Promise<void> }) {
       </p>
       {run.state === 'done' ? <After run={run} /> : run.state !== 'live' && <Checks />}
       <div className="today">
-        <form
-          className="form"
-          onSubmit={(e) => {
-            e.preventDefault()
-            const sent = drafts.get(id)
-            void start(module, 'prepare', { sermon, passage }).then(async (ok) => {
-              await load()
-              // 준비하는 사이에 더 적은 것은 지우지 않는다
-              if (ok && drafts.get(id) === sent) setDraft({})
-            })
-          }}
-        >
-          <label>
-            <span>설교 제목</span>
-            <input
-              ref={first}
-              required
-              value={sermon}
-              onChange={(e) => setDraft({ ...draft, sermon: e.target.value })}
-            />
-          </label>
-          <label>
-            <span>성경 본문 (비워도 됨)</span>
-            <input
-              value={passage}
-              onChange={(e) => setDraft({ ...draft, passage: e.target.value })}
-            />
-          </label>
-          <div className="preview">
-            <small>
-              유튜브 제목 {title.length}/{TITLE_MAX}
-            </small>
-            <p>{sermon.trim() ? title : '설교 제목을 적으면 여기에 보입니다.'}</p>
-            {problem && <p className="wrong">{problem}</p>}
+        {!can && (
+          <div className="form">
+            <p>
+              설교 제목: <b>{run.sermon || '아직 적지 않음'}</b>
+            </p>
+            {run.passage && <p>성경 본문: {run.passage}</p>}
+            {run.broadcast && <Watch {...run.broadcast} />}
           </div>
-          <div className="action">
-            <button className="primary" disabled={!!blocked || !!problem}>
-              {run.state === 'planned' || run.state === 'done' ? '방송 준비' : '다시 준비'}
-            </button>
-            {blocked && <small>{blocked}</small>}
-          </div>
-          {run.broadcast && <Watch {...run.broadcast} />}
-        </form>
+        )}
+        {can && (
+          <form
+            className="form"
+            onSubmit={(e) => {
+              e.preventDefault()
+              const sent = drafts.get(id)
+              void start(module, 'prepare', { sermon, passage }).then(async (ok) => {
+                await load()
+                // 준비하는 사이에 더 적은 것은 지우지 않는다
+                if (ok && drafts.get(id) === sent) setDraft({})
+              })
+            }}
+          >
+            <label>
+              <span>설교 제목</span>
+              <input
+                ref={first}
+                required
+                value={sermon}
+                onChange={(e) => setDraft({ ...draft, sermon: e.target.value })}
+              />
+            </label>
+            <label>
+              <span>성경 본문 (비워도 됨)</span>
+              <input
+                value={passage}
+                onChange={(e) => setDraft({ ...draft, passage: e.target.value })}
+              />
+            </label>
+            <div className="preview">
+              <small>
+                유튜브 제목 {title.length}/{TITLE_MAX}
+              </small>
+              <p>{sermon.trim() ? title : '설교 제목을 적으면 여기에 보입니다.'}</p>
+              {problem && <p className="wrong">{problem}</p>}
+            </div>
+            <div className="action">
+              <button className="primary" disabled={!!blocked || !!problem}>
+                {run.state === 'planned' || run.state === 'done' ? '방송 준비' : '다시 준비'}
+              </button>
+              {blocked && <small>{blocked}</small>}
+            </div>
+            {run.broadcast && <Watch {...run.broadcast} />}
+          </form>
+        )}
         <div className="form">
           <ol className="steps">
             {run.steps.map((s) => (

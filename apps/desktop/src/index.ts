@@ -12,6 +12,7 @@ import { openSettings } from './settings.ts'
 import { createUpdater } from './updater.ts'
 
 const PORT = 8940
+const PHONE_PORT = 8941
 const AWAKE_MS = 5000
 const RELOAD_MS = 1000
 const RECHECK_MS = 5 * 60_000
@@ -165,6 +166,10 @@ else {
           settings,
           updater,
           demoOnly,
+          // 관리자 PIN 을 잊었을 때(docs/SETUP.md)
+          resetPin: process.argv.includes('--reset-pin'),
+          // 가상 장비로 시험할 때는 이 PC 안에서만 연다. Windows 방화벽 창도 뜨지 않는다
+          phone: { host: fake || demoOnly ? '127.0.0.1' : '0.0.0.0', port: PHONE_PORT },
           // 가상 장비로 시험할 때는 인터넷에 열지 않는다
           openTunnel: fake
             ? localTunnel

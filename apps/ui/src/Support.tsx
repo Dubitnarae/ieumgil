@@ -1,8 +1,7 @@
 // 원격 지원: 설정의 요청 칸, 지원 중 띠, 지원 쪽이 보낸 글과 제안 카드, 지원 쪽이 쓰는 칸
 import { useState } from 'react'
-import { encode } from 'uqr'
 import type { SupportItem } from '../../../packages/shared/api.ts'
-import { clock, Modal } from './parts.tsx'
+import { clock, Modal, Qr } from './parts.tsx'
 import { api, ask, settle, toast, useStore } from './store.ts'
 
 const fail = (e: Error) => toast(e.message)
@@ -174,18 +173,6 @@ function Reason({ why }: { why: { label: string; answer: (reason: string) => voi
         </div>
       </form>
     </Modal>
-  )
-}
-
-function Qr({ text }: { text: string }) {
-  const { data, size } = encode(text, { border: 2 })
-  const path = data
-    .flatMap((row, y) => row.map((on, x) => (on ? `M${x} ${y}h1v1h-1z` : '')))
-    .join('')
-  return (
-    <svg className="qr" viewBox={`0 0 ${size} ${size}`} role="img" aria-label="링크의 QR 코드">
-      <path d={path} />
-    </svg>
   )
 }
 

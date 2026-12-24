@@ -1,7 +1,8 @@
 // 모듈 화면들이 함께 쓰는 부품: 경고, 숫자 칸, 막대, 동작 버튼, 되풀이해 읽기
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
+import { encode } from 'uqr'
 import type { ActionInfo, Alert, Metric, Params } from '../../../packages/shared/module.ts'
-import { run, useStore } from './store.ts'
+import { run, useCan, useStore } from './store.ts'
 
 export const clock = (at: number) => new Date(at).toLocaleTimeString('sv')
 /** 오늘 일이면 시각만, 아니면 날짜도 */
@@ -52,6 +53,18 @@ export function usePoll(load: () => void, ms: number) {
       document.removeEventListener('visibilitychange', tick)
     }
   }, [ms])
+}
+
+export function Qr({ text }: { text: string }) {
+  const { data, size } = encode(text, { border: 2 })
+  const path = data
+    .flatMap((row, y) => row.map((on, x) => (on ? `M${x} ${y}h1v1h-1z` : '')))
+    .join('')
+  return (
+    <svg className="qr" viewBox={`0 0 ${size} ${size}`} role="img" aria-label="링크의 QR 코드">
+      <path d={path} />
+    </svg>
+  )
 }
 
 /** 0–1 막대. 색은 칸에 고정하고 보이는 길이만 바꿔, 커질수록 초록→노랑→빨강이 된다(OBS 막대와 같은 자리).
@@ -149,7 +162,8 @@ export function Fill(p: {
 export function Actions({ module, list }: { module: string; list: ActionInfo[] }) {
   /** 값을 넣는 칸을 펼친 동작 */
   const [open, setOpen] = useState('')
-  if (!list.length) return null
+  const can = useCan()
+  if (!list.length || !can) return null
   const filling = list.find((a) => a.id === open)
   return (
     <>

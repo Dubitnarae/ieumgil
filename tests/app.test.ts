@@ -203,3 +203,29 @@ test('갑자기 꺼져 남은 연습 폴더는 다음 연습 때 지우고, 요�
   await connect(app.url)
   expect(names.map((n) => existsSync(n))).toEqual([false, true])
 })
+
+test('연습 모드로 바꾸고 돌아와도 들어온 휴대폰은 PIN 을 다시 넣지 않고, 연습에서는 PIN 과 문을 못 바꾼다', async () => {
+  const app = await start({ phone: { host: '127.0.0.1', port: 0 } })
+  const real = await connect(app.url)
+  await real.call('savePin', 'volunteer', '24681357')
+  const door = async (screen: typeof real) => {
+    const { value } = await vi.waitFor(async () => {
+      const r = await screen.call('access')
+      expect(r.value.on).toBe(true)
+      return r
+    })
+    return joinServer(value.urls[0])
+  }
+  expect((await real.call('setDoor', true)).error).toBeUndefined()
+  const token = (await (await door(real)).call('login', '김가상', '24681357')).value
+  await real.call('setDemo', true)
+  const demo = await switched(app.url, true)
+  const phone = await door(demo)
+  expect((await phone.call('resume', token)).value).toBe(true)
+  await vi.waitFor(() => expect(phone.seen.board?.demo).toBe(true))
+  expect((await demo.call('savePin', 'volunteer', '')).error).toContain('연습 모드')
+  expect((await demo.call('setDoor', false)).error).toContain('연습 모드')
+  await demo.call('setDemo', false)
+  const back = await door(await switched(app.url, false))
+  expect((await back.call('resume', token)).value).toBe(true)
+}, 30_000)

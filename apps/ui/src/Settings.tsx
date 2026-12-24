@@ -10,6 +10,7 @@ import {
   type SettingsView,
 } from '../../../packages/shared/api.ts'
 import { Demo, Update } from './About.tsx'
+import { Lock, Phones, Unlock } from './Access.tsx'
 import { AutoStart, Telegram } from './Notices.tsx'
 import { Services } from './Services.tsx'
 import { api, ask, toast, useStore } from './store.ts'
@@ -50,19 +51,33 @@ function Pick(p: {
   )
 }
 
-export const Settings = () => (
-  <>
-    <Obs />
-    <Youtube />
-    <Services />
-    <Subtitle />
-    <Telegram />
-    <AutoStart />
-    <Support />
-    <Demo />
-    <Update />
-  </>
-)
+export function Settings() {
+  const admin = useStore((s) => s.me?.role === 'admin')
+  // 방송실 PC 의 설정을 잠가 둠. 도움을 청하고 연습하는 것은 누구나 한다
+  if (!admin)
+    return (
+      <>
+        <Unlock />
+        <Support />
+        <Demo />
+      </>
+    )
+  return (
+    <>
+      <Obs />
+      <Youtube />
+      <Services />
+      <Subtitle />
+      <Telegram />
+      <AutoStart />
+      <Phones />
+      <Lock />
+      <Support />
+      <Demo />
+      <Update />
+    </>
+  )
+}
 
 function Obs() {
   const [saved, setSaved] = useState<SettingsView | null>(null)

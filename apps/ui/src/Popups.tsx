@@ -82,13 +82,14 @@ function Question({ p, calm, answers }: { p: Prompt; calm: boolean; answers: boo
   )
 }
 
-/** alone: 작은 창에 혼자 뜰 때 */
-export function Popups({ alone = false }: { alone?: boolean }) {
+/** alone: 작은 창에 혼자 뜰 때. band: 경고 띠가 바로 보이는 휴대폰이라 위험은 띠에만 둘 때 */
+export function Popups({ alone = false, band = false }: { alone?: boolean; band?: boolean }) {
   const ready = useStore((s) => !!s.board)
   const prompts = useStore((s) => s.board?.prompts) ?? []
   const alerts = useStore((s) => s.board?.alerts) ?? []
   const answers = useAnswers()
-  const bad = alerts.filter((a) => a.level === 'bad')
+  // [괜찮음]을 누를 수 없는 사람에게는 치울 길이 없어 화면을 계속 가린다
+  const bad = band || !answers ? [] : alerts.filter((a) => a.level === 'bad')
   const about = [...prompts.map((p) => p.id), ...bad.map((a) => `${a.module}/${a.id}`)].join(' ')
   const [settled, setSettled] = useState('')
   useEffect(() => {
