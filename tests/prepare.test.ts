@@ -153,6 +153,9 @@ test('방송 준비: 비공개 방송을 만들어 전용 키에 걸고, 재생�
     day: '2026-12-27',
     service: '주일2부예배',
     start: '11:30',
+    serviceId: 'sunday2',
+    turns: [{ id: 'sunday2', name: '주일2부예배', day: '2026-12-27', start: '11:30' }],
+    picked: false,
     state: 'ready',
     sermon: '가상 설교',
     passage: '가상복음 1:1',
@@ -883,7 +886,7 @@ test('상태판은 DB 와 유튜브를 읽지 않고 만든다', async () => {
   await press()
   const before = yt.requests.length
   const read = vi.spyOn(db, 'runs')
-  const readService = vi.spyOn(db, 'getService')
+  const readService = vi.spyOn(db, 'services')
   for (let n = 0; n < 20; n++) broadcast.status()
   expect(read).not.toHaveBeenCalled()
   expect(readService).not.toHaveBeenCalled()
@@ -937,7 +940,7 @@ test('봉사자는 방송 준비와 썸네일까지, 보기 역할과 자동 실
   })
   expect(made()).toHaveLength(1)
   for (const me of [volunteer, viewer]) {
-    expect(() => api.service(me)).toThrow('관리자만')
+    expect(() => api.services(me)).toThrow('관리자만')
     expect(() => api.saveService(me, SUNDAY2)).toThrow('관리자만')
     expect(() => api.lastBroadcast(me)).toThrow('관리자만')
   }
@@ -961,7 +964,7 @@ test('기록에 회차가 적히고, 평일에 다른 일을 한 것은 다음 �
   expect(last()).toMatchObject({
     service: '',
     who: '방송실 PC',
-    text: '설정: 예배 종류 공개 범위, 설교자을(를) 바꿨습니다',
+    text: '설정: 예배 종류 「주일2부예배」의 공개 범위, 설교자을(를) 바꿨습니다',
   })
   api.setThumbnail(PC, jpg(1))
   expect(last()).toMatchObject({ service: '2026-12-27 sunday2', text: '썸네일 그림을 넣었습니다' })
@@ -1119,4 +1122,201 @@ test('PC 시계가 틀린 채 켜져 지난주 회차를 골랐어도, 그 예�
   })
   expect(made().map((b) => b.snippet)).toEqual([before])
   expect(today().day).toBe('2027-01-03')
+})
+
+// ── 예배가 여럿일 때(Phase 12) ─────────────────────────────
+const add = (patch: Partial<ServiceSettings>) =>
+  broadcast.prepare.addService({ ...SUNDAY2, playlist: '', ...patch }, () => undefined)
+const first = { name: '가상 1부', start: '09:00', end: '10:20' }
+const go = (korean: string) => void (clock.t = at(korean))
+const now = () => `${today().day} ${today().service}`
+/** 유튜브에서 켜졌다 끝난 것처럼 만든다 */
+function finish(korean: string) {
+  const run = broadcast.prepare.all().findLast((r) => r.state === 'ready')!
+  yt.broadcasts.get(run.broadcastId)!.status.lifeCycleStatus = 'complete'
+  Object.assign(run, { state: 'done', startedAt: at(korean) - 60 * MIN, endedAt: at(korean) })
+  broadcast.prepare.save(run)
+}
+
+test('예배가 여럿이면 때에 맞는 것을 다룬다: 앞 예배의 끝 시각이 지나면 다음, 다 마치면 자정까지 마지막 것', async () => {
+  await ready()
+  add(first)
+  add({ name: '가상 수요', weekday: 3, start: '19:30', end: '20:30' })
+  go('2026-12-25T10:00')
+  add({ name: '가상 성탄', date: '2026-12-25', start: '11:00', end: '12:00' })
+  expect(now()).toBe('2026-12-25 가상 성탄')
+  go('2026-12-25T12:00')
+  expect(today().turns.map((t) => `${t.day} ${t.name}`)).toEqual([
+    '2026-12-27 가상 1부',
+    '2026-12-27 주일2부예배',
+    '2026-12-30 가상 수요',
+  ])
+  expect(now()).toBe('2026-12-27 가상 1부')
+  expect(await press()).toMatchObject({ ok: true })
+  // 재생목록을 정하지 않았으면 넣지 않는다
+  expect(step('playlist')).toMatchObject({ state: 'skipped', text: '정한 재생목록이 없습니다' })
+  expect(made()[0].snippet.title).toBe('가상 설교｜2026.12.27 가상 1부')
+  // 끝 시각 전에 마쳤으면 잘못 끝낸 것일 수 있어 그대로 둔다
+  go('2026-12-27T10:10')
+  finish('2026-12-27T10:10')
+  expect(now()).toBe('2026-12-27 가상 1부')
+  go('2026-12-27T10:20')
+  expect(now()).toBe('2026-12-27 주일2부예배')
+  expect(today()).toMatchObject({ state: 'planned', sermon: '', picked: false })
+  expect(await press('둘째 설교')).toMatchObject({ ok: true })
+  expect(made().map((b) => b.snippet.title)).toEqual([
+    '가상 설교｜2026.12.27 가상 1부',
+    '둘째 설교｜2026.12.27 주일2부예배',
+  ])
+  // 늦게 끝나면 마친 뒤 1분은 그 회차다. 누가 끝냈는지가 다음 예배의 기록에 적히지 않게
+  go('2026-12-27T13:20')
+  finish('2026-12-27T13:20')
+  go('2026-12-27T23:59')
+  expect(now()).toBe('2026-12-27 주일2부예배')
+  go('2026-12-28T00:00')
+  expect(now()).toBe('2026-12-30 가상 수요')
+})
+
+test('앞 예배가 끝 시각을 넘겨 끝나면 1분 뒤에 다음 예배로 넘어가고, 그사이 다시 준비하면 그 예배에 머문다', async () => {
+  await ready()
+  add(first)
+  await press()
+  go('2026-12-27T10:25')
+  finish('2026-12-27T10:25')
+  expect(now()).toBe('2026-12-27 가상 1부')
+  expect(broadcast.prepare.runKey()).toMatch(/^2026-12-27 s/)
+  // 잘못 끝내서 바로 다시 준비한다
+  expect(await press()).toMatchObject({ ok: true })
+  expect(today()).toMatchObject({ service: '가상 1부', state: 'ready' })
+  expect(today().key).toMatch(/ 2$/)
+  go('2026-12-27T10:50')
+  expect(now()).toBe('2026-12-27 가상 1부')
+  // 30분이 지나도 시작하지 않으면 다음 예배를 막지 않는다
+  go('2026-12-27T10:56')
+  expect(now()).toBe('2026-12-27 주일2부예배')
+  // 같은 키에 걸린 채 남은 것은 무엇을 해야 하는지 알려 주고, 정리하면 다음 예배를 준비할 수 있다
+  expect(await press()).toMatchObject({
+    ok: false,
+    text: expect.stringContaining('[지난 회차 정리]'),
+  })
+  expect(await act('cleanup')).toMatchObject({ ok: true })
+  expect(await press()).toMatchObject({ ok: true })
+  expect(today()).toMatchObject({ service: '주일2부예배', state: 'ready' })
+  expect(made()).toHaveLength(2)
+})
+
+test('특별 예배가 있는 날은 시각이 겹치는 매주 예배를 대신한다', async () => {
+  await ready()
+  add({ name: '가상 연합', date: '2026-12-27', start: '11:00', end: '12:30' })
+  add(first)
+  expect(today().turns.map((t) => `${t.day} ${t.name}`)).toEqual([
+    '2026-12-27 가상 1부',
+    '2026-12-27 가상 연합',
+    '2027-01-03 주일2부예배',
+  ])
+  go('2026-12-27T10:30')
+  expect(now()).toBe('2026-12-27 가상 연합')
+  go('2026-12-27T12:30')
+  expect(now()).toBe('2027-01-03 가상 1부')
+})
+
+test('다룰 예배를 고르면 껐다 켜도 남고, 그 예배가 끝나면 풀린다. 마친 예배로 돌아간 것은 다음 예배 1시간 전에 풀린다', async () => {
+  await ready()
+  const one = add(first)
+  add({ name: '가상 수요', weekday: 3, start: '19:30', end: '20:30' })
+  expect(broadcast.prepare.pick('sunday2')).toBe(
+    '「주일2부예배」(12/27 11:30)을(를) 다룹니다. 그 앞의 「가상 1부」(12/27 09:00)은(는) 시간표와 경고가 쉽니다.',
+  )
+  expect(today()).toMatchObject({ service: '주일2부예배', picked: true })
+  restart()
+  expect(today()).toMatchObject({ service: '주일2부예배', picked: true })
+  await vi.waitFor(() => expect(broadcast.youtube.trouble()).toBe(''))
+  expect(await press()).toMatchObject({ ok: true })
+  // 때에 맞는 것을 고르면 풀린다. 한 번에 한 예배만 준비할 수 있다
+  expect(broadcast.prepare.pick(one.id)).toBe('「가상 1부」(12/27 09:00)을(를) 다룹니다.')
+  expect(today().picked).toBe(false)
+  expect(await press()).toMatchObject({
+    ok: false,
+    text: expect.stringContaining('한 번에 한 예배만 준비합니다'),
+  })
+  expect(made()).toHaveLength(1)
+
+  broadcast.prepare.pick('sunday2')
+  go('2026-12-27T13:05')
+  finish('2026-12-27T12:55')
+  // 고른 예배까지 끝났다
+  expect(today()).toMatchObject({ service: '주일2부예배', picked: false })
+  // 수요일: 마친 것이 없어 앞의 것으로는 돌아갈 수 없고, 다음 주 것만 있다
+  go('2026-12-30T10:00')
+  expect(now()).toBe('2026-12-30 가상 수요')
+  expect(() => broadcast.prepare.pick('없는 것')).toThrow('찾지 못했습니다')
+})
+
+test('마친 앞 예배를 다시 골라 썸네일을 바꿀 수 있지만, 다음 예배 1시간 전에는 저절로 돌아온다', async () => {
+  await ready()
+  const one = add(first)
+  await press()
+  go('2026-12-27T10:21')
+  finish('2026-12-27T10:15')
+  expect(now()).toBe('2026-12-27 주일2부예배')
+  expect(broadcast.prepare.pick(one.id)).toBe(
+    '「가상 1부」(12/27 09:00)을(를) 다룹니다. 「주일2부예배」(12/27 11:30) 1시간 전에 저절로 돌아갑니다.',
+  )
+  broadcast.prepare.putPicture(jpg(7))
+  expect(await act('thumbnail')).toMatchObject({ ok: true })
+  expect(yt.thumbnails.size).toBe(1)
+  go('2026-12-27T10:30')
+  expect(today()).toMatchObject({ service: '주일2부예배', picked: false, picture: '' })
+  expect(() => broadcast.prepare.pick(one.id)).toThrow('1시간이 남지 않았습니다')
+  // 오늘 것이 다 끝나면 언제든 돌아갈 수 있다
+  await press()
+  go('2026-12-27T15:00')
+  finish('2026-12-27T13:00')
+  broadcast.prepare.pick(one.id)
+  go('2026-12-27T23:00')
+  expect(now()).toBe('2026-12-27 가상 1부')
+})
+
+test('준비하는 도중에 앞 예배의 끝 시각이 지나도 하던 예배를 끝까지 준비한다', async () => {
+  await ready()
+  add(first)
+  go('2026-12-27T10:19')
+  let went = 0
+  const real = broadcast.prepare.current().key
+  const timer = setInterval(() => {
+    if (yt.requests.includes('liveBroadcasts.insert') && !went++) go('2026-12-27T10:21')
+  }, 1)
+  const r = await press()
+  clearInterval(timer)
+  expect(r).toMatchObject({ ok: true })
+  expect(went).toBeGreaterThan(0)
+  const run = broadcast.prepare.all().find((x) => x.key === real)!
+  expect(run).toMatchObject({ state: 'ready', broadcastId: made()[0].id })
+  expect(made()).toHaveLength(1)
+})
+
+test('준비한 방송이 있는 예배는 지울 수 없고, 관리자만 더하고 지우며, 이름은 원격 지원에서 가린다', async () => {
+  await ready()
+  const { api } = await serve()
+  const volunteer: Me = { name: '봉사자', role: 'volunteer', local: false }
+  const viewer: Me = { name: '보는 사람', role: 'viewer', local: false }
+  const input = { ...SUNDAY2, ...first, preacher: '이가상 목사' }
+  for (const me of [volunteer, viewer]) {
+    expect(() => api.addService(me, input, 'sunday2')).toThrow('관리자만')
+    expect(() => api.removeService(me, 'sunday2')).toThrow('관리자만')
+  }
+  const one = await api.addService(PC, input, 'sunday2')
+  expect(db.journal(1)[0].text).toBe('설정: 예배 종류 「가상 1부」을(를) 더했습니다')
+  expect(broadcast.names()).toContain('이가상 목사')
+  expect(() => api.pickService(viewer, 'sunday2')).toThrow('보기만')
+  expect(await api.pickService(volunteer, 'sunday2')).toContain('다룹니다')
+  expect(await api.pickService(volunteer, one.id)).toContain('다룹니다')
+  await press()
+  expect(() => api.removeService(PC, one.id)).toThrow('준비한 방송(12/27)이 있어')
+  go('2026-12-28T09:00')
+  api.removeService(PC, one.id)
+  expect(today().turns).toHaveLength(1)
+  // 지운 예배의 남은 방송도 정리할 수 있다
+  expect(await act('cleanup')).toMatchObject({ ok: true })
+  expect(made()).toEqual([])
 })

@@ -448,6 +448,8 @@ export async function startServer(o: Options) {
   })
   wss.on('error', (e) => log.add('server-fail', { error: scrub(e.message) }))
 
+  /** 화면이 보내지 않은 값은 JSON 을 거치며 null 이 된다 */
+  const serviceId = (id: unknown) => String(id || onAir().prepare.current().service)
   const seenText = (x: unknown) => (typeof x === 'string' ? x : x === true)
   /** 화면이 부를 수 있는 기능. 인자는 밖에서 온 값이므로 그대로 믿지 않는다 */
   const api: {
@@ -469,12 +471,14 @@ export async function startServer(o: Options) {
       const by = { name: me.name, role: me.role, how: 'button' } as const
       return timetable().press(button, cleanParams(params), by, seenText(confirmed))
     },
-    automation: () => timetable().view(),
-    saveAutomation(me, input) {
+    automation: (_me, id) => timetable().view(serviceId(id)),
+    saveAutomation(me, input, id) {
       adminOnly(me)
-      const names = timetable().save(input)
-      if (names.length) noteSetting(me, `시간표 ${names.join(', ')}을(를) 바꿨습니다`)
-      return timetable().view()
+      const which = serviceId(id)
+      const names = timetable().save(input, which)
+      const { name } = onAir().prepare.serviceOf({ service: which })
+      if (names.length) noteSetting(me, `「${name}」 시간표 ${names.join(', ')}을(를) 바꿨습니다`)
+      return timetable().view(which)
     },
     answerPrompt(me, id, what, params, confirmed) {
       if (me.role === 'viewer') throw new Error(VIEW_ONLY)
@@ -596,16 +600,35 @@ export async function startServer(o: Options) {
     makeStreamKey: (me, again) => setUp(me, (b) => b.streamKey.make(again === true)),
     putStreamKey: (me) => setUp(me, (b) => b.streamKey.put()),
     restoreStreamKey: (me) => setUp(me, (b) => b.streamKey.restore()),
-    service(me) {
+    services(me) {
       adminOnly(me)
-      return onAir().prepare.service()
+      return onAir().prepare.services()
     },
     saveService(me, input) {
       adminOnly(me)
       const { prepare } = onAir()
       const names = prepare.saveService(input)
-      if (names.length) noteSetting(me, `예배 종류 ${names.join(', ')}을(를) 바꿨습니다`)
-      return prepare.service()
+      const saved = prepare.serviceOf({ service: input.id })
+      if (names.length)
+        noteSetting(me, `예배 종류 「${saved.name}」의 ${names.join(', ')}을(를) 바꿨습니다`)
+      return saved
+    },
+    addService(me, input, from) {
+      adminOnly(me)
+      const table = timetable()
+      const made = onAir().prepare.addService(input, (s) => table.copyFor(serviceId(from), s))
+      noteSetting(me, `예배 종류 「${made.name}」을(를) 더했습니다`)
+      return made
+    },
+    removeService(me, id) {
+      adminOnly(me)
+      noteSetting(me, `예배 종류 「${onAir().prepare.removeService(id)}」을(를) 지웠습니다`)
+    },
+    pickService(me, id) {
+      if (me.role === 'viewer') throw new Error(VIEW_ONLY)
+      const text = onAir().prepare.pick(id)
+      addNote(me.name, `예배 고르기: ${text}`)
+      return text
     },
     lastBroadcast(me) {
       adminOnly(me)

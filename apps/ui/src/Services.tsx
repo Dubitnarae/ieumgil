@@ -1,54 +1,132 @@
-// 설정의 「예배 종류」 칸: 방송을 만들 때 쓰는 이름·시각·재생목록·공개 범위. 검사와 저장은 서버(api.saveService)가 한다.
+// 설정의 「예배 종류」 칸: 예배마다 방송을 만들 때 쓰는 이름·시각·재생목록·공개 범위. 더하고 지우는 것도 여기서 한다.
+// 검사와 저장은 서버(api.saveService, addService)가 한다.
 import { useEffect, useState } from 'react'
 import { PRIVACIES, type Privacy, type ServiceSettings } from '../../../packages/shared/api.ts'
-import { api, toast, useStore } from './store.ts'
+import { DAYS, onDay } from './parts.tsx'
+import { api, settle, toast, useStore } from './store.ts'
 
 /** 고친 칸만 둔다. 10분 뒤 설정이 다시 잠겨도 적던 글이 남게 화면 밖에 두고, 연습 모드의 것은 따로 둔다 */
-const drafts = new Map<boolean, Partial<ServiceSettings>>()
-/** 저장했거나 되돌렸거나 연습이 끝났을 때 */
-export const forgetService = (demo: boolean) => void drafts.delete(demo)
-
-const DAYS = ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일']
+const drafts = new Map<string, Partial<ServiceSettings>>()
+/** 아직 더하지 않은 예배의 id */
+const NEW = ''
+/** 연습이 끝났거나 휴대폰에서 나갔을 때 */
+export function forgetService(demo: boolean) {
+  for (const key of drafts.keys()) if (key.startsWith(`${demo} `)) drafts.delete(key)
+}
+const fail = (e: unknown) => toast((e as Error).message)
 
 export function Services() {
   const admin = useStore((s) => s.me?.role === 'admin')
   return (
     <section className="card">
       <h2>예배 종류</h2>
-      {admin ? <Service /> : <p className="empty">예배 종류는 관리자만 보고 바꿀 수 있습니다.</p>}
+      {admin ? <List /> : <p className="empty">예배 종류는 관리자만 보고 바꿀 수 있습니다.</p>}
     </section>
   )
 }
 
-function Service() {
-  const [saved, setSaved] = useState<ServiceSettings | null>(null)
+function List() {
+  const [list, setList] = useState<ServiceSettings[] | null>(null)
+  const [id, setId] = useState('')
+  /** 새 예배가 시간표와 값을 베낄 예배. 새로 더하는 중이 아니면 빈 글 */
+  const [from, setFrom] = useState('')
+  const load = () => api.services().then(setList, fail)
+  useEffect(() => void load(), [])
+  if (!list) return <p className="empty">예배 종류를 읽는 중입니다.</p>
+
+  const source = list.find((s) => s.id === from)
+  const saved = list.find((s) => s.id === id) ?? list[0]
+  const open = (next: string) => {
+    setId(next)
+    setFrom('')
+  }
+  const remove = async () => {
+    const ok = await settle(async (confirmed) => {
+      if (!confirmed) {
+        const text = `「${saved.name}」을(를) 지웁니다. 이 예배의 시간표도 없어집니다. 지난 방송과 기록은 남습니다.`
+        return { ok: false, need: 'confirm', text }
+      }
+      await api.removeService(saved.id)
+      return { ok: true, text: `「${saved.name}」을(를) 지웠습니다.` }
+    })
+    if (ok) await load()
+  }
+  if (source)
+    return (
+      <Service
+        key={NEW}
+        saved={{ ...source, id: NEW, name: '', playlist: '', privacy: 'private' }}
+        from={source}
+        done={(made) => void load().then(() => open(made?.id ?? source.id))}
+      />
+    )
+  return (
+    <>
+      <div className="form">
+        <label>
+          <span>예배</span>
+          <select value={saved.id} onChange={(e) => open(e.target.value)}>
+            {list.map((s) => (
+              <option key={s.id} value={s.id}>
+                {`${s.name} · ${s.date ? onDay(s.date) : `매주 ${DAYS[s.weekday]}`} ${s.start}`}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="actions">
+          <button type="button" onClick={() => setFrom(saved.id)}>
+            복사해서 새 예배 더하기
+          </button>
+          {list.length > 1 && (
+            <button type="button" onClick={() => void remove()}>
+              이 예배 지우기
+            </button>
+          )}
+        </div>
+      </div>
+      <Service key={saved.id} saved={saved} done={() => void load()} />
+    </>
+  )
+}
+
+/** 예배 하나를 고친다. from 이 있으면 그것을 베껴 새로 더한다 */
+function Service(p: {
+  saved: ServiceSettings
+  from?: ServiceSettings
+  /** 저장했거나, 더하지 않고 그만두었을 때 */
+  done: (saved?: ServiceSettings) => void
+}) {
+  const { saved, from, done } = p
   const demo = useStore((s) => !!s.board?.demo)
   const [, redraw] = useState(0)
   const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    api.service().then(setSaved, (e: Error) => toast(e.message))
-  }, [])
-  if (!saved) return <p className="empty">예배 종류를 읽는 중입니다.</p>
 
-  const draft = drafts.get(demo)
+  const key = `${demo} ${saved.id}`
+  const draft = drafts.get(key)
   const s = { ...saved, ...draft }
   // 유튜브의 답을 기다리는 동안 고친 다른 칸을 되돌리지 않게, 그때의 값에 더한다
   const set = (patch: Partial<ServiceSettings>) => {
-    drafts.set(demo, { ...drafts.get(demo), ...patch })
+    drafts.set(key, { ...drafts.get(key), ...patch })
     redraw((n) => n + 1)
   }
   const forget = () => {
-    forgetService(demo)
+    drafts.delete(key)
     redraw((n) => n + 1)
   }
   const save = async () => {
     try {
-      // 그사이 다른 기기에서 바꾼 칸을 옛값으로 되돌리지 않게, 지금 값에 고친 칸만 얹는다
-      setSaved(await api.saveService({ ...(await api.service()), ...draft }))
+      let next
+      if (from) next = await api.addService(s, from.id)
+      else {
+        // 그사이 다른 기기에서 바꾼 칸을 옛값으로 되돌리지 않게, 지금 값에 고친 칸만 얹는다
+        const now = (await api.services()).find((x) => x.id === saved.id) ?? saved
+        next = await api.saveService({ ...now, ...draft })
+      }
       forget()
-      toast('저장했습니다.')
+      done(next)
+      toast(from ? '더했습니다. 시간표의 시각도 확인해 주세요.' : '저장했습니다.')
     } catch (e) {
-      toast((e as Error).message)
+      fail(e)
     }
   }
   const bring = async () => {
@@ -58,7 +136,7 @@ function Service() {
       set({ category, description })
       toast(`「${title}」에서 가져왔습니다. 확인하고 [저장]을 눌러 주세요.`)
     } catch (e) {
-      toast((e as Error).message)
+      fail(e)
     }
     setBusy(false)
   }
@@ -70,6 +148,12 @@ function Service() {
         void save()
       }}
     >
+      {from && (
+        <p>
+          새 예배입니다. 「{from.name}」의 값을 베껴 왔으니 다른 것만 고쳐 주세요. 시간표와 함께
+          하는 일은 시각에 맞춰 옮겨 둡니다.
+        </p>
+      )}
       <label>
         <span>예배 이름</span>
         <input
@@ -82,15 +166,39 @@ function Service() {
       </label>
       <div className="row">
         <label>
-          <span>요일</span>
-          <select value={s.weekday} onChange={(e) => set({ weekday: Number(e.target.value) })}>
+          <span>하는 날</span>
+          <select
+            value={s.date ? 'once' : s.weekday}
+            onChange={(e) =>
+              set(
+                e.target.value === 'once'
+                  ? { date: new Date().toLocaleDateString('sv') }
+                  : { weekday: Number(e.target.value), date: '' },
+              )
+            }
+          >
             {DAYS.map((name, n) => (
               <option key={name} value={n}>
-                {name}
+                매주 {name}
               </option>
             ))}
+            <option value="once">하루만(특별 예배)</option>
           </select>
         </label>
+        {s.date && (
+          <label>
+            <span>날짜</span>
+            <input
+              required
+              type="date"
+              value={s.date}
+              // 지우면 매주 하는 예배로 바뀌므로 빈 값은 받지 않는다
+              onChange={(e) => e.target.value && set({ date: e.target.value })}
+            />
+          </label>
+        )}
+      </div>
+      <div className="row">
         <label>
           <span>시작 시각</span>
           <input
@@ -122,14 +230,16 @@ function Service() {
         <small>비공개로 한 번 시험해 보고, 잘 되면 공개로 바꿔 주세요.</small>
       </label>
       <label>
-        <span>재생목록 이름</span>
+        <span>재생목록 이름 (비워도 됨)</span>
         <input
-          required
           maxLength={50}
           value={s.playlist}
           onChange={(e) => set({ playlist: e.target.value })}
         />
-        <small>유튜브에 있는 재생목록 이름과 똑같이 적습니다. 새로 만들지는 않습니다.</small>
+        <small>
+          유튜브에 있는 재생목록 이름과 똑같이 적습니다. 새로 만들지는 않습니다. 비워 두면 넣지
+          않습니다.
+        </small>
       </label>
       <label>
         <span>설교자</span>
@@ -195,14 +305,26 @@ function Service() {
           <small>지난 설명을 그대로 가져옵니다. 설교마다 바뀌는 부분은 지우고 저장해 주세요.</small>
         </label>
       </fieldset>
+      {s.date && (
+        <small>
+          하루만 하는 예배는 그날 시각이 겹치는 매주 예배를 대신합니다. 자정을 넘기는 예배는 끝
+          시각을 23:59로 적고, 자정이 지나면 [방송 종료]를 직접 눌러 주세요.
+        </small>
+      )}
       {draft && <p className="alert">아직 저장하지 않은 것이 있습니다.</p>}
       <div className="actions">
         <button className="primary" disabled={!draft}>
-          저장
+          {from ? '더하기' : '저장'}
         </button>
-        {draft && (
-          <button type="button" onClick={forget}>
-            되돌리기
+        {(draft || from) && (
+          <button
+            type="button"
+            onClick={() => {
+              forget()
+              if (from) done()
+            }}
+          >
+            {from ? '그만두기' : '되돌리기'}
           </button>
         )}
       </div>

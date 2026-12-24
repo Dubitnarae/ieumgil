@@ -13,6 +13,7 @@ import {
   type Prompt,
   type Rule,
   type RuleResult,
+  type ServiceSettings,
   type Step,
 } from '../../../../packages/shared/api.ts'
 import type {
@@ -28,7 +29,7 @@ import { asks, type Hub } from '../hub/hub.ts'
 import { scrub, type Log } from '../log.ts'
 import type { BroadcastModule } from '../modules/broadcast/broadcast.ts'
 import { short } from '../modules/broadcast/prepare.ts'
-import { dayOf } from '../modules/broadcast/runs.ts'
+import { dayOf, timeOf } from '../modules/broadcast/runs.ts'
 import { createButtons, isButton, isOwn } from './buttons.ts'
 
 const MIN = 60_000
@@ -104,8 +105,9 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
   const { prepare } = broadcast
   // PC 시계가 틀려도 맞는 시각에 돌게 유튜브의 시각을 쓴다
   const clock = broadcast.youtube.clock
-  let conf = read()
-  const buttons = createButtons(hub, (id) => conf.steps[id])
+  /** 예배마다 시간표와 버튼 묶음이 따로 있다 */
+  const tables = new Map<string, Automation>()
+  const buttons = createButtons(hub, (id) => conf().steps[id])
   let change = () => {}
   let lastId = 0
   /** rows 가 어느 날의 것인지 */
@@ -118,15 +120,20 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
   let timed = false
 
   /** 저장한 것. 나중에 버튼이 늘어도 빠진 줄은 처음 값으로 채운다 */
-  function read(): Automation {
-    const kept = (prepare.automation() ?? {}) as Partial<Automation>
-    return {
-      rules: RULES.map((r) => kept.rules?.find((k) => k.button === r.button) ?? r),
-      steps: { ...STEPS, ...kept.steps },
+  function tableOf(id: string): Automation {
+    let table = tables.get(id)
+    if (!table) {
+      const kept = (prepare.automation(id) ?? {}) as Partial<Automation>
+      table = {
+        rules: RULES.map((r) => kept.rules?.find((k) => k.button === r.button) ?? r),
+        steps: { ...STEPS, ...kept.steps },
+      }
+      tables.set(id, table)
     }
+    return table
   }
-
-  const timeOf = (day: string, hm: string) => Date.parse(`${day}T${hm}:00+09:00`)
+  /** 지금 다루는 예배의 것 */
+  const conf = () => tableOf(prepare.current().service)
   /** 전용 키도 만들지 않은 이음길은 아직 방송에 쓰지 않는 것이라 묻지 않는다 */
   const ready = () => !!broadcast.streamKey.streamId()
   const today = () => ready() && prepare.current().day === dayOf(clock())
@@ -194,7 +201,7 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     if (a?.running || buttons.busy(r.button) || broadcast.air.working()) return
     // 안 됐거나 놓친 것을 사람이 해냈다. 적어 두지 않으면 나중에 화면을 바꿀 때 옛 경고가 다시 뜬다
     const late = row?.result === 'failed' || row?.result === 'missed'
-    if (late && conf.steps[r.button].length === 1 && buttons.own(r.button)?.done)
+    if (late && conf().steps[r.button].length === 1 && buttons.own(r.button)?.done)
       return put(r, key, 'done', '나중에 되었습니다')
     if (r.mode === 'off' || settled(r) || c < due - lead) return void asking.delete(r.button)
     const wait = r.lateMin * MIN
@@ -263,7 +270,7 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
       early.clear()
       rows = new Map(db.ruleRuns(key).map((r) => [r.rule, r]))
       // 하는 도중에 이음길이 꺼졌다. 또 하지는 않지만 됐는지 모르므로 알린다
-      for (const r of conf.rules)
+      for (const r of conf().rules)
         if (rows.get(r.button)?.result === 'running')
           put(r, key, 'failed', '하는 도중에 이음길이 꺼졌습니다. 됐는지 확인해 주세요.')
     }
@@ -272,11 +279,11 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
       timed = broadcast.youtube.timed()
       for (const [id, a] of asking) if (!a.running) asking.delete(id)
     }
-    for (const r of conf.rules) step(r, day)
+    for (const r of conf().rules) step(r, day)
   }
 
   function prompts(): Prompt[] {
-    return conf.rules.flatMap((r) => {
+    return conf().rules.flatMap((r) => {
       const a = asking.get(r.button)
       const own = buttons.own(r.button)
       if (!a || (own?.done && !a.running)) return []
@@ -305,7 +312,7 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     confirmed: Confirmed,
   ): Promise<ActionResult> {
     const p = prompts().find((x) => x.id === id)
-    const r = conf.rules.find((x) => x.button === p?.button)
+    const r = conf().rules.find((x) => x.button === p?.button)
     const a = p && asking.get(p.button)
     if (!p || !r || !a || a.running) throw new Error('다른 화면에서 이미 답했거나 지난 물음입니다.')
     if (what === 'run') {
@@ -346,7 +353,7 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
       throw new Error(`[${name}]의 기다리는 시간은 1~60분입니다.`)
     return { button, at, mode: mode as Rule['mode'], lateMin: lateMin as number }
   }
-  function checkSteps(raw: unknown, button: ButtonId): Step[] {
+  function checkSteps(raw: unknown, button: ButtonId, before: Step[]): Step[] {
     const list = (Array.isArray(raw) ? raw : []).map(obj)
     if (list.length > STEPS_MAX)
       throw new Error(`[${BUTTONS[button]}]에는 ${STEPS_MAX}단계까지 넣을 수 있습니다.`)
@@ -358,7 +365,7 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
         throw new Error(`[${BUTTONS[action]}]은(는) 다른 버튼에 넣을 수 없습니다.`)
       const found = hub.action(module, action)
       // 같은 동작을 다른 값으로 두 번 넣을 수 있다. 연결이 없으면 값을 검사할 수 없어 저장한 것과 같아야 한다
-      const was = conf.steps[button].find(
+      const was = before.find(
         (k) =>
           k.module === module && k.action === action && (found || !differs(k.params, s.params)),
       )
@@ -382,13 +389,16 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
       throw new Error(`[${BUTTONS[button]}]의 방송 단계는 하나여야 합니다.`)
     return steps
   }
-  /** 검사해서 저장하고, 바뀐 것의 이름을 돌려준다 */
-  function save(raw: unknown): string[] {
+  /** 검사해서 그 예배의 것으로 저장하고, 바뀐 것의 이름을 돌려준다 */
+  function save(raw: unknown, service: string): string[] {
+    const old = tableOf(service)
     const given = obj(raw)
     const list = (Array.isArray(given.rules) ? given.rules : []).map(obj)
     const next = {
       rules: IDS.map((id) => checkRule(obj(list.find((r) => r.button === id)), id)),
-      steps: Object.fromEntries(IDS.map((id) => [id, checkSteps(obj(given.steps)[id], id)])),
+      steps: Object.fromEntries(
+        IDS.map((id) => [id, checkSteps(obj(given.steps)[id], id, old.steps[id])]),
+      ),
     } as Automation
     for (const r of next.rules) {
       const by = next.steps[r.button].find((s) => hub.action(s.module, s.action)?.auto === false)
@@ -398,33 +408,53 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
         )
     }
     const changed = IDS.filter(
-      (id, n) => differs(next.rules[n], conf.rules[n]) || differs(next.steps[id], conf.steps[id]),
+      (id, n) => differs(next.rules[n], old.rules[n]) || differs(next.steps[id], old.steps[id]),
     )
     if (!changed.length) return []
-    prepare.saveAutomation(next)
+    prepare.saveAutomation(service, next)
+    tables.set(service, next)
+    const names = changed.map((id) => `[${BUTTONS[id]}]`)
+    // 지금 돌고 있는 것은 다른 예배의 시간표다
+    if (service !== prepare.current().service) return names
     // 시각이나 방식을 바꾼 줄은 새로 정한 대로 한다. 앞서 다시 묻기로 한 것은 잊는다
     for (const [n, r] of next.rules.entries()) {
-      const was = conf.rules[n]
+      const was = old.rules[n]
       if (r.at === was.at && r.mode === was.mode) continue
       early.delete(r.button)
       const row = rows.get(r.button)
       if (row && putOff(row)) put(r, key, 'later', '', r.at === was.at ? row.until : 0)
     }
-    conf = next
     // 떠 있던 물음은 새 시간표로 다시 정한다
     for (const [id, a] of asking) if (!a.running) asking.delete(id)
     change()
-    return changed.map((id) => `[${BUTTONS[id]}]`)
+    return names
+  }
+  /** 새 예배가 쓸 시간표. from 의 것을 시작 시각(방송 종료는 끝 시각)이 다른 만큼 옮긴다.
+   *  처음 하는 예배이므로 저절로 하던 것은 물어보기로 둔다 */
+  function copyFor(from: string, s: ServiceSettings): Automation {
+    const { rules, steps } = tableOf(from)
+    const was = prepare.serviceOf({ service: from })
+    const minutes = (hm: string) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3))
+    const move = (r: Rule) => {
+      const by = r.button === 'end' ? [s.end, was.end] : [s.start, was.start]
+      const m = Math.min(Math.max(minutes(r.at) + minutes(by[0]) - minutes(by[1]), 0), 1439)
+      return [Math.floor(m / 60), m % 60].map((n) => String(n).padStart(2, '0')).join(':')
+    }
+    return {
+      rules: rules.map((r) => ({ ...r, at: move(r), mode: r.mode === 'auto' ? 'ask' : r.mode })),
+      steps,
+    }
   }
 
   // ── 이음 규격으로 내주기 ─────────────────────────────────
   function alerts(): Alert[] {
     if (!today()) return []
-    return conf.rules.flatMap((r) => {
+    const { rules, steps } = conf()
+    return rules.flatMap((r) => {
       const row = rows.get(r.button)
       if (!row || Math.abs(clock() - row.at) > TOLD_MS) return []
       // 묶음은 방송 단계가 됐어도 뒤의 단계가 안 됐을 수 있다
-      const more = row.result === 'failed' && conf.steps[r.button].length > 1
+      const more = row.result === 'failed' && steps[r.button].length > 1
       if (buttons.own(r.button)?.done && !more) return []
       const name = `${row.due} [${BUTTONS[r.button]}]`
       const at = row.at
@@ -453,19 +483,21 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     const c = clock()
     const passed = (r: Rule) =>
       over(r, day, c) || (c >= timeOf(day, r.at) && buttons.own(r.button)?.done)
-    return conf.rules
-      .filter((r) => r.mode !== 'off' && !settled(r) && !passed(r))
+    return conf()
+      .rules.filter((r) => r.mode !== 'off' && !settled(r) && !passed(r))
       .toSorted((a, b) => a.at.localeCompare(b.at))[0]
   }
-  function when() {
+  function when(service: string) {
     if (!ready()) return '이음길 전용 스트림 키를 만들면 돕니다'
-    const { day } = prepare.current()
-    return today() ? '오늘 돕니다' : `${short(day)}에 돕니다`
+    const run = prepare.current()
+    const day = service === run.service ? run.day : prepare.dayFor(service)
+    if (!day) return '날짜가 지난 예배입니다'
+    return day === dayOf(clock()) ? '오늘 돕니다' : `${short(day)}에 돕니다`
   }
   function status(): ModuleStatus {
     const list = alerts()
-    const rest = { detail: when(), metrics: [], alerts: list, actions: [] }
-    if (conf.rules.every((r) => r.mode === 'off'))
+    const rest = { detail: when(prepare.current().service), metrics: [], alerts: list, actions: [] }
+    if (conf().rules.every((r) => r.mode === 'off'))
       return { ...rest, level: 'off', headline: '꺼짐', detail: '모든 줄을 껐습니다' }
     if (!ready()) return { ...rest, level: 'off', headline: '설정 전' }
     const level = list.some((a) => a.level === 'bad') ? 'bad' : list.length ? 'warn' : 'ok'
@@ -498,12 +530,16 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     prompts,
     answer,
     save,
-    view(): AutomationView {
-      const results = today() ? [...rows.values()] : []
+    copyFor,
+    view(service: string): AutomationView {
+      const current = service === prepare.current().service
+      const results = current && today() ? [...rows.values()] : []
       return {
-        ...conf,
-        today: today(),
-        when: when(),
+        ...tableOf(service),
+        service,
+        name: prepare.serviceOf({ service }).name,
+        today: current && today(),
+        when: when(service),
         results: Object.fromEntries(
           results.map((r) => [r.rule, { result: r.result as RuleResult, at: r.at, text: r.text }]),
         ),

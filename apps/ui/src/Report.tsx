@@ -100,7 +100,7 @@ export function Journal({ recent, names }: { recent: JournalItem[]; names: Map<s
               <option value="">최근 기록</option>
               {runs.map((r) => (
                 <option key={r.key} value={r.key}>
-                  {`${r.day} ${new Date(r.at).toLocaleTimeString('sv').slice(0, 5)} · ${r.sermon || '제목 없음'}${r.secret ? ' (비공개 시험)' : ''}`}
+                  {`${r.day} ${new Date(r.at).toLocaleTimeString('sv').slice(0, 5)} ${r.service} · ${r.sermon || '제목 없음'}${r.secret ? ' (비공개 시험)' : ''}`}
                 </option>
               ))}
             </select>

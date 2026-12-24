@@ -23,7 +23,7 @@ import { scrub, type Log } from '../../log.ts'
 import { holder } from './alerts.ts'
 import { showing, type linkObs, type ObsState } from './obs.ts'
 import { early, find, LEFT, short, stateAt, type Prepare } from './prepare.ts'
-import { dayOf, type Run } from './runs.ts'
+import { dayOf, timeOf, type Run } from './runs.ts'
 import type { StreamKey } from './streamkey.ts'
 import type { Broadcast, StreamState, YoutubeError } from './youtube-api.ts'
 import type { Youtube } from './youtube.ts'
@@ -150,7 +150,7 @@ export function createOnAir(o: Options) {
 
   const isDay = (run: Run) => run.day === dayOf(youtube.clock())
   const clockOf = (run: Run, which: 'start' | 'end') =>
-    Date.parse(`${run.day}T${prepare.service()[which]}:00+09:00`)
+    timeOf(run.day, prepare.serviceOf(run)[which])
   /** 이 회차의 방송을 이음길 전용 키로 보내고 있는지 */
   const sending = () => obs().streaming && ours !== false
   /** OBS 가 송출을 시작하려고 연결하는 중인지 */
@@ -219,7 +219,9 @@ export function createOnAir(o: Options) {
         matching = false
       }
     }
-    const run = current()
+    let run = current()
+    // 다른 예배를 골라 두었어도, 유튜브에서 켜지는 것은 전용 키에 걸어 둔 방송이다
+    if (ours && run.state !== 'live' && !startable(run)) run = prepare.waiting() ?? run
     // 잘 나가고 있으면 앞서 실패한 것은 지난 일이다
     if (ours) failed = undefined
     if (ours && startable(run)) {
@@ -439,7 +441,11 @@ export function createOnAir(o: Options) {
     if (!usable(run)) add('today', 'bad', notReady(run))
     else {
       const wrong = run.state === 'live' ? '' : wrongDay(run)
-      add('today', wrong ? 'bad' : 'ok', wrong || `${short(run.day)} ${prepare.service().name}`)
+      add(
+        'today',
+        wrong ? 'bad' : 'ok',
+        wrong || `${short(run.day)} ${prepare.serviceOf(run).name}`,
+      )
     }
     add('login', trouble ? 'bad' : 'ok', trouble || `「${youtube.view().channel?.name ?? ''}」`)
     list.push(...remote)
@@ -754,7 +760,7 @@ export function createOnAir(o: Options) {
       confirm() {
         if (obs().streaming) return undefined
         const run = current()
-        const { name, start } = prepare.service()
+        const { name, start } = prepare.serviceOf(run)
         const lines = [`「${run.title}」`]
         if (resuming()) {
           const first = run.onMain && conf().mainScene ? '본 화면' : '대기 화면'
@@ -955,7 +961,7 @@ export function createOnAir(o: Options) {
     // 예배 시각에만 알린다. 아침에 다른 예배를 원래 키로 보내는 것은 잘못이 아니다
     const other = s.link === 'on' && s.streaming && ours === false
     after('other-key', startable(run) && other && inTime, 0, 'bad', TEXT.otherKey)
-    const { start } = prepare.service()
+    const { start } = prepare.serviceOf(run)
     after(
       'too-early',
       live && air && !priv(run) && clock < clockOf(run, 'start') - EARLY_MS,

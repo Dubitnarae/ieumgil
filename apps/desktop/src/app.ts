@@ -165,7 +165,7 @@ async function makeDemo(log: Log, images: Images) {
       worship: start,
       end,
     }
-    broadcast.prepare.saveAutomation({
+    broadcast.prepare.saveAutomation(broadcast.prepare.service().id, {
       rules: RULES.map((r) => ({
         ...r,
         at: at[r.button] ?? r.at,

@@ -12,6 +12,7 @@ export function Flow({ modules, fill }: { modules: ModuleView[]; fill: () => voi
   const list = FLOW.flatMap((id) => broadcast?.status.actions.find((a) => a.id === id) ?? [])
   if (!list.length || !can) return null
   const turn = list.find((a) => a.next)
+  const today = broadcast?.status.metrics.find((x) => x.id === 'today')
   return (
     <section className="flow" aria-label="예배 버튼">
       <div className="flow-row">
@@ -28,6 +29,12 @@ export function Flow({ modules, fill }: { modules: ModuleView[]; fill: () => voi
           </button>
         ))}
       </div>
+      {/* 예배가 여럿이면 지금 누르는 버튼이 어느 예배의 것인지 알아야 한다 */}
+      {today?.sub && (
+        <p>
+          <b>{today.sub}</b>
+        </p>
+      )}
       {turn?.blocked && <p>{turn.blocked}</p>}
     </section>
   )

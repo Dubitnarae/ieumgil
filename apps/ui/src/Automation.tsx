@@ -10,6 +10,7 @@ import {
   type Mode,
   type ModuleView,
   type Rule,
+  type ServiceSettings,
   type Step,
 } from '../../../packages/shared/api.ts'
 import { Alerts, clock, usePoll } from './parts.tsx'
@@ -21,10 +22,12 @@ type Draft = {
   rules: Partial<Record<ButtonId, Partial<Rule>>>
   steps: Partial<Table['steps']>
 }
-/** 다른 탭에 다녀와도 남게 화면 밖에 둔다. 연습 모드의 것은 따로 둔다 */
-const drafts = new Map<boolean, Draft>()
-/** 저장했거나 되돌렸거나 연습이 끝났을 때 */
-export const forgetTable = (demo: boolean) => void drafts.delete(demo)
+/** 다른 탭에 다녀와도 남게 화면 밖에 둔다. 예배마다, 그리고 연습 모드의 것은 따로 둔다 */
+const drafts = new Map<string, Draft>()
+/** 연습이 끝났거나 휴대폰에서 나갔을 때 */
+export function forgetTable(demo: boolean) {
+  for (const key of drafts.keys()) if (key.startsWith(`${demo} `)) drafts.delete(key)
+}
 const byTime = (a: Rule, b: Rule) => a.at.localeCompare(b.at)
 const key = (s: Pick<Step, 'module' | 'action'>) => `${s.module}/${s.action}`
 
@@ -35,12 +38,19 @@ export function Automation({ m, modules }: { m: ModuleView; modules: ModuleView[
   return (
     <>
       <section className="card">
-        <h2>오늘 시간표 {view && <small>{view.when}</small>}</h2>
+        <h2>
+          오늘 시간표{' '}
+          {view && (
+            <small>
+              {view.name} · {view.when}
+            </small>
+          )}
+        </h2>
         <Alerts module={m.info.id} list={m.status.alerts} />
         {view ? <Results view={view} /> : <p className="empty">시간표를 읽는 중입니다.</p>}
         <p className="dim">이음길이 켜져 있어야 시간표가 돕니다.</p>
       </section>
-      {view && admin && <Edit {...{ view, modules }} saved={setView} />}
+      {view && admin && <Choose first={view.service} modules={modules} />}
     </>
   )
 }
@@ -66,6 +76,44 @@ const Results = ({ view }: { view: AutomationView }) => (
   </ul>
 )
 
+/** 어느 예배의 시간표를 고칠지. 처음에는 그때 다루던 예배이고, 고치는 사이에 저절로 바뀌지 않는다 */
+function Choose({ first, modules }: { first: string; modules: ModuleView[] }) {
+  const [list, setList] = useState<ServiceSettings[]>([])
+  const [chosen, setChosen] = useState(first)
+  usePoll(() => void api.services().then(setList, () => {}), LOAD_MS)
+  // 고르고 있던 예배를 지웠으면 지금 다루는 예배로 돌아간다
+  const id = !list.length || list.some((s) => s.id === chosen) ? chosen : first
+  return (
+    <section className="card">
+      <h2>시간표 고치기</h2>
+      {list.length > 1 && (
+        <div className="form">
+          <label>
+            <span>예배</span>
+            <select value={id} onChange={(e) => setChosen(e.target.value)}>
+              {list.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+      <OneTable key={id} {...{ id, modules }} />
+    </section>
+  )
+}
+function OneTable({ id, modules }: { id: string; modules: ModuleView[] }) {
+  const [view, setView] = useState<AutomationView | null>(null)
+  usePoll(() => void api.automation(id).then(setView, () => {}), LOAD_MS)
+  return view ? (
+    <Edit {...{ view, modules }} saved={setView} />
+  ) : (
+    <p className="empty">시간표를 읽는 중입니다.</p>
+  )
+}
+
 function Edit(p: {
   view: AutomationView
   modules: ModuleView[]
@@ -74,13 +122,14 @@ function Edit(p: {
   const { view, modules, saved } = p
   const demo = useStore((s) => !!s.board?.demo)
   const [, redraw] = useState(0)
-  const draft = drafts.get(demo)
+  const key = `${demo} ${view.service}`
+  const draft = drafts.get(key)
   const change = (patch: Partial<Draft>) => {
-    drafts.set(demo, { rules: {}, steps: {}, ...draft, ...patch })
+    drafts.set(key, { rules: {}, steps: {}, ...draft, ...patch })
     redraw((n) => n + 1)
   }
   const forget = () => {
-    forgetTable(demo)
+    drafts.delete(key)
     redraw((n) => n + 1)
   }
   const merge = (now: Table): Table => ({
@@ -92,7 +141,8 @@ function Edit(p: {
     change({ rules: { ...draft?.rules, [button]: { ...draft?.rules[button], ...patch } } })
   const save = async () => {
     try {
-      saved(await api.saveAutomation(merge(await api.automation())))
+      const { service } = view
+      saved(await api.saveAutomation(merge(await api.automation(service)), service))
       forget()
       toast('저장했습니다.')
     } catch (e) {
@@ -102,83 +152,80 @@ function Edit(p: {
   const actionOf = (s: Step) =>
     modules.find((m) => m.info.id === s.module)?.status.actions.find((a) => a.id === s.action)
   return (
-    <section className="card">
-      <h2>시간표 고치기</h2>
-      <form
-        className="form wide"
-        onSubmit={(e) => {
-          e.preventDefault()
-          void save()
-        }}
-      >
-        {rules.map((r) => {
-          const human = steps[r.button].some((s) => actionOf(s)?.auto === false)
-          const name = BUTTONS[r.button]
-          return (
-            <fieldset key={r.button}>
-              <legend>{name}</legend>
-              <div className="row">
-                <label>
-                  <span>시각</span>
-                  <input
-                    required
-                    type="time"
-                    value={r.at}
-                    onChange={(e) => setRule(r.button, { at: e.target.value })}
-                  />
-                </label>
-                <label>
-                  <span>방식</span>
-                  <select
-                    value={r.mode}
-                    onChange={(e) => setRule(r.button, { mode: e.target.value as Mode })}
-                  >
-                    {Object.entries(MODES).map(([id, label]) => (
-                      <option key={id} value={id} disabled={id === 'auto' && human}>
-                        {label}
-                        {id === 'auto' && human && ' (사람이 눌러야 함)'}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  <span>기다리는 시간(분)</span>
-                  <input
-                    required
-                    type="number"
-                    min={1}
-                    max={60}
-                    value={r.lateMin}
-                    onChange={(e) => setRule(r.button, { lateMin: Number(e.target.value) })}
-                  />
-                </label>
-              </div>
-              <Bundle
-                {...{ button: r.button, modules, actionOf }}
-                list={steps[r.button]}
-                change={(next) => change({ steps: { ...draft?.steps, [r.button]: next } })}
-              />
-            </fieldset>
-          )
-        })}
-        <small>
-          물어보기는 정한 시각에 모든 화면에 묻고, 기다리는 시간 안에 답이 없으면 하지 않고
-          지나갑니다. 자동 실행은 30초(방송 종료는 60초) 전부터 알린 뒤 저절로 하고, 기다리는
-          시간보다 늦게 켜졌으면 묻습니다.
-        </small>
-        {draft && <p className="alert">아직 저장하지 않은 것이 있습니다.</p>}
-        <div className="actions">
-          <button className="primary" disabled={!draft}>
-            저장
+    <form
+      className="form wide"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void save()
+      }}
+    >
+      {rules.map((r) => {
+        const human = steps[r.button].some((s) => actionOf(s)?.auto === false)
+        const name = BUTTONS[r.button]
+        return (
+          <fieldset key={r.button}>
+            <legend>{name}</legend>
+            <div className="row">
+              <label>
+                <span>시각</span>
+                <input
+                  required
+                  type="time"
+                  value={r.at}
+                  onChange={(e) => setRule(r.button, { at: e.target.value })}
+                />
+              </label>
+              <label>
+                <span>방식</span>
+                <select
+                  value={r.mode}
+                  onChange={(e) => setRule(r.button, { mode: e.target.value as Mode })}
+                >
+                  {Object.entries(MODES).map(([id, label]) => (
+                    <option key={id} value={id} disabled={id === 'auto' && human}>
+                      {label}
+                      {id === 'auto' && human && ' (사람이 눌러야 함)'}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                <span>기다리는 시간(분)</span>
+                <input
+                  required
+                  type="number"
+                  min={1}
+                  max={60}
+                  value={r.lateMin}
+                  onChange={(e) => setRule(r.button, { lateMin: Number(e.target.value) })}
+                />
+              </label>
+            </div>
+            <Bundle
+              {...{ button: r.button, modules, actionOf }}
+              list={steps[r.button]}
+              change={(next) => change({ steps: { ...draft?.steps, [r.button]: next } })}
+            />
+          </fieldset>
+        )
+      })}
+      <small>
+        물어보기는 정한 시각에 모든 화면에 묻고, 기다리는 시간 안에 답이 없으면 하지 않고
+        지나갑니다. 자동 실행은 30초(방송 종료는 60초) 전부터 알린 뒤 저절로 하고, 기다리는 시간보다
+        늦게 켜졌으면 묻습니다.
+      </small>
+      {draft && <p className="alert">아직 저장하지 않은 것이 있습니다.</p>}
+      <div className="actions">
+        <button className="primary" disabled={!draft}>
+          저장
+        </button>
+        {draft && (
+          <button type="button" onClick={forget}>
+            되돌리기
           </button>
-          {draft && (
-            <button type="button" onClick={forget}>
-              되돌리기
-            </button>
-          )}
-        </div>
-      </form>
-    </section>
+        )}
+      </div>
+    </form>
   )
 }
 

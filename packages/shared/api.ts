@@ -81,6 +81,9 @@ export const RULE_RESULTS = {
 }
 export type RuleResult = keyof typeof RULE_RESULTS
 export type AutomationView = Automation & {
+  /** 어느 예배의 것인지: 예배 종류의 id 와 이름 */
+  service: string
+  name: string
   /** 오늘이 시간표가 도는 날인지. 아니면 그 까닭이나 다음 날짜 */
   today: boolean
   when: string
@@ -223,12 +226,14 @@ export type ServiceSettings = {
   id: string
   /** 방송 제목에 들어가는 이름 */
   name: string
-  /** 0 일요일 – 6 토요일 */
+  /** 매주 하는 요일. 0 일요일 – 6 토요일 */
   weekday: number
+  /** 하루만 하는 예배의 날짜 '2026-12-25'. 매주 하면 빈 글 */
+  date: string
   /** 한국 시각 'HH:MM' */
   start: string
   end: string
-  /** 유튜브 재생목록의 이름 */
+  /** 유튜브 재생목록의 이름. 빈 글이면 넣지 않는다 */
   playlist: string
   privacy: Privacy
   /** 유튜브 카테고리 번호. 빈 글이면 유튜브가 정한다 */
@@ -265,7 +270,7 @@ export const RUN_STATES = {
   live: '송출 중',
   done: '마침',
 }
-/** 지금 다루는 회차. 오늘이 예배 날이면 오늘 것, 아니면 다음 예배 날 것이다 */
+/** 지금 다루는 회차. 때에 맞는 예배(오늘 아직 안 끝난 것, 없으면 다음 것)이거나 사람이 고른 예배다 */
 export type RunView = {
   /** '2026-12-27 sunday2' */
   key: string
@@ -273,6 +278,11 @@ export type RunView = {
   /** 예배 이름과 시작 시각 */
   service: string
   start: string
+  serviceId: string
+  /** 고를 수 있는 예배와 저마다 이번에 할 날, 차례대로 */
+  turns: { id: string; name: string; day: string; start: string }[]
+  /** 때에 맞는 예배가 아니라 사람이 고른 것인지 */
+  picked: boolean
   state: keyof typeof RUN_STATES
   sermon: string
   passage: string
@@ -303,7 +313,15 @@ export type RunView = {
 export const TODOS = { thumbnail: '썸네일 바꾸기', text: '부제·설명 넣기' }
 export type TodoId = keyof typeof TODOS
 /** 마친 회차. at 은 방송을 시작한 때, secret 이면 비공개 시험 */
-export type RunItem = { key: string; day: string; sermon: string; at: number; secret: boolean }
+export type RunItem = {
+  key: string
+  day: string
+  /** 예배 이름 */
+  service: string
+  sermon: string
+  at: number
+  secret: boolean
+}
 /** 회차의 요약 글과 할 일 가운데 한 것 */
 export type ReportView = { text: string; did: TodoId[] }
 
@@ -381,9 +399,10 @@ export type Api = {
   run: (module: string, action: string, params: Params, confirmed: Confirmed) => ActionResult
   /** 예배 버튼을 누른다. 그 버튼에 묶어 둔 동작을 차례로 실행한다. params 는 방송 동작의 값 */
   press: (button: ButtonId, params: Params, confirmed: Confirmed) => ActionResult
-  automation: () => AutomationView
-  /** 시간표와 버튼 묶음을 바꾼다. 관리자만 */
-  saveAutomation: (input: Automation) => AutomationView
+  /** service 는 예배 종류의 id. 없으면 지금 다루는 예배 */
+  automation: (service?: string) => AutomationView
+  /** 그 예배의 시간표와 버튼 묶음을 바꾼다. 관리자만 */
+  saveAutomation: (input: Automation, service?: string) => AutomationView
   /** 시간표의 물음에 답한다. skip: 이번에는 안 함(자동이면 멈추기) */
   answerPrompt: (
     id: number,
@@ -444,8 +463,14 @@ export type Api = {
   putStreamKey: () => string
   restoreStreamKey: () => string
   /** 예배 종류를 읽고 바꾸는 것은 관리자만. 저장하면 새 값을 돌려준다 */
-  service: () => ServiceSettings
+  services: () => ServiceSettings[]
   saveService: (input: ServiceSettings) => ServiceSettings
+  /** 새 예배를 더한다. 시간표와 버튼 묶음은 from 의 것을 새 시각에 맞춰 베낀다 */
+  addService: (input: ServiceSettings, from: string) => ServiceSettings
+  /** 지난 회차와 기록은 남는다 */
+  removeService: (id: string) => void
+  /** 다룰 예배를 고른다. 화면에 띄울 글을 돌려준다. 보기 역할은 못 한다 */
+  pickService: (id: string) => string
   /** 가장 최근에 방송한 영상을 유튜브에서 읽어 온다. 저장은 하지 않는다 */
   lastBroadcast: () => LastBroadcast
   today: () => RunView

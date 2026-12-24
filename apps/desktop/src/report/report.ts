@@ -131,7 +131,7 @@ export function createReport({ db, broadcast, steady, send, gather, journal }: O
       .toSorted((a, b) => b.startedAt - a.startedAt)
   const find = (key: unknown) => finished().find((r) => r.key === key)
   const textOf = (run: Run) =>
-    summarize(run, prepare.service().name, db.journal(-1, run.key).toReversed())
+    summarize(run, prepare.serviceOf(run).name, db.journal(-1, run.key).toReversed())
   const view = (run: Run): ReportView => ({ text: textOf(run), did: run.did })
   const sends = () => db.getSetting(TELEGRAM) === '1'
 
@@ -151,7 +151,8 @@ export function createReport({ db, broadcast, steady, send, gather, journal }: O
     setSends: (on: boolean) => db.setSetting(TELEGRAM, on ? '1' : ''),
     list: (): RunItem[] =>
       finished().map((r) => ({
-        ...{ key: r.key, day: r.day, sermon: r.sermon, at: r.startedAt, secret: secret(r) },
+        ...{ key: r.key, day: r.day, service: prepare.serviceOf(r).name, sermon: r.sermon },
+        ...{ at: r.startedAt, secret: secret(r) },
       })),
     view(key: unknown) {
       const run = find(key)

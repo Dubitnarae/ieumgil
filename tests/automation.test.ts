@@ -941,3 +941,161 @@ test('안 된 것을 사람이 해냈으면 나중에 화면을 바꿔도 옛 �
   await goTo('11:45')
   expect(alerts()).toEqual([])
 })
+
+// ── 예배가 여럿일 때(Phase 12) ─────────────────────────────
+/** 화면에서 하듯 2부예배를 베껴 1부예배를 더한다 */
+const addFirst = async () => {
+  const input = { ...broadcast.prepare.serviceOf({ service: 'sunday2' }), playlist: '' }
+  const first = { name: '가상 1부', start: '09:00', end: '10:20' }
+  return server.api.addService(PC, { ...input, ...first }, 'sunday2')
+}
+const press = (id: ButtonId) => server.api.press(PC, id, {}, true)
+const table = async (id: string) => server.api.automation(PC, id)
+
+test('새 예배의 시간표는 베낀 예배의 것을 시각이 다른 만큼 옮기고, 자동은 물어보기로 두며, 서로 따로 고친다', async () => {
+  await set(
+    { start: { mode: 'auto', at: '11:15', lateMin: 7 }, end: { mode: 'ask' } },
+    { worship: [own('worship'), step('on', false)] },
+  )
+  const one = await addFirst()
+  const made = await table(one.id)
+  expect(made).toMatchObject({ service: one.id, name: '가상 1부', when: '1/3에 돕니다' })
+  expect(made.rules.map((r) => [r.button, r.at, r.mode])).toEqual([
+    ['obs.launch', '08:10', 'off'],
+    ['prepare', '08:20', 'off'],
+    ['start', '08:45', 'ask'],
+    ['worship', '09:00', 'off'],
+    ['sermon', '09:20', 'off'],
+    ['sermonEnd', '10:00', 'off'],
+    ['end', '10:20', 'ask'],
+  ])
+  expect(made.rules[2].lateMin).toBe(7)
+  expect(made.steps.worship).toHaveLength(2)
+  // 밤에 시작하는 예배로 옮겨도 하루를 넘지 않는다
+  const night = { name: '가상 밤', weekday: 4, start: '23:30', end: '23:59' }
+  const { service } = await view()
+  const input = broadcast.prepare.serviceOf({ service })
+  const late = await server.api.addService(PC, { ...input, ...night }, service)
+  expect((await table(late.id)).rules.at(-2)?.at).toBe('23:59')
+
+  await goTo('11:14:45')
+  expect(await prompts()).toMatchObject([{ button: 'start', mode: 'auto' }])
+  const rules = made.rules.map((r) => ({ ...r, mode: 'off' as const }))
+  await server.api.saveAutomation(PC, { ...made, rules }, one.id)
+  expect(journal().at(-1)?.text).toBe(
+    '설정: 「가상 1부」 시간표 [방송 시작], [방송 종료]을(를) 바꿨습니다',
+  )
+  // 다른 예배의 것을 고쳐도 떠 있던 물음은 그대로다
+  expect(await prompts()).toMatchObject([{ button: 'start', mode: 'auto' }])
+  expect((await view()).rules[2].mode).toBe('auto')
+  await restart()
+  expect((await table(one.id)).rules.every((r) => r.mode === 'off')).toBe(true)
+  expect((await view()).rules[2]).toMatchObject({ mode: 'auto', at: '11:15' })
+})
+
+test('주일 하루에 두 예배: 1부의 시간표가 돌고, 끝나면 2부의 것이 돌며, 요약과 기록과 사진이 섞이지 않는다', async () => {
+  const names = { prepare: { mode: 'ask' }, start: { mode: 'ask' }, end: { mode: 'ask' } } as const
+  await set(names)
+  await goTo('08:00')
+  const one = await addFirst()
+  const ran: string[] = []
+  /** 물음에 [실행]으로 답한다 */
+  const yes = async (button: ButtonId, params = {}) => {
+    const [p, ...more] = await prompts()
+    expect(more).toEqual([])
+    expect(p).toMatchObject({ button, mode: 'ask' })
+    const r = await answer(PHONE, p.id, 'run', params)
+    expect(r).toMatchObject({ ok: true })
+    ran.push(`${p.at} ${button}`)
+  }
+  const live = () =>
+    soon(() => {
+      expect(broadcast.prepare.current().state).toBe('live')
+    })
+  await goTo('08:20')
+  await yes('prepare', { sermon: '첫 설교' })
+  await goTo('08:50')
+  await yes('start')
+  await live()
+  // 1부가 늦게 끝난다. 2부의 시간표는 아직 돌지 않는다
+  await goTo('10:20')
+  expect(await prompts()).toMatchObject([{ button: 'end', at: '10:20' }])
+  await goTo('10:26')
+  await yes('end')
+  expect(broadcast.prepare.current().service).toBe(one.id)
+  // 마친 뒤 1분이 지나면 2부로 넘어간다
+  await goTo('10:28')
+  expect(broadcast.prepare.current().service).toBe('sunday2')
+  expect(await prompts()).toEqual([])
+  await goTo('10:50')
+  await yes('prepare', { sermon: '둘째 설교' })
+  await goTo('11:20')
+  await yes('start')
+  await live()
+  await goTo('13:00')
+  await yes('end')
+  await goTo('13:02')
+  expect(ran).toEqual([
+    ...['08:20 prepare', '08:50 start', '10:20 end'],
+    ...['10:50 prepare', '11:20 start', '13:00 end'],
+  ])
+  expect(count('StartStream')).toBe(2)
+
+  const list = await server.api.runs(PC)
+  expect(list.map((r) => `${r.service} ${r.sermon}`)).toEqual([
+    '주일2부예배 둘째 설교',
+    '가상 1부 첫 설교',
+  ])
+  const text = async (n: number) => (await server.api.report(PC, list[n].key))!.text
+  expect(await text(1)).toContain('[이음길] 12/27(주일) 가상 1부\n방송 08:50 – 10:26')
+  expect(await text(1)).toContain('방송 종료 – 김가상')
+  expect(await text(0)).toContain('[이음길] 12/27(주일) 주일2부예배\n방송 11:20 – 13:00')
+  const kept = await server.api.journal(PC, 200, list[1].key)
+  expect(kept.some((i) => i.text.includes('둘째 설교'))).toBe(false)
+
+  // 같은 날이어도 다른 예배의 설교 사진은 나오지 않는다
+  const small = Buffer.from('ffd8ff', 'hex')
+  const shot = { day: DAY, file: '', subtitle: 0, small }
+  db.addShot({ ...shot, run: list[1].key, at: at('09:30') })
+  db.addShot({ ...shot, run: list[0].key, at: at('12:00') })
+  expect(await server.api.shots(PC)).toMatchObject([{ at: at('12:00') }])
+  await server.api.pickService(PHONE, one.id)
+  expect(await server.api.shots(PC)).toMatchObject([{ at: at('09:30') }])
+})
+
+test('다른 예배를 골라 두었어도, 사람이 OBS 에서 시작하면 실제로 켜지는 준비된 방송을 송출 중으로 적는다', async () => {
+  await goTo('08:00')
+  const one = await addFirst()
+  expect(await prepare()).toMatchObject({ ok: true })
+  await server.api.pickService(PC, 'sunday2')
+  expect(broadcast.prepare.current().service).toBe('sunday2')
+  // 이음길이 보는 예배는 준비되지 않았으므로 버튼으로는 시작할 수 없다
+  expect(await press('start')).toMatchObject({ ok: false })
+  obs.startStream()
+  await soon(() => expect(broadcast.prepare.current().state).toBe('live'))
+  expect(broadcast.prepare.current().service).toBe(one.id)
+  await expect(async () => server.api.pickService(PC, 'sunday2')).rejects.toThrow('방송이 나가는')
+  await expect(async () => server.api.removeService(PC, one.id)).rejects.toThrow('준비한 방송')
+  expect(await press('end')).toMatchObject({ ok: true })
+})
+
+test('자정을 넘긴 예배도 마칠 때까지 그 회차이고, 누가 끝냈는지가 그 기록에 남는다', async () => {
+  const s = broadcast.prepare.service()
+  const eve = { name: '가상 송구영신', date: '2026-12-31', start: '23:00', end: '23:59' }
+  const made = await server.api.addService(PC, { ...s, ...eve }, s.id)
+  await goTo('22:30', '2026-12-31')
+  expect(broadcast.prepare.current().service).toBe(made.id)
+  await prepare()
+  await press('start')
+  await soon(() => expect(broadcast.prepare.current().state).toBe('live'))
+  await press('worship')
+  await goTo('00:20', '2027-01-01')
+  expect(broadcast.prepare.current().service).toBe(made.id)
+  expect(await press('end')).toMatchObject({ ok: true })
+  const [last] = await server.api.runs(PC)
+  const { text } = (await server.api.report(PC, last.key))!
+  expect(text).toContain('12/31(목) 가상 송구영신\n방송 22:30 – 00:20')
+  expect(text).toContain('방송 종료 – 방송실 PC')
+  await goTo('00:22', '2027-01-01')
+  expect(broadcast.prepare.current()).toMatchObject({ service: 'sunday2', day: '2027-01-03' })
+})

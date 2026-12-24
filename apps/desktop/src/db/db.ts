@@ -82,7 +82,7 @@ export function openDb(path: string) {
   const dropJournal = sql.prepare(`
     DELETE FROM journal WHERE at < ?1
       AND id < (SELECT min(id) FROM journal WHERE at BETWEEN ?1 AND ?2)`)
-  const getService = sql.prepare('SELECT data FROM services WHERE id = ?')
+  const services = sql.prepare('SELECT id, data FROM services ORDER BY id')
   const putService = sql.prepare('INSERT OR REPLACE INTO services (id, data) VALUES (?, ?)')
   const runs = sql.prepare('SELECT * FROM runs ORDER BY key')
   const putRun = sql.prepare(
@@ -120,8 +120,8 @@ export function openDb(path: string) {
     /** before 보다 오래된 기록을 지운다. PC 시계가 과거로 돌아간 채 방금 적은 것까지 지우지 않게,
      *  남길 기록보다 먼저 적은 것만 지운다 */
     dropJournal: (before: number, now: number) => void dropJournal.run(before, now),
-    /** 예배 종류의 JSON */
-    getService: (id: string) => getService.get(id)?.data as string | undefined,
+    /** 예배 종류마다 JSON 하나 */
+    services: () => services.all() as unknown as { id: string; data: string }[],
     putService: (id: string, data: string) => void putService.run(id, data),
     runs: () => runs.all() as unknown as RunRow[],
     putRun: (r: RunRow) =>

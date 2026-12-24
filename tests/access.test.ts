@@ -189,7 +189,8 @@ test('보기 역할로는 어떤 동작도 되지 않는다', async () => {
   expect(obs.streaming).toBe(false)
   // 보는 것은 된다
   for (const name of VIEWER_CAN)
-    if (name !== 'logout') expect((await v.call(name, 'a')).error, name).toBeUndefined()
+    if (name !== 'logout')
+      expect((await v.call(name, name === 'automation' ? '' : 'a')).error, name).toBeUndefined()
 })
 
 test('봉사자는 버튼을 누르고, 확인도 한 번 더 묻고, 설정은 못 바꾼다', async () => {
@@ -205,8 +206,10 @@ test('봉사자는 버튼을 누르고, 확인도 한 번 더 묻고, 설정은 
     ['access'],
     ['kick', 1],
     ['saveObs', OBS_DEFAULT],
-    ['service'],
+    ['services'],
     ['saveService', {}],
+    ['addService', {}, 'sunday2'],
+    ['removeService', 'sunday2'],
     ['saveAutomation', {}],
     ['savePin', 'viewer', ''],
   ] as [string, ...unknown[]][])
@@ -257,7 +260,7 @@ test('비밀값은 휴대폰으로 나가지 않는다', async () => {
   await ok('saveTelegram', FAKE_TOKEN, FAKE_CHAT)
   const other = await phone('김가상', HELPER)
   const p = await phone('관리자 폰', ADMIN)
-  const reads = ['access', 'settings', 'obsChoices', 'telegram', 'youtube', 'streamKey', 'service']
+  const reads = ['access', 'settings', 'obsChoices', 'telegram', 'youtube', 'streamKey', 'services']
   const more = ['automation', 'today', 'checks', 'journal', 'shots', 'cutState', 'update']
   for (const name of [...reads, ...more]) expect((await p.call(name)).error, name).toBeUndefined()
   const { client_id, client_secret } = JSON.parse(KEY).installed

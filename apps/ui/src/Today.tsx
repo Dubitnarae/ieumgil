@@ -16,7 +16,7 @@ import type { ActionInfo } from '../../../packages/shared/module.ts'
 import { makeTitle, TITLE_MAX, titleProblem } from '../../../packages/shared/title.ts'
 import { HEIGHT, sheet, toJpg, WIDTH } from './draw.ts'
 import { forgetWorks, Maker, useWork } from './Maker.tsx'
-import { Actions, clock, copy, usePoll } from './parts.tsx'
+import { Actions, clock, copy, onDay, usePoll } from './parts.tsx'
 import { Report } from './Report.tsx'
 import { api, run as start, toast, useCan, useStore } from './store.ts'
 
@@ -30,12 +30,6 @@ const STEP_STATES: Record<RunView['steps'][number]['state'], string> = {
 }
 const CHECK_STATES: Record<Check['state'], string> = { ok: '됨', warn: '주의', bad: '안 됨' }
 
-const longDay = (day: string) =>
-  new Date(`${day}T00:00`).toLocaleDateString('ko-KR', {
-    month: 'long',
-    day: 'numeric',
-    weekday: 'short',
-  })
 const readTime = (at: number) =>
   new Date(at).toLocaleString('ko-KR', {
     month: 'numeric',
@@ -122,10 +116,11 @@ function Run(p: Props & { run: RunView; load: () => Promise<void> }) {
     <>
       <p>
         <b>
-          {longDay(run.day)} {run.start}
+          {onDay(run.day)} {run.start}
         </b>{' '}
         {run.service} · <b className={`run-${run.state}`}>{RUN_STATES[run.state]}</b>
       </p>
+      {can && run.turns.length > 1 && run.state !== 'live' && <Turns run={run} load={load} />}
       {run.state === 'done' ? <After run={run} /> : run.state !== 'live' && <Checks />}
       <div className="today">
         {!can && (
@@ -221,6 +216,37 @@ function Run(p: Props & { run: RunView; load: () => Promise<void> }) {
       {/* 유튜브에서 지우는 일이라 봉사자에게는 보이지 않는다 */}
       {admin && <Actions module={module} list={only('cleanup')} />}
     </>
+  )
+}
+
+/** 다룰 예배 고르기. 예배가 둘 이상일 때만 나온다 */
+function Turns({ run, load }: { run: RunView; load: () => Promise<void> }) {
+  return (
+    <div className="form">
+      <label>
+        <span>다룰 예배</span>
+        <select
+          value={run.serviceId}
+          onChange={(e) =>
+            void api
+              .pickService(e.target.value)
+              .then(toast, (e: Error) => toast(e.message))
+              .then(load)
+          }
+        >
+          {run.turns.map((t) => (
+            <option key={t.id} value={t.id}>
+              {`${onDay(t.day)} ${t.start} ${t.name}`}
+            </option>
+          ))}
+        </select>
+        <small>
+          {run.picked
+            ? '직접 고른 예배입니다. 때에 맞는 예배로 돌아가려면 그 예배를 다시 골라 주세요.'
+            : '때에 맞춰 저절로 바뀝니다. 방송은 한 번에 한 예배만 준비할 수 있습니다.'}
+        </small>
+      </label>
+    </div>
   )
 }
 

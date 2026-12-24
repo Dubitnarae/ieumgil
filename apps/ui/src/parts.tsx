@@ -4,6 +4,14 @@ import { encode } from 'uqr'
 import type { ActionInfo, Alert, Metric, Params } from '../../../packages/shared/module.ts'
 import { run, toast, useCan, useStore } from './store.ts'
 
+export const DAYS = ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일']
+/** '2026-12-27' → '12월 27일 (일)' */
+export const onDay = (day: string) =>
+  new Date(`${day}T00:00`).toLocaleDateString('ko-KR', {
+    month: 'long',
+    day: 'numeric',
+    weekday: 'short',
+  })
 export const clock = (at: number) => new Date(at).toLocaleTimeString('sv')
 /** 오늘 일이면 시각만, 아니면 날짜도 */
 export function when(at: number) {

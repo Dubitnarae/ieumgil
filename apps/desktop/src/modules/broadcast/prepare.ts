@@ -33,6 +33,7 @@ import {
   noBroadcast,
   openRuns,
   runDay,
+  timeOf,
   type Attempt,
   type Run,
 } from './runs.ts'
@@ -46,6 +47,12 @@ const REPLY_MS = 15_000
 const SHOW_MS = 30_000
 /** 시작한 지 이만큼 지난 송출 중 회차는 끝내는 것을 잊은 것으로 본다 */
 const LEFT_MS = 480 * MIN
+/** 방송을 마치고 이만큼은 다음 예배로 넘어가지 않는다. 누가 끝냈는지와 풀린 경고가 그 회차에 적히게 */
+const SETTLE_MS = MIN
+/** 끝 시각이 지났어도 방금 만든 방송은 이만큼 기다린다. 잘못 끝내고 다시 준비한 것이 넘어가지 않게 */
+const AGAIN_MS = 30 * MIN
+/** 마친 예배를 다시 골라 둔 것은 다음 예배보다 이만큼 앞서 푼다 */
+const BACK_MS = 60 * MIN
 const ORDER = Object.keys(STEPS) as StepId[]
 /** 송출을 시작하기 전의 상태. 이때만 고치고 지운다 */
 const BEFORE = ['created', 'ready']
@@ -147,6 +154,9 @@ type Action = Pick<ActionInfo, 'label' | 'params'> & {
   late: string
 }
 
+/** 예배 하나와 그 예배를 할 날 */
+type Turn = { service: ServiceSettings; day: string }
+
 export type Prepare = ReturnType<typeof createPrepare>
 
 export function createPrepare(o: Options) {
@@ -163,18 +173,80 @@ export function createPrepare(o: Options) {
   /** 전용 키를 새로 만들어, 방송이 앞의 키에 걸려 있는 회차 */
   const unbound = (run: Run) => run.state === 'ready' && !!streamId() && run.streamId !== streamId()
 
+  // ── 어느 예배를 다룰지 ───────────────────────────────────
+  const serviceOf = (run: Pick<Run, 'service'>) => runs.of(run.service)
+  /** 예배마다 이번에 할 날 하나씩, 차례대로. 방송을 만든 오늘 것은 끝났어도 자정까지 들어 있다 */
+  function turns(): Turn[] {
+    const all = runs.all()
+    return runs
+      .list()
+      .flatMap((service) => {
+        // 하나 더 만드는 중이면 마지막 회차에는 아직 방송이 없으므로 그날 것을 모두 본다.
+        // 답을 못 받은 만들기도 방송이 생겼을 수 있다
+        const made = (d: string) =>
+          all.some(
+            (r) =>
+              r.service === service.id &&
+              r.day === d &&
+              !foreign(r) &&
+              !!(r.broadcastId || r.attempt),
+          )
+        const day = runDay(youtube.clock(), service, made, (d) => runs.off(service, d))
+        return day ? { service, day } : []
+      })
+      .toSorted((a, b) => startOf(a) - startOf(b))
+  }
+  const startOf = ({ service, day }: Turn) => timeOf(day, service.start)
+  /** 끝 시각이 지나 다음 예배로 넘어가도 되는지 */
+  function passed({ service, day }: Turn) {
+    const t = youtube.clock()
+    if (t < timeOf(day, service.end)) return false
+    const run = runs.get(service.id, day)
+    const again = run?.state === 'planned' || run?.state === 'ready'
+    return !(again && t - run.madeAt < AGAIN_MS)
+  }
+  /** 때에 맞는 예배. 오늘 더 할 것이 없으면 자정까지는 마지막에 한 것이다 */
+  function due(all: Turn[]): Turn {
+    const next = all.find((x) => !passed(x))
+    const last = all.findLast(passed)
+    // 매주 하는 예배가 하나는 있어 둘 다 없을 수는 없다
+    return next && (next.day === dayOf(youtube.clock()) || !last) ? next : last!
+  }
+  /** 사람이 고른 예배. 마친 예배로 돌아간 것은 다음 예배가 가까워지면 푼다 */
+  function picked(all: Turn[]): Turn | undefined {
+    const want = runs.picked()
+    const turn = want && all.find((x) => x.service.id === want.service && x.day === want.day)
+    if (!turn || !passed(turn)) return turn
+    const next = due(all)
+    return passed(next) || startOf(next) - youtube.clock() > BACK_MS ? turn : undefined
+  }
+  /** 사람이 고른 것 때문에 때에 맞는 예배가 아닌 것을 다루는지 */
+  function chosen() {
+    const all = turns()
+    const turn = picked(all)
+    return !!turn && turn !== due(all)
+  }
+  type Which = Pick<Run, 'service' | 'day'>
+  /** 방금 마친 회차 */
+  const just = () =>
+    runs
+      .all()
+      .findLast(
+        (r) =>
+          r.state === 'done' && !foreign(r) && Math.abs(youtube.clock() - r.endedAt) < SETTLE_MS,
+      )
+  function which(): Which {
+    // 송출 중인 것은 날짜가 바뀌어도 마칠 때까지 그것이다
+    const on = runs.all().findLast((r) => r.state === 'live' && !foreign(r)) ?? just()
+    if (on) return on
+    const all = turns()
+    const { service, day } = picked(all) ?? due(all)
+    return { service: service.id, day }
+  }
   /** 지금 다루는 회차. 아직 아무것도 하지 않았으면 저장하지 않은 새 것이다 */
   function current(): Run {
-    // 송출 중인 것은 날짜가 바뀌어도 마칠 때까지 그것이다
-    const live = runs.all().findLast((r) => r.state === 'live' && !foreign(r))
-    if (live) return live
-    const service = runs.service()
-    // 하나 더 만드는 중이면 마지막 회차에는 아직 방송이 없으므로 그날 것을 모두 본다.
-    // 답을 못 받은 만들기도 방송이 생겼을 수 있다
-    const day = runDay(youtube.clock(), service, (d) =>
-      runs.all().some((r) => r.day === d && !foreign(r) && !!(r.broadcastId || r.attempt)),
-    )
-    return runs.get(day) ?? newRun(service.id, day)
+    const { service, day } = which()
+    return runs.get(service, day) ?? newRun(service, day)
   }
   function save(run: Run) {
     // 끄는 중이면 여기서 멈춘다. 다시 켜서 누르면 저장해 둔 데서 이어진다
@@ -189,21 +261,26 @@ export function createPrepare(o: Options) {
   }
   const stale = (run: Run) => run.state === 'live' && youtube.clock() - run.startedAt > LEFT_MS
   /** 예정 시각이 오늘이거나 앞날인지. 사람이 스튜디오에서 다른 날로 미뤘을 수 있다 */
-  const ahead = (b: Broadcast) => {
+  const ahead = (run: Run, b: Broadcast) => {
     const at = Date.parse(b.scheduledStartTime)
-    return !!at && dayOf(at) >= dayOf(youtube.clock())
+    const day = dayOf(youtube.clock())
+    // 오늘 예배의 것은 예정 시각이 지났으면 앞날이 아니다
+    return !!at && (run.day === day ? at > youtube.clock() : dayOf(at) >= day)
   }
-  /** 날짜가 지났는데 송출한 적이 없는 방송 */
+  /** 때가 지났는데 송출한 적이 없는 방송. 오늘 것은 끝 시각이 지나고 다른 예배로 넘어갔을 때부터다 */
   function past() {
     const day = dayOf(youtube.clock())
+    const gone = (r: Run) =>
+      r.day < day ||
+      (r.day === day && youtube.clock() >= timeOf(day, serviceOf(r).end) && r.key !== current().key)
     return runs
       .all()
       .filter(
         (r) =>
           !!r.broadcastId &&
-          r.day < day &&
           (r.state === 'planned' || r.state === 'ready') &&
-          !foreign(r),
+          !foreign(r) &&
+          gone(r),
       )
   }
 
@@ -211,7 +288,7 @@ export function createPrepare(o: Options) {
   /** 예정 시각. 유튜브는 지난 시각을 받지 않으므로, 지났거나 코앞이면(late) 지금부터 2분 뒤로 한다 */
   function startAt({ run, service }: Job) {
     const t = youtube.clock()
-    const planned = Date.parse(`${run.day}T${service.start}:00+09:00`)
+    const planned = timeOf(run.day, service.start)
     return planned > t + MIN
       ? { at: planned, late: false }
       : { at: Math.ceil(t / 1000) * 1000 + 2 * MIN, late: true }
@@ -249,8 +326,10 @@ export function createPrepare(o: Options) {
       if (live) return `${what}: 스튜디오에서 그 방송을 끝낸 뒤 다시 눌러 주세요.`
       // 끊긴 방송은 앞의 키에 걸려 있어, 키를 바꾸면 다시 이을 수 없다
       if (current().state === 'live') return `${what}: 스튜디오의 콘텐츠 → 라이브에서 지워 주세요.`
-      if (run && past().includes(run) && !ahead(b))
+      if (run && past().includes(run) && !ahead(run, b))
         return `${what}: [지난 회차 정리]를 누르면 지웁니다.`
+      if (run && run.key !== current().key)
+        return `${what}: 이음길은 한 번에 한 예배만 준비합니다. 그 방송을 마친 뒤에 준비해 주세요. 하지 않을 방송이면 스튜디오의 콘텐츠 → 라이브에서 지워 주세요.`
       return `${what}: 스튜디오의 콘텐츠 → 라이브에서 지우거나, 설정에서 [새 전용 키로 바꾸기]를 눌러 주세요.`
     })
     const more = found.length > 3 ? ` 그 밖에 ${found.length - 3}개가 더 있습니다.` : ''
@@ -397,7 +476,8 @@ export function createPrepare(o: Options) {
       if (!found) throw new YoutubeError('liveStreams.list', 404, 'liveStreamNotFound')
       if (!sameKey(found.key)) throw new Error(KEY_CHANGED)
       // PC 시계가 크게 틀렸으면 유튜브의 답을 하나 받은 지금에야 날짜를 바로 안다
-      if (current().day !== run.day) {
+      const real = which()
+      if (real.day !== run.day || real.service !== run.service) {
         run.pressedAt = 0
         throw new Error('예배 날짜를 다시 확인했습니다. 화면의 날짜를 보고 한 번 더 눌러 주세요.')
       }
@@ -463,6 +543,7 @@ export function createPrepare(o: Options) {
     },
     async playlist(j) {
       const { api, run, service } = j
+      if (!service.playlist) return skipped('정한 재생목록이 없습니다')
       const id = await playlistOf(j)
       if (await api.inPlaylist(id, run.broadcastId)) return done('이미 들어 있습니다')
       await api.addToPlaylist(id, run.broadcastId)
@@ -476,8 +557,8 @@ export function createPrepare(o: Options) {
   }
 
   async function prepare({ sermon = '', passage = '' }: Params): Promise<ActionResult> {
-    const service = runs.service()
     const last = current()
+    const service = serviceOf(last)
     // 끝난 방송(미리 한 시험, 실수로 끝낸 것)은 다시 켤 수 없으므로 새 회차로 하나 더 만든다. 버튼이 먼저 확인을 받는다
     const run = last.state === 'done' && !foreign(last) ? runs.again(last) : last
     const title = makeTitle(sermon, run.day, service.name)
@@ -553,7 +634,7 @@ export function createPrepare(o: Options) {
       for (const run of past()) {
         const b = await find(api, run.broadcastId)
         // PC 시계가 크게 틀렸으면 유튜브의 답을 하나 받은 지금에야 날짜를 바로 안다. 앞으로 할 방송은 지우지 않는다
-        if (run.day >= dayOf(youtube.clock())) continue
+        if (!past().includes(run)) continue
         if (b && (!BEFORE.includes(b.lifeCycleStatus) || b.actualStartTime)) {
           // 다시보기 영상이다. 송출한 회차로 적어 다음부터 묻지 않는다
           mark(run, b)
@@ -563,7 +644,7 @@ export function createPrepare(o: Options) {
           kept.push(`「${b.title}」`)
           continue
         }
-        if (b && ahead(b)) {
+        if (b && ahead(run, b)) {
           moved.push(`「${b.title}」`)
           continue
         }
@@ -663,7 +744,7 @@ export function createPrepare(o: Options) {
     status(): { alerts: Alert[]; actions: ActionInfo[]; metric: Metric } {
       const r = current()
       const state = stateOf(r)
-      const { name, start } = runs.service()
+      const { name, start } = serviceOf(r)
       const alerts: Alert[] = []
       if (state === 'stopped') {
         const step = stepsOf(r).find((s) => s.state === 'failed' || s.state === 'left')
@@ -699,6 +780,8 @@ export function createPrepare(o: Options) {
     current,
     save,
     startable,
+    /** 오늘 하려고 준비해 둔 회차. 고른 예배가 달라도 전용 키로 보내면 유튜브에서는 이것이 켜진다 */
+    waiting: () => runs.all().find((r) => r.day === dayOf(youtube.clock()) && startable(r)),
     stale,
     others,
     look,
@@ -711,8 +794,7 @@ export function createPrepare(o: Options) {
 
     /** 교회나 사람이 드러나는 말. 원격 지원에 보내지 않는다. 제목은 앞의 것도 가려지게 글에서 늘 「」 안에 적는다 */
     names: () => [
-      runs.service().preacher,
-      runs.service().church,
+      ...runs.ever().flatMap((s) => [s.preacher, s.church]),
       ...runs
         .all()
         .flatMap((r) => [
@@ -729,12 +811,17 @@ export function createPrepare(o: Options) {
     today(): RunView {
       const saved = current()
       const r = foreign(saved) ? { ...saved, ...noBroadcast(), steps: {} } : saved
-      const { name, start, church, cardName, role, preacher } = runs.service()
+      const { id, name, start, church, cardName, role, preacher } = serviceOf(r)
       return {
         key: r.key,
         day: r.day,
         service: name,
         start,
+        serviceId: id,
+        turns: turns().map((x) => ({
+          ...{ id: x.service.id, name: x.service.name, day: x.day, start: x.service.start },
+        })),
+        picked: chosen(),
         state: stateOf(saved),
         sermon: r.sermon,
         passage: r.passage,
@@ -773,13 +860,70 @@ export function createPrepare(o: Options) {
       return r.key
     },
 
-    service: runs.service,
+    /** 지금 다루는 예배 */
+    service: () => serviceOf(current()),
+    serviceOf,
+    services: runs.list,
+    /** 그 예배를 이번에 할 날. 하루만 하는 예배가 지났으면 빈 글 */
+    dayFor: (id: string) => turns().find((x) => x.service.id === id)?.day ?? '',
     automation: runs.automation,
     saveAutomation: runs.saveAutomation,
     saveService(raw: unknown) {
       const changed = runs.saveService(raw)
       change()
       return changed
+    },
+    addService(...args: Parameters<typeof runs.addService>) {
+      const made = runs.addService(...args)
+      change()
+      return made
+    },
+    /** 지우고 그 이름을 돌려준다 */
+    removeService(raw: unknown) {
+      const { id, name } = runs.of(String(raw))
+      const day = dayOf(youtube.clock())
+      const left = runs
+        .all()
+        .find(
+          (r) =>
+            r.service === id &&
+            !foreign(r) &&
+            (r.state === 'live' || (!!r.broadcastId && r.state !== 'done' && r.day >= day)),
+        )
+      if (left)
+        throw new Error(
+          `「${name}」에는 준비한 방송(${short(left.day)})이 있어 지울 수 없습니다. 그 방송이 끝나거나 날짜가 지난 뒤에 지워 주세요.`,
+        )
+      runs.removeService(id)
+      change()
+      return name
+    },
+    /** 다룰 예배를 사람이 고른다. 때에 맞는 예배를 고르면 다시 저절로 넘어간다 */
+    pick(id: unknown) {
+      if (streaming() || current().state === 'live')
+        throw new Error('방송이 나가는 동안에는 바꿀 수 없습니다.')
+      if (youtube.busy()) throw new Error(youtube.busy())
+      const all = turns()
+      const turn = all.find((x) => x.service.id === id)
+      if (!turn) throw new Error('이 예배를 찾지 못했습니다. 목록에서 다시 골라 주세요.')
+      const ended = just()
+      if (ended && ended.service !== id)
+        throw new Error('방금 마친 방송을 정리하고 있습니다. 1분 뒤에 다시 골라 주세요.')
+      const next = due(all)
+      const name = (x: Turn) => `「${x.service.name}」(${short(x.day)} ${x.service.start})`
+      const was = runs.picked()
+      runs.pick(turn === next ? undefined : { service: turn.service.id, day: turn.day })
+      if (turn !== next && !picked(all)) {
+        runs.pick(was)
+        throw new Error(`${name(next)} 시작까지 1시간이 남지 않았습니다. 마친 뒤에 골라 주세요.`)
+      }
+      change()
+      const skipped = all.slice(0, all.indexOf(turn)).filter((x) => !passed(x))
+      const text = `${name(turn)}을(를) 다룹니다.`
+      if (turn === next) return text
+      return skipped.length
+        ? `${text} 그 앞의 ${skipped.map(name).join(', ')}은(는) 시간표와 경고가 쉽니다.`
+        : `${text} ${name(next)} 1시간 전에 저절로 돌아갑니다.`
     },
     /** 실제로 가장 늦게 시작한 방송. 목록의 차례는 문서에 없어 스스로 고른다 */
     async lastBroadcast(): Promise<LastBroadcast> {

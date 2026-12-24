@@ -47,12 +47,15 @@ export function createShots(o: Options) {
   let count = { of: '', all: 0, clean: 0 }
   let lastAt = db.lastShotAt()
 
-  /** 이 회차의 사진. 잘못 끝내고 다시 준비한 앞 회차의 것도 예배 날에 찍었으면 넣고, 전날 시험에서 찍은 것은 뺀다 */
+  /** 이 회차의 사진. 같은 날 다른 예배의 것은 뺀다. 잘못 끝내고 다시 준비한 앞 회차의 것도 예배 날에 찍었으면 넣고, 전날 시험에서 찍은 것은 뺀다 */
   function mine() {
-    const { key, day } = current()
+    const { key, day, service } = current()
     // 시험하는 날과, 자정을 넘긴 예배에서는 찍은 날이 예배 날과 다르다
     const other = dayOf(now()) !== day
-    return db.shots(day).filter((s) => dayOf(s.at) === day || (other && s.run === key))
+    return db
+      .shots(day)
+      .filter((s) => s.run.split(' ')[1] === service)
+      .filter((s) => dayOf(s.at) === day || (other && s.run === key))
   }
   function counted() {
     const of = `${current().key} ${dayOf(now())}`
