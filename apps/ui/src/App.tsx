@@ -1,18 +1,14 @@
 import { useEffect, useState } from 'react'
-import {
-  SUPPORT_NAME,
-  type JournalItem,
-  type ModuleView,
-  type Overall,
-} from '../../../packages/shared/api.ts'
-import { HOWS, ROLES, type Level } from '../../../packages/shared/module.ts'
+import { SUPPORT_NAME, type ModuleView, type Overall } from '../../../packages/shared/api.ts'
+import { ROLES, type Level } from '../../../packages/shared/module.ts'
 import { setDemo } from './About.tsx'
 import { Login } from './Access.tsx'
 import { Automation, forgetTable } from './Automation.tsx'
 import { Broadcast } from './Broadcast.tsx'
 import { Flow } from './Flow.tsx'
-import { Actions, Alerts, Bar, clock, Metrics, Modal, when } from './parts.tsx'
+import { Actions, Alerts, Bar, clock, Metrics, Modal } from './parts.tsx'
 import { Band, Popups, useCalm } from './Popups.tsx'
+import { Journal } from './Report.tsx'
 import { forgetService } from './Services.tsx'
 import { Settings } from './Settings.tsx'
 import { api, ask, toast as say, useStore } from './store.ts'
@@ -106,28 +102,6 @@ function ModulePanel({ m }: { m: ModuleView }) {
           {status.headline}. {status.detail}
         </p>
       )}
-    </section>
-  )
-}
-
-function Journal({ items, names }: { items: JournalItem[]; names: Map<string, string> }) {
-  return (
-    <section className="card">
-      <h2>기록</h2>
-      {items.length === 0 && <p className="empty">아직 기록이 없습니다.</p>}
-      <ul className="journal">
-        {items.map((i) => (
-          <li key={i.id} className={i.ok ? '' : 'failed'}>
-            <time>{when(i.at)}</time>
-            <span>{names.get(i.module) ?? i.module}</span>
-            <span className="text">{i.text}</span>
-            <small>
-              {i.who}
-              {i.how && ` · ${HOWS[i.how]}`}
-            </small>
-          </li>
-        ))}
-      </ul>
     </section>
   )
 }
@@ -299,7 +273,7 @@ export function App() {
               {tab === SETTINGS && settings && <Settings />}
               {tab === JOURNAL && (
                 <Journal
-                  items={journal}
+                  recent={journal}
                   names={
                     new Map([
                       ['support', SUPPORT_NAME],

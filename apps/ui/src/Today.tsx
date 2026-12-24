@@ -16,7 +16,8 @@ import type { ActionInfo } from '../../../packages/shared/module.ts'
 import { makeTitle, TITLE_MAX, titleProblem } from '../../../packages/shared/title.ts'
 import { HEIGHT, sheet, toJpg, WIDTH } from './draw.ts'
 import { forgetWorks, Maker, useWork } from './Maker.tsx'
-import { Actions, clock, usePoll } from './parts.tsx'
+import { Actions, clock, copy, usePoll } from './parts.tsx'
+import { Report } from './Report.tsx'
 import { api, run as start, toast, useCan, useStore } from './store.ts'
 
 const LOAD_MS = 1000
@@ -258,17 +259,16 @@ function Checks() {
 
 /** 예배 후 할 일 */
 function After({ run }: { run: RunView }) {
-  const minutes = Math.round((run.endedAt - run.startedAt) / 60_000)
   return (
     <div className="preview">
       <p>
-        <b>방송을 마쳤습니다.</b> {clock(run.startedAt).slice(0, 5)}–
-        {clock(run.endedAt).slice(0, 5)} ({minutes}분) · 가장 많을 때 {run.peak}명
+        <b>방송을 마쳤습니다.</b>
       </p>
+      <Report run={run.key} />
       {run.broadcast && (
         <>
           <p>잘못 끝냈으면 아래 [방송 준비]를 눌러 새 방송으로 이어 갈 수 있습니다.</p>
-          <p>남은 일: 썸네일을 고르고, 스튜디오에서 부제와 설명을 넣어 주세요.</p>
+          <p>부제와 설명은 스튜디오에서 넣습니다.</p>
           <a href={run.broadcast.edit} target="_blank" rel="noreferrer">
             스튜디오에서 이 영상 열기
           </a>
@@ -281,16 +281,6 @@ function After({ run }: { run: RunView }) {
 /** 유튜브에 있는 방송: 시청 주소, 제목, 공개 범위 */
 function Watch({ title, url, privacy, readAt }: NonNullable<RunView['broadcast']>) {
   const input = useRef<HTMLInputElement>(null)
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(url)
-      toast('시청 주소를 복사했습니다.')
-    } catch {
-      // 휴대폰은 http 로 붙어 있어 브라우저가 복사를 막는다
-      input.current?.select()
-      toast('복사하지 못했습니다. 골라 둔 주소를 길게 눌러 복사해 주세요.')
-    }
-  }
   return (
     <>
       {privacy === 'private' && (
@@ -307,7 +297,7 @@ function Watch({ title, url, privacy, readAt }: NonNullable<RunView['broadcast']
         </small>
       </label>
       <div className="actions">
-        <button type="button" onClick={() => void copy()}>
+        <button type="button" onClick={() => void copy(input.current, '시청 주소를 복사했습니다.')}>
           주소 복사
         </button>
       </div>

@@ -2,7 +2,7 @@
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import { encode } from 'uqr'
 import type { ActionInfo, Alert, Metric, Params } from '../../../packages/shared/module.ts'
-import { run, useCan, useStore } from './store.ts'
+import { run, toast, useCan, useStore } from './store.ts'
 
 export const clock = (at: number) => new Date(at).toLocaleTimeString('sv')
 /** 오늘 일이면 시각만, 아니면 날짜도 */
@@ -36,6 +36,17 @@ export function Modal(p: {
       {p.children}
     </dialog>
   )
+}
+
+/** 칸에 든 글을 복사한다. 휴대폰은 http 로 붙어 있어 브라우저가 막으므로 글을 골라 두기만 한다 */
+export async function copy(field: HTMLInputElement | HTMLTextAreaElement | null, said: string) {
+  try {
+    await navigator.clipboard.writeText(field?.value ?? '')
+    toast(said)
+  } catch {
+    field?.select()
+    toast('복사하지 못했습니다. 골라 둔 글을 길게 눌러 복사해 주세요.')
+  }
 }
 
 /** 이 화면이 보이는 동안만 ms 마다 부른다. 다른 창에 가렸다가 돌아오면 다음 차례를 기다리지 않고 바로 부른다 */

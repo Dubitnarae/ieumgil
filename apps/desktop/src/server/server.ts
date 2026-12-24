@@ -516,6 +516,9 @@ export async function startServer(o: Options) {
     exportJournal(me) {
       adminOnly(me)
       if (!me.local) throw new Error('기록은 방송실 PC에서만 내보낼 수 있습니다.')
+      // 이름을 가리는 동안 1초쯤 다른 일을 못 한다
+      if (o.broadcast?.air.onAir())
+        throw new Error('방송이 끝난 뒤에 내보내 주세요. 방송 중에는 원격 지원을 써 주세요.')
       const all = { app: 'ieumgil-export', ...facts(EXPORT_LINES, EXPORT_LINES) }
       return JSON.stringify(mask(all, names()), null, 1)
     },

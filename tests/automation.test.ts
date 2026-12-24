@@ -334,6 +334,9 @@ test('내보낸 기록에는 이름과 제목이 없고, 방송실 PC 의 관리
   expect(JSON.parse(file).journal.length).toBeGreaterThan(0)
   for (const secret of ['가상 설교', FAKE_TOKEN, PW, KEY.match(/"client_secret":\s*"([^"]+)/)![1]])
     expect(file).not.toContain(secret)
+  await goTo('11:20')
+  await server.api.press(PC, 'start', {}, true)
+  expect(() => server.api.exportJournal(PC)).toThrow('방송이 끝난 뒤')
 })
 
 test('두 화면에서 동시에 [실행]을 눌러도 한 번만 실행하고, 늦은 쪽에는 이미 답했다고 한다', async () => {

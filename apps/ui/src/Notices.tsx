@@ -97,6 +97,16 @@ export function Telegram() {
               </>
             )}
           </div>
+          {view.set && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={view.summary}
+                onChange={(e) => void api.setSummary(e.target.checked).then(setView, fail)}
+              />
+              <span>방송이 끝나면 예배 요약도 보내기</span>
+            </label>
+          )}
         </form>
       )}
     </section>
