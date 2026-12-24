@@ -66,6 +66,25 @@ test('다른 프로그램에서 받은 기록은 프로그램마다 마지막 �
   ])
 })
 
+test('소리길의 체크는 이름마다 마지막 것, 메모는 모두 요약에 넣는다', () => {
+  const from = (id: string) =>
+    ({ kind: 'note', module: 'sorigil', ok: true, about: `program/${id}` }) as const
+  const items = [
+    row('10:30', '점검: 주일예배 준비 17/18', from('주일예배 준비')),
+    row('10:50', '점검: 주일예배 준비 18/18', from('주일예배 준비')),
+    row('12:55', '다음 사람에게: 「건전지」', from('r-1')),
+    row('12:56', '다음 사람에게: 「케이블」', from('r-2')),
+    // 요약에 넣지 않는 기록
+    row('12:57', '음향 문제: 하울링이 나요 – 해결', { kind: 'note', module: 'sorigil', ok: true }),
+  ]
+  expect(summarize(run(), '주일2부예배', items).split('\n').slice(2, -1)).toEqual([
+    '문제: 없음',
+    '점검: 주일예배 준비 18/18',
+    '다음 사람에게: 「건전지」',
+    '다음 사람에게: 「케이블」',
+  ])
+})
+
 test('이어지는 동안 글이 바뀐 문제도 한 번으로 보고, 다른 때에 생긴 것은 따로 적는다', () => {
   const slow = { about: 'frames' }
   const disk = { about: 'disk', module: 'pc' }

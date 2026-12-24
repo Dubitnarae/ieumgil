@@ -110,6 +110,9 @@ test('연습 모드에서 처음부터 끝까지 해도 실제 OBS·유튜브·�
     expect(demo.broadcast().actions.find((a) => a.next)).toMatchObject({ id: 'prepare' }),
   )
   expect(await demo.press('prepare', { sermon: '가상 설교' })).toMatchObject({ ok: true })
+  // 방송 전에 소리길에서 한 체크도 그 예배의 요약에 들어간다
+  const record = { ...{ id: 'r', at: '', date: '', who: '' }, title: '주일예배 준비', service: '' }
+  app.report('sorigil', { ...record, kind: 'check', done: 18, total: 18 })
   expect(await demo.press('start')).toMatchObject({ ok: true })
   // 다른 프로그램도 가짜라, 연습하다가 진짜 소리지기의 예배 모드나 빛길의 조명을 바꾸지 않는다
   const levels = () =>
@@ -143,6 +146,10 @@ test('연습 모드에서 처음부터 끝까지 해도 실제 OBS·유튜브·�
   )
   expect(existsSync(pictures.shotFolder)).toBe(false)
   expect(await demo.press('end')).toMatchObject({ ok: true })
+  app.report('sorigil', { ...record, kind: 'memo', text: '건전지' })
+  const [done] = (await demo.call('runs')).value
+  const { text } = (await demo.call('report', done.key)).value
+  expect(text).toContain('점검: 주일예배 준비 18/18\n다음 사람에게: 「건전지」')
   expect(await demo.press('obs.launch')).toMatchObject({ already: true })
   // 진짜 OBS 로 주소를 바꿔 붙을 수 없다
   const saved = (await demo.call('settings')).value.obs

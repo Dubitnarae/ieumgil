@@ -61,7 +61,9 @@ function Place({ id, name }: { id: string; name: string }) {
   }, [id])
   return (
     <div className="program" ref={place}>
-      {covered ? '알림을 확인하면 화면이 다시 보입니다.' : `${name} 화면을 여는 중입니다.`}
+      {covered
+        ? '알림을 확인하면 화면이 다시 보입니다.'
+        : `${name} 화면을 여는 중입니다. 오래 걸리면 [화면 닫기]를 눌렀다가 다시 열어 주세요.`}
     </div>
   )
 }

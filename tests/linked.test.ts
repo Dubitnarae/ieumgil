@@ -242,12 +242,12 @@ test('서버를 거쳐도 자동 금지가 지켜지고, 화면 열기는 방송
   const box = { x: 1.4, y: 2, width: 300, height: 200 }
   expect(() => server.api.showProgram(PHONE, 'sorijigi', box, true)).toThrow('방송실 PC')
   server.api.showProgram(PC, 'sorijigi', box, true)
-  expect(show).toHaveBeenLastCalledWith('sorijigi', UI, { ...box, x: 1 }, true)
+  expect(show).toHaveBeenLastCalledWith('sorijigi', UI, { ...box, x: 1 }, true, false)
   // 화면이 없는 모듈과 이상한 자리는 닫기로 본다
   server.api.showProgram(PC, 'light', box, true)
-  expect(show).toHaveBeenLastCalledWith('light', '', { ...box, x: 1 }, true)
+  expect(show).toHaveBeenLastCalledWith('light', '', { ...box, x: 1 }, true, false)
   server.api.showProgram(PC, 'sorijigi', { ...box, x: Number.NaN }, true)
-  expect(show).toHaveBeenLastCalledWith('sorijigi', UI, null, true)
+  expect(show).toHaveBeenLastCalledWith('sorijigi', UI, null, true, false)
   expect(await server.api.run(PC, 'sorijigi', 'service.on', {}, true)).toMatchObject({ ok: true })
   expect(await server.api.run(PC, 'sorijigi', 'fader.set', {}, true)).toMatchObject({ ok: false })
   expect(fake!.calls.map((c) => c.action)).toEqual(['service.on'])
@@ -257,7 +257,7 @@ test('서버를 거쳐도 자동 금지가 지켜지고, 화면 열기는 방송
   expect(other.module.status().level).toBe('ok')
   show.mockClear()
   server.close()
-  expect(show).toHaveBeenCalledWith('sorijigi', '', null, false)
+  expect(show).toHaveBeenCalledWith('sorijigi', '', null, false, false)
 })
 
 test('규격 검사는 가짜 프로그램을 통과시키고, 어긴 것을 찾아내며, 동작은 실행하지 않는다', async () => {

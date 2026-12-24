@@ -24,8 +24,8 @@ const KEEP_MS = 365 * 86_400_000
 /** 마친 뒤 이만큼 있다가 보낸다. 누가 끝냈는지와 풀린 문제가 그 뒤에 적힌다 */
 const SEND_MS = 15_000
 const TELEGRAM = 'report.telegram'
-/** 다른 프로그램에서 받은 기록이라는 표시 */
-const FROM_PROGRAM = 'program'
+/** 다른 프로그램에서 받은 기록이라는 표시. 뒤에 /와 이름이 붙은 것은 이름마다 하나씩 요약에 넣는다 */
+export const FROM_PROGRAM = 'program'
 
 const hm = (t: number) => kst(t).slice(11, 16)
 const secret = (run: Run) => run.seen?.privacy === 'private'
@@ -88,7 +88,9 @@ export function summarize(run: Run, service: string, items: JournalItem[]) {
   const bad = problems(run, items)
   // 방송을 다시 이어 두 번 마쳤으면 나중 것이 처음부터의 기록이다
   const others = new Map(
-    items.filter((i) => i.about === FROM_PROGRAM).map((i) => [i.module, i.text] as const),
+    items
+      .filter((i) => i.kind === 'note' && i.about?.split('/')[0] === FROM_PROGRAM)
+      .map((i) => [`${i.module}/${i.about}`, i.text] as const),
   )
   const left = TODO_IDS.filter((id) => !run.did.includes(id)).map((id) => TODOS[id])
   const day = `${short(run.day)}(${DAYS[new Date(`${run.day}T00:00Z`).getUTCDay()]})`

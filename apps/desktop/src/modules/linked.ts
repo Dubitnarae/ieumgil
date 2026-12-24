@@ -50,11 +50,11 @@ export type Card = { version: string; url: string; token: string; ui: string; ex
 /** 답이 규격과 다름. 켜져는 있다 */
 class Odd extends Error {}
 type Bag = Record<string, unknown>
-const bag = (v: unknown, what: string): Bag => {
+export const bag = (v: unknown, what: string): Bag => {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Odd(what)
   return v as Bag
 }
-const text = (v: unknown, max: number, what: string) => {
+export const text = (v: unknown, max: number, what: string) => {
   if (typeof v !== 'string') throw new Odd(what)
   return v.slice(0, max)
 }
@@ -70,7 +70,11 @@ const time = (v: unknown, what: string) => {
   if (typeof v !== 'number' || !Number.isFinite(v)) throw new Odd(what)
   return v
 }
-const oneOf = <T extends string>(v: unknown, all: readonly T[], what: string) => {
+export const count = (v: unknown, what: string) => {
+  if (!Number.isInteger(v) || Number(v) < 0) throw new Odd(what)
+  return Number(v)
+}
+export const oneOf = <T extends string>(v: unknown, all: readonly T[], what: string) => {
   if (!all.includes(v as T)) throw new Odd(what)
   return v as T
 }

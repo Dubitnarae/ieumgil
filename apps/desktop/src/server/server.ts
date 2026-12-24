@@ -29,7 +29,7 @@ import type { BroadcastModule } from '../modules/broadcast/broadcast.ts'
 import type { Done } from '../modules/broadcast/youtube.ts'
 import { createNotify } from '../notify/notify.ts'
 import { createTelegram } from '../notify/telegram.ts'
-import { createReport } from '../report/report.ts'
+import { createReport, FROM_PROGRAM } from '../report/report.ts'
 import type { Settings } from '../settings.ts'
 import type { Updater } from '../updater.ts'
 import { createAccess, type Access, type Session } from './access.ts'
@@ -144,7 +144,7 @@ export type Options = {
   /** PC 를 켤 때 함께 켜기. 설치한 앱에만 있다 */
   autoStart?: { get: () => boolean; set: (on: boolean) => void }
   /** 이어진 프로그램의 화면을 이음길 창 안에 연다. ui 가 빈 글이면 닫는다 */
-  showProgram?: (id: string, ui: string, box: Box | null, shown: boolean) => void
+  showProgram?: (id: string, ui: string, box: Box | null, shown: boolean, demo: boolean) => void
   /** 시험용: 기록, 경고, 텔레그램이 보는 시계 */
   now?: () => number
 }
@@ -571,7 +571,7 @@ export async function startServer(o: Options) {
       const right = !!raw && sides.every((n) => n >= 0 && n < 20_000)
       const box = right ? { x: sides[0], y: sides[1], width: sides[2], height: sides[3] } : null
       const ui = o.modules.find((m) => m.info.id === String(id))?.info.ui ?? ''
-      o.showProgram?.(String(id), ui, box, shown === true)
+      o.showProgram?.(String(id), ui, box, shown === true, demo)
     },
     obsChoices: () => o.broadcast?.choices() ?? null,
     preview: (me, id) =>
@@ -853,6 +853,20 @@ export async function startServer(o: Options) {
     tick,
     /** 곧 시간표가 할 일이 있어 PC 가 잠들면 안 되는지 */
     waiting: () => automation?.waiting() ?? false,
+    /** 이음길 창에 연 모듈의 화면이 기록을 남겼다 */
+    report(id: string, raw: unknown) {
+      try {
+        const got = o.modules.find((m) => m.info.id === id)?.report?.(raw)
+        if (!got) return
+        const about = got.sum === undefined ? '' : `${FROM_PROGRAM}/${got.sum}`
+        const { who, text } = got
+        journal({
+          ...{ service: service(), kind: 'note', module: id, who, how: '', text, ok: true, about },
+        })
+      } catch (e) {
+        log.add('report-odd', { module: id, error: scrub((e as Error).message) })
+      }
+    },
     /** 사람이 봐야 할 물음(하는 중인 것까지)과 위험의 수. 이음길 창이 가려져 있으면 작은 창을 띄운다 */
     popups: () =>
       (automation?.prompts().length ?? 0) + notify.alerts().filter((a) => a.level === 'bad').length,
@@ -861,7 +875,7 @@ export async function startServer(o: Options) {
       clearInterval(ticking)
       deaf?.()
       support.stop('이음길을 끄거나 연습 모드를 바꿈', true)
-      for (const m of o.modules) o.showProgram?.(m.info.id, '', null, false)
+      for (const m of o.modules) o.showProgram?.(m.info.id, '', null, false, demo)
       door.close()
       hub.close()
       for (const ws of wss.clients) ws.terminate()

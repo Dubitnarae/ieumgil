@@ -189,9 +189,12 @@ type ModuleStatus = {
 1. 이음길: `https://dubitnarae.github.io/sorigil/`을 전용 `partition`으로 엶. 한 번 열면 인터넷이 없어도 동작함
 2. 이음길: 그 화면에만 preload로 `window.ieum.report(기록)`을 넣어 줌
 3. 소리길: `src/store.ts`의 `addRecord`가 기록을 저장한 뒤 `window.ieum?.report(rec)` 한 줄을 부름. 휴대폰처럼 이음길 밖에서는 아무 일도 하지 않음
-4. 이음길: 받은 기록을 소리길의 `recordSchema`와 같은 모양인지 검사하고 `journal`에 남김
+4. 이음길: 받은 기록을 소리길의 `recordSchema`와 같은 모양인지 검사하고 `journal`에 남김(`Module.report`, `apps/desktop/src/modules/sorigil.ts`)
 
-`kind`가 `check`면 "주일예배 준비 18/18 · 특이사항", `memo`면 "다음 사람에게"로 예배 요약에 들어갑니다. 타일은 오늘 체크를 했는지로 정합니다.
+`kind`가 `check`면 "점검: 주일예배 준비 18/18 · 특이사항 「…」", `memo`면 "다음 사람에게: 「…」"로 예배 요약에 들어갑니다. `trouble`은 기록에만 남습니다. 타일은 오늘 체크를 했는지로 정합니다.
+
+- 다리는 `report` 하나뿐이고 답을 돌려주지 않습니다. 소리길 주소에서 온 것만 받습니다.
+- 소리길의 기록 모양을 바꾸면 `readRecord`와 `tests/sorigil.test.ts`도 함께 고칩니다.
 
 ### 자막 (ProPresenter)와 스위처
 

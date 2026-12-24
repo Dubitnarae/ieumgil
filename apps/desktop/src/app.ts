@@ -20,8 +20,8 @@ import { fakeGoogle } from './modules/broadcast/youtube.ts'
 import { BITGIL, createLinked, SORIJIGI } from './modules/linked.ts'
 import { createPc } from './modules/pc.ts'
 import { fakeSegment, type Images, type Segment } from './modules/broadcast/cutout.ts'
+import { createSorigil } from './modules/sorigil.ts'
 import { createSubtitle } from './modules/subtitle.ts'
-import { createWaiting, WAITING } from './modules/waiting.ts'
 import { createAccess } from './server/access.ts'
 import { startServer, type Options } from './server/server.ts'
 import { OBS_DEFAULT, openSettings, type Settings } from './settings.ts'
@@ -55,7 +55,7 @@ function makeModules(
   const linked = [SORIJIGI, BITGIL].map((program) =>
     createLinked({ program, folder: links, log: options.log }),
   )
-  const modules = [broadcast, subtitle, ...linked, ...WAITING.map(createWaiting), pc]
+  const modules = [broadcast, subtitle, ...linked, createSorigil({ db: options.db }), pc]
   return { broadcast, modules }
 }
 
@@ -308,6 +308,8 @@ export async function startApp(
     onAir,
     /** 사람이 봐야 할 물음과 위험의 수 */
     popups: () => server.popups(),
+    /** 이음길 창에 연 모듈의 화면이 기록을 남겼다 */
+    report: (id: string, raw: unknown) => server.report(id, raw),
     /** PC 가 잠들면 안 되는지. 자는 동안에는 시간표가 돌지 않는다 */
     awake: () => onAir() || (!demo && server.waiting()),
     /** 지금 새 버전을 받으면 안 되는 이유 */
