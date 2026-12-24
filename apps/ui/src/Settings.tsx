@@ -58,6 +58,7 @@ export function Settings() {
     return (
       <>
         <Unlock />
+        <Phones />
         <Support />
         <Demo />
       </>
@@ -81,7 +82,7 @@ export function Settings() {
 
 function Obs() {
   const [saved, setSaved] = useState<SettingsView | null>(null)
-  const [draft, setDraft] = useState<ObsSettings | null>(null)
+  const [draft, setDraft] = useState<Partial<ObsSettings> | null>(null)
   const [password, setPassword] = useState('')
   const [choices, setChoices] = useState<ObsChoices | null>(null)
   const [why, setWhy] = useState('')
@@ -114,15 +115,17 @@ function Obs() {
       </section>
     )
 
-  const obs = draft ?? saved.obs
-  const set = (patch: Partial<ObsSettings>) => setDraft({ ...obs, ...patch })
-  const send = (input: ObsInput, done: string) =>
-    api.saveObs(input).then(
-      (v) => {
-        setSaved(v)
+  const obs = { ...saved.obs, ...draft }
+  const set = (patch: Partial<ObsSettings>) => setDraft({ ...draft, ...patch })
+  /** 그사이 다른 기기에서 바꾼 칸을 옛값으로 되돌리지 않게, 지금 값에 고친 칸만 얹는다 */
+  const save = async (patch: Partial<ObsInput>) =>
+    setSaved(await api.saveObs({ ...(await api.settings()).obs, ...patch }))
+  const send = () =>
+    save({ ...draft, ...(password ? { password } : {}) }).then(
+      () => {
         setDraft(null)
         setPassword('')
-        toast(done)
+        toast('저장했습니다.')
       },
       (e: Error) => toast(e.message),
     )
@@ -130,11 +133,8 @@ function Obs() {
   const forget = async () => {
     if (!(await ask('넣어 둔 OBS 비밀번호를 지울까요? 다시 넣을 때까지 OBS와 이어지지 않습니다.')))
       return
-    await api.saveObs({ ...saved.obs, password: '' }).then(
-      (v) => {
-        setSaved(v)
-        toast('비밀번호를 지웠습니다.')
-      },
+    await save({ password: '' }).then(
+      () => toast('비밀번호를 지웠습니다.'),
       (e: Error) => toast(e.message),
     )
   }
@@ -145,7 +145,7 @@ function Obs() {
         className="form"
         onSubmit={(e) => {
           e.preventDefault()
-          void send({ ...obs, ...(password ? { password } : {}) }, '저장했습니다.')
+          void send()
         }}
       >
         {local ? (

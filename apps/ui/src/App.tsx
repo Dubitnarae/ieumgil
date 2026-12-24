@@ -12,7 +12,8 @@ import { Automation, forgetTable } from './Automation.tsx'
 import { Broadcast } from './Broadcast.tsx'
 import { Flow } from './Flow.tsx'
 import { Actions, Alerts, Bar, clock, Metrics, Modal, when } from './parts.tsx'
-import { Band, Popups } from './Popups.tsx'
+import { Band, Popups, useCalm } from './Popups.tsx'
+import { forgetService } from './Services.tsx'
 import { Settings } from './Settings.tsx'
 import { api, ask, toast as say, useStore } from './store.ts'
 import { SupportBar, SupportCards, Why } from './Support.tsx'
@@ -133,13 +134,19 @@ function Journal({ items, names }: { items: JournalItem[]; names: Map<string, st
 
 function Ask() {
   const question = useStore((s) => s.ask)
+  const calm = useCalm(question)
   if (!question) return null
   return (
     <Modal label="확인" about={question} cancel={() => question.answer(false)}>
       <p id="dialog-text">{question.text}</p>
       <div className="actions">
-        {/* 앞의 버튼을 두 번 누른 것의 두 번째는 확인으로 받지 않는다 */}
-        <button className="primary" onClick={(e) => e.detail < 2 && question.answer(true)}>
+        {/* 앞의 버튼을 두 번 누른 것의 두 번째는 확인으로 받지 않는다. 휴대폰에서는 [실행]이 방금 누른
+            손가락 밑에 뜰 수 있어, 천천히 두 번 두드린 것도 받지 않게 잠깐 기다린다 */}
+        <button
+          className="primary"
+          aria-disabled={!calm}
+          onClick={(e) => calm && e.detail < 2 && question.answer(true)}
+        >
           실행
         </button>
         {/* 엔터를 두 번 눌러 방송이 끝나지 않게 처음에는 취소에 둔다 */}
@@ -191,8 +198,17 @@ export function App() {
     if (demo === false) {
       forgetDemo()
       forgetTable(true)
+      forgetService(true)
     }
   }, [demo])
+  // 휴대폰에서 나가면, 다음에 들어온 사람의 저장에 앞사람이 적던 값이 섞이지 않게 버린다
+  useEffect(() => {
+    if (!needPin) return
+    for (const d of [true, false]) {
+      forgetService(d)
+      forgetTable(d)
+    }
+  }, [needPin])
   const modules = board?.modules ?? []
   const picked = modules.find((m) => m.info.id === tab)
   /** 설정은 관리자만 바꾼다. 방송실 PC 는 잠겨 있어도 여는 칸이 보이게 둔다 */

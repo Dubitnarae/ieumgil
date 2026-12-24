@@ -157,8 +157,11 @@ export function Phones() {
   const [busy, setBusy] = useState(false)
   const local = useStore((s) => s.me?.local)
   const demo = useStore((s) => s.board?.demo)
+  /** 설정을 잠가 둔 방송실 PC 의 봉사자에게는 휴대폰을 붙일 주소만 보인다 */
+  const admin = useStore((s) => s.me?.role === 'admin')
   if (!view) return null
   const { on, urls, pins, devices, problem } = view
+  if (!admin && !on && !problem) return null
   const url = urls.find((u) => u === picked) ?? urls[0]
   const turn = async () => {
     if (on && !(await ask('휴대폰 접속을 끄면 들어온 기기가 모두 끊깁니다. 끌까요?'))) return
@@ -170,10 +173,10 @@ export function Phones() {
     <section className="card">
       <h2>휴대폰·태블릿</h2>
       {!local && <p className="empty">PIN과 켜기·끄기는 방송실 PC에서만 바꿀 수 있습니다.</p>}
-      {local && demo && (
+      {local && admin && demo && (
         <p className="empty">연습 모드에서는 PIN과 켜기·끄기를 바꿀 수 없습니다.</p>
       )}
-      {local && !demo && (
+      {local && admin && !demo && (
         <div className="form">
           <p>
             같은 Wi-Fi에 있는 휴대폰과 태블릿에서 이음길을 봅니다. 쓸 역할의 PIN을 정하고 켜 주세요.
@@ -218,8 +221,9 @@ export function Phones() {
             </div>
           )}
           <small>
-            처음 켤 때 Windows가 네트워크 접속을 묻는 창을 띄우면 허용해 주세요. 손님용 Wi-Fi에서는
-            열리지 않을 수 있습니다.
+            처음 켤 때 Windows가 네트워크 접속을 묻는 창을 띄우면 허용해 주세요. 그 창을 취소했으면
+            Windows 보안 → 방화벽 및 네트워크 보호 → 방화벽에서 앱 허용에서 이음길을 체크해 주세요.
+            손님용 Wi-Fi에서는 열리지 않을 수 있습니다.
           </small>
         </>
       )}
@@ -262,7 +266,7 @@ export function Lock() {
       </label>
       <p className="dim">
         {ready
-          ? '예배 버튼은 그대로 쓰고, 설정과 시간표 고치기만 잠깁니다. 관리자가 10분 동안 아무것도 바꾸지 않으면 다시 잠깁니다.'
+          ? '켜면 바로 잠깁니다. 예배 버튼은 그대로 쓰고, 설정과 시간표 고치기만 관리자 PIN을 넣어야 됩니다. 관리자가 10분 동안 아무것도 저장하지 않으면 다시 잠깁니다.'
           : '먼저 위에서 관리자 PIN을 정해 주세요.'}
       </p>
       {view.lock && (

@@ -56,7 +56,8 @@ const subscribe = (l: () => void) => {
 export const useStore = <T>(pick: (s: Store) => T) =>
   useSyncExternalStore(subscribe, () => pick(store))
 
-const calls = new Map<number, { done: (v: never) => void; fail: (e: Error) => void }>()
+type Call = { at: number; done: (v: never) => void; fail: (e: Error) => void }
+const calls = new Map<number, Call>()
 let lastId = 0
 let ws: WebSocket
 let heardAt = 0
@@ -74,7 +75,7 @@ export const api = new Proxy(
       (...args: unknown[]) =>
         new Promise((done, fail) => {
           if (ws.readyState !== WebSocket.OPEN) return fail(new Error(LOST))
-          calls.set(++lastId, { done, fail })
+          calls.set(++lastId, { at: Date.now(), done, fail })
           ws.send(JSON.stringify({ id: lastId, name, args }))
         }),
   },
@@ -142,7 +143,9 @@ open()
 /** 휴대폰은 Wi-Fi 가 끊겨도 한참 동안 이어진 줄 안다. 지난 상태를 보고 있지 않게 버리고 다시 잇는다 */
 function watch() {
   const phone = store.me && !store.me.local && !store.me.support
-  if (!phone && ws.readyState !== WebSocket.CONNECTING) return
+  // PIN 화면에는 서버가 먼저 보내는 것이 없으므로, 부른 것의 답이 오지 않는 것으로 안다
+  const stuck = !store.me && [...calls.values()].some((c) => Date.now() - c.at >= SILENT_MS)
+  if (!phone && !stuck && ws.readyState !== WebSocket.CONNECTING) return
   if (Date.now() - heardAt < SILENT_MS || !ws.onclose) return
   const lost = ws.onclose
   // 버린 연결이 나중에 닫혔다고 또 알리면 두 번 잇게 된다
@@ -154,7 +157,8 @@ setInterval(watch, 1000)
 
 let errorsLeft = 20 // 같은 오류가 되풀이돼도 기록이 넘치지 않게 한다
 const logError = (e: unknown) => {
-  if (errorsLeft-- > 0) api.logError(String((e as Error)?.stack ?? e)).catch(() => {})
+  if (errorsLeft-- > 0)
+    api.logError(String((e as Error)?.stack ?? e).slice(0, 2000)).catch(() => {})
 }
 window.addEventListener('error', (e) => logError(e.error ?? e.message))
 window.addEventListener('unhandledrejection', (e) => logError(e.reason))

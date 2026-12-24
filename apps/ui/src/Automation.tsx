@@ -16,8 +16,13 @@ import { Alerts, clock, usePoll } from './parts.tsx'
 import { api, toast, useStore } from './store.ts'
 
 const LOAD_MS = 1000
-/** 고치던 시간표. 다른 탭에 다녀와도 남게 화면 밖에 둔다. 연습 모드의 것은 따로 둔다 */
-const drafts = new Map<boolean, Table>()
+/** 시간표에서 고친 칸. 그사이 다른 기기에서 바꾼 칸을 옛값으로 되돌리지 않게, 고친 것만 두고 지금 값에 얹는다 */
+type Draft = {
+  rules: Partial<Record<ButtonId, Partial<Rule>>>
+  steps: Partial<Table['steps']>
+}
+/** 다른 탭에 다녀와도 남게 화면 밖에 둔다. 연습 모드의 것은 따로 둔다 */
+const drafts = new Map<boolean, Draft>()
 /** 저장했거나 되돌렸거나 연습이 끝났을 때 */
 export const forgetTable = (demo: boolean) => void drafts.delete(demo)
 const byTime = (a: Rule, b: Rule) => a.at.localeCompare(b.at)
@@ -42,7 +47,7 @@ export function Automation({ m, modules }: { m: ModuleView; modules: ModuleView[
 
 const Results = ({ view }: { view: AutomationView }) => (
   <ul className="steps">
-    {view.rules.toSorted(byTime).map((r) => {
+    {[...view.rules].sort(byTime).map((r) => {
       const done = view.results[r.button]
       return (
         <li key={r.button} className={`r-${done?.result ?? r.mode}`}>
@@ -70,14 +75,30 @@ function Edit(p: {
   const demo = useStore((s) => !!s.board?.demo)
   const [, redraw] = useState(0)
   const draft = drafts.get(demo)
-  const setDraft = (next: Table | null) => {
-    if (next) drafts.set(demo, next)
-    else forgetTable(demo)
+  const change = (patch: Partial<Draft>) => {
+    drafts.set(demo, { rules: {}, steps: {}, ...draft, ...patch })
     redraw((n) => n + 1)
   }
-  const { rules, steps } = draft ?? view
+  const forget = () => {
+    forgetTable(demo)
+    redraw((n) => n + 1)
+  }
+  const merge = (now: Table): Table => ({
+    rules: now.rules.map((r) => ({ ...r, ...draft?.rules[r.button] })),
+    steps: { ...now.steps, ...draft?.steps },
+  })
+  const { rules, steps } = merge(view)
   const setRule = (button: ButtonId, patch: Partial<Rule>) =>
-    setDraft({ steps, rules: rules.map((r) => (r.button === button ? { ...r, ...patch } : r)) })
+    change({ rules: { ...draft?.rules, [button]: { ...draft?.rules[button], ...patch } } })
+  const save = async () => {
+    try {
+      saved(await api.saveAutomation(merge(await api.automation())))
+      forget()
+      toast('저장했습니다.')
+    } catch (e) {
+      toast((e as Error).message)
+    }
+  }
   const actionOf = (s: Step) =>
     modules.find((m) => m.info.id === s.module)?.status.actions.find((a) => a.id === s.action)
   return (
@@ -87,14 +108,7 @@ function Edit(p: {
         className="form wide"
         onSubmit={(e) => {
           e.preventDefault()
-          api.saveAutomation({ rules, steps }).then(
-            (v) => {
-              saved(v)
-              setDraft(null)
-              toast('저장했습니다.')
-            },
-            (error: Error) => toast(error.message),
-          )
+          void save()
         }}
       >
         {rules.map((r) => {
@@ -142,7 +156,7 @@ function Edit(p: {
               <Bundle
                 {...{ button: r.button, modules, actionOf }}
                 list={steps[r.button]}
-                change={(next) => setDraft({ rules, steps: { ...steps, [r.button]: next } })}
+                change={(next) => change({ steps: { ...draft?.steps, [r.button]: next } })}
               />
             </fieldset>
           )
@@ -152,12 +166,13 @@ function Edit(p: {
           지나갑니다. 자동 실행은 30초(방송 종료는 60초) 전부터 알린 뒤 저절로 하고, 기다리는
           시간보다 늦게 켜졌으면 묻습니다.
         </small>
+        {draft && <p className="alert">아직 저장하지 않은 것이 있습니다.</p>}
         <div className="actions">
           <button className="primary" disabled={!draft}>
             저장
           </button>
           {draft && (
-            <button type="button" onClick={() => setDraft(null)}>
+            <button type="button" onClick={forget}>
               되돌리기
             </button>
           )}

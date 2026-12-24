@@ -3,6 +3,11 @@ import { useEffect, useState } from 'react'
 import { PRIVACIES, type Privacy, type ServiceSettings } from '../../../packages/shared/api.ts'
 import { api, toast, useStore } from './store.ts'
 
+/** 고친 칸만 둔다. 10분 뒤 설정이 다시 잠겨도 적던 글이 남게 화면 밖에 두고, 연습 모드의 것은 따로 둔다 */
+const drafts = new Map<boolean, Partial<ServiceSettings>>()
+/** 저장했거나 되돌렸거나 연습이 끝났을 때 */
+export const forgetService = (demo: boolean) => void drafts.delete(demo)
+
 const DAYS = ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일']
 
 export function Services() {
@@ -17,25 +22,35 @@ export function Services() {
 
 function Service() {
   const [saved, setSaved] = useState<ServiceSettings | null>(null)
-  const [draft, setDraft] = useState<ServiceSettings | null>(null)
+  const demo = useStore((s) => !!s.board?.demo)
+  const [, redraw] = useState(0)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     api.service().then(setSaved, (e: Error) => toast(e.message))
   }, [])
   if (!saved) return <p className="empty">예배 종류를 읽는 중입니다.</p>
 
-  const s = draft ?? saved
+  const draft = drafts.get(demo)
+  const s = { ...saved, ...draft }
   // 유튜브의 답을 기다리는 동안 고친 다른 칸을 되돌리지 않게, 그때의 값에 더한다
-  const set = (patch: Partial<ServiceSettings>) => setDraft((d) => ({ ...(d ?? saved), ...patch }))
-  const save = () =>
-    api.saveService(s).then(
-      (v) => {
-        setSaved(v)
-        setDraft(null)
-        toast('저장했습니다.')
-      },
-      (e: Error) => toast(e.message),
-    )
+  const set = (patch: Partial<ServiceSettings>) => {
+    drafts.set(demo, { ...drafts.get(demo), ...patch })
+    redraw((n) => n + 1)
+  }
+  const forget = () => {
+    forgetService(demo)
+    redraw((n) => n + 1)
+  }
+  const save = async () => {
+    try {
+      // 그사이 다른 기기에서 바꾼 칸을 옛값으로 되돌리지 않게, 지금 값에 고친 칸만 얹는다
+      setSaved(await api.saveService({ ...(await api.service()), ...draft }))
+      forget()
+      toast('저장했습니다.')
+    } catch (e) {
+      toast((e as Error).message)
+    }
+  }
   const bring = async () => {
     setBusy(true)
     try {
@@ -180,10 +195,16 @@ function Service() {
           <small>지난 설명을 그대로 가져옵니다. 설교마다 바뀌는 부분은 지우고 저장해 주세요.</small>
         </label>
       </fieldset>
+      {draft && <p className="alert">아직 저장하지 않은 것이 있습니다.</p>}
       <div className="actions">
         <button className="primary" disabled={!draft}>
           저장
         </button>
+        {draft && (
+          <button type="button" onClick={forget}>
+            되돌리기
+          </button>
+        )}
       </div>
       <small>
         시간표의 시각은 따로 있습니다. 예배 시각을 바꾸면 첫 화면의 「시간표」도 함께 바꿔 주세요.

@@ -94,7 +94,7 @@ export function SupportCards() {
   const mine = !!me?.support
   if (!support || !me || (!mine && !support.items.length)) return null
   const open = (i: SupportItem) => i.suggestion?.state === 'open'
-  const rest = support.items.filter((i) => !open(i)).toReversed()
+  const rest = support.items.filter((i) => !open(i)).reverse()
   const list = [...support.items.filter(open), ...rest.slice(0, SHOWN)]
   return (
     <section className="card" aria-live="polite">

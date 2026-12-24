@@ -92,7 +92,7 @@ function breakUp(title: string, width: number, measure: Measure) {
   }
   const widest = (lines: string[]) => Math.max(...lines.map((l) => measure(l, 100, TITLE_WEIGHT)))
   let best = { lines: all[0], size: 0 }
-  for (const lines of all.toSorted((a, b) => a.length - b.length || widest(a) - widest(b))) {
+  for (const lines of [...all].sort((a, b) => a.length - b.length || widest(a) - widest(b))) {
     const size = fit(lines, width, measure)
     if (size > best.size + 0.5) best = { lines, size }
   }

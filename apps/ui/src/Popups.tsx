@@ -7,6 +7,15 @@ import { api, settle, toast, useStore } from './store.ts'
 
 /** 떠오르거나 자리가 바뀐 직후에 누른 것은 다른 곳을 누르려던 것이라 받지 않는다 */
 const CALM_MS = 700
+/** about 이 바뀌고 잠깐 지났는지 */
+export function useCalm(about: unknown) {
+  const [settled, setSettled] = useState<unknown>()
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(about), CALM_MS)
+    return () => clearTimeout(timer)
+  }, [about])
+  return settled === about
+}
 
 const hush = (a: BoardAlert) =>
   void api.hushAlert(a.module, a.id).catch((e: Error) => toast(e.message))
@@ -91,12 +100,7 @@ export function Popups({ alone = false, band = false }: { alone?: boolean; band?
   // [괜찮음]을 누를 수 없는 사람에게는 치울 길이 없어 화면을 계속 가린다
   const bad = band || !answers ? [] : alerts.filter((a) => a.level === 'bad')
   const about = [...prompts.map((p) => p.id), ...bad.map((a) => `${a.module}/${a.id}`)].join(' ')
-  const [settled, setSettled] = useState('')
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(about), CALM_MS)
-    return () => clearTimeout(timer)
-  }, [about])
-  const calm = settled === about
+  const calm = useCalm(about)
   if (!about) return alone && ready ? <p className="popups alone">끝났습니다.</p> : null
   return (
     <ul className={alone ? 'popups alone' : 'popups'} aria-label="알림">
@@ -124,6 +128,8 @@ export function Popups({ alone = false, band = false }: { alone?: boolean; band?
 export function Band() {
   const alerts = useStore((s) => s.board?.alerts) ?? []
   const answers = useAnswers()
+  // 위험이 새로 끼어들면 누르려던 자리에 그 위험의 버튼이 온다
+  const calm = useCalm(alerts.map((a) => `${a.module}/${a.id}`).join(' '))
   if (!alerts.length) return null
   return (
     <ul className="band" aria-label="지금 이어지는 경고">
@@ -132,7 +138,7 @@ export function Band() {
           <span>
             <b>{a.name}</b> {a.text} <small>{when(a.at)}부터</small>
           </span>
-          {answers && <button onClick={(e) => e.detail < 2 && hush(a)}>괜찮음</button>}
+          {answers && <button onClick={(e) => calm && e.detail < 2 && hush(a)}>괜찮음</button>}
         </li>
       ))}
     </ul>
