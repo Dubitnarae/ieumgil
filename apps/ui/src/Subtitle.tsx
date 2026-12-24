@@ -23,7 +23,8 @@ export function Subtitle() {
         className="form"
         onSubmit={(e) => {
           e.preventDefault()
-          api.saveSubtitle({ host: value.host, port: Number(value.port) }).then(
+          const port = value.port.trim() && Number(value.port)
+          api.saveSubtitle({ host: value.host, port }).then(
             (v) => {
               setSaved(v.subtitle)
               setDraft(null)
@@ -50,15 +51,14 @@ export function Subtitle() {
         <label>
           <span>포트</span>
           <input
-            required
             inputMode="numeric"
             maxLength={5}
             value={value.port}
             onChange={(e) => setDraft({ ...value, port: e.target.value })}
           />
           <small>
-            ProPresenter 설정 → Network에서 네트워크를 켜면 보이는 번호입니다. 이음길은 읽기만
-            합니다.
+            ProPresenter 설정 → Network에서 네트워크를 켜면 보이는 번호입니다. 지우고 저장하면
+            기본값으로 돌아갑니다. 이음길은 읽기만 합니다.
           </small>
         </label>
         <div className="actions">

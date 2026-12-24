@@ -110,3 +110,9 @@ test('주소는 이름이나 IP만, 포트는 숫자만 받는다', () => {
   expect(settings.saveSubtitle({ host: 'mac.local', port: 50002 })).toEqual([])
   expect(settings.view().subtitle).toEqual({ host: 'mac.local', port: 50002 })
 })
+
+test('포트를 비워 저장하면 포트만 기본값으로 돌아간다', () => {
+  settings.saveSubtitle({ host: 'mac.local', port: 50002 })
+  expect(settings.saveSubtitle({ host: 'mac.local', port: '' })).toEqual(['포트'])
+  expect(settings.view().subtitle).toEqual({ host: 'mac.local', port: 50001 })
+})

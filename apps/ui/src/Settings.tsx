@@ -157,7 +157,9 @@ function Obs() {
                 spellCheck={false}
                 onChange={(e) => set({ url: e.target.value })}
               />
-              <small>OBS가 이 PC에 있으면 그대로 둡니다. 지우고 저장하면 기본값으로 돌아갑니다.</small>
+              <small>
+                OBS가 이 PC에 있으면 그대로 둡니다. 지우고 저장하면 기본값으로 돌아갑니다.
+              </small>
             </label>
             <label>
               <span>비밀번호{saved.obs.passwordSet && ' · 넣어 둠'}</span>
@@ -179,7 +181,9 @@ function Obs() {
                 spellCheck={false}
                 onChange={(e) => set({ exe: e.target.value })}
               />
-              <small>[OBS 켜기]가 이 파일을 실행합니다. 지우고 저장하면 기본값으로 돌아갑니다.</small>
+              <small>
+                [OBS 켜기]가 이 파일을 실행합니다. 지우고 저장하면 기본값으로 돌아갑니다.
+              </small>
             </label>
           </>
         ) : (

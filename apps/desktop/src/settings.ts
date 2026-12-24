@@ -76,7 +76,9 @@ function host(raw: unknown) {
   return text
 }
 
+/** 칸을 비워 저장하면 기본값으로 되돌린다 */
 function port(raw: unknown) {
+  if (raw === '') return SUBTITLE_DEFAULT.port
   if (!Number.isInteger(raw) || (raw as number) < 1 || (raw as number) > 65535)
     throw new Error('포트는 1~65535 사이의 숫자로 적어 주세요.')
   return raw as number
