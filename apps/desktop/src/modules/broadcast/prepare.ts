@@ -807,8 +807,11 @@ export function createPrepare(o: Options) {
         .filter((r) => r.day >= dayOf(youtube.clock()) && startable(r))
         .toSorted((a, b) => b.madeAt - a.madeAt)
         .at(0),
-    /** 이 회차를 마친 것으로 지금 적었다 */
-    closed: (run: Run) => void closedAt.set(run.key, youtube.clock()),
+    /** 이 회차를 마친 것으로 지금 적었다. 지난번에 두고 간 것을 정리한 것이면 바로 이번 예배로 넘어간다 */
+    closed(run: Run) {
+      const t = youtube.clock()
+      if (t - run.startedAt <= LEFT_MS) closedAt.set(run.key, t)
+    },
     stale,
     others,
     look,

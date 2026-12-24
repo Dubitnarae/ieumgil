@@ -8,7 +8,7 @@ import {
 } from '../../../../packages/shared/api.ts'
 import type { ActionResult, By, Params } from '../../../../packages/shared/module.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { asks, type Hub } from '../hub/hub.ts'
+import { asks, CHANGED, type Hub } from '../hub/hub.ts'
 
 /** 자동으로 OBS 를 켠 뒤 이어질 때까지 기다리는 시간 */
 const LAUNCH_MS = 30_000
@@ -70,9 +70,8 @@ export function createButtons(hub: Hub, stepsOf: (button: ButtonId) => Step[]) {
       const all = texts.filter(Boolean).join('\n\n')
       if (by.how === 'button' && by.role !== 'viewer' && asks(all, confirmed))
         return { ok: false, need: 'confirm', text: all }
-      // 확인 글을 보고 눌렀는데 이제 물을 것이 없다. 그사이 다음 예배로 넘어갔을 수 있어 하지 않는다
       if (by.how === 'button' && typeof confirmed === 'string' && !all && !own(button)?.blocked)
-        return no('그사이 상황이 바뀌어 하지 않았습니다. 화면을 보고 다시 눌러 주세요.')
+        return no(CHANGED)
       if (running.has(button)) return no('이미 실행하는 중입니다.')
       running.add(button)
       try {

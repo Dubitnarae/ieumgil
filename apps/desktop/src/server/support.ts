@@ -15,7 +15,7 @@ import {
   type SupportState,
 } from '../../../../packages/shared/api.ts'
 import type { ActionResult, Params } from '../../../../packages/shared/module.ts'
-import { asks, type Hub } from '../hub/hub.ts'
+import { asks, CHANGED, type Hub } from '../hub/hub.ts'
 import { scrub, type Log } from '../log.ts'
 
 const OPEN_MS = 45_000
@@ -373,11 +373,14 @@ export function createSupport(o: Options) {
       return { ok: true, text: '제안을 거절했습니다.' }
     }
     // 화면의 버튼과 똑같이, 묻는 글이 있는 동작은 한 번 더 묻는다. 제안한 뒤에 글이 달라졌을 수 있어 지금 것을 읽는다
-    const ask = hub
+    const found = hub
       .views()
       .find((m) => m.info.id === g.module)
-      ?.status.actions.find((a) => a.id === g.action)?.confirm
+      ?.status.actions.find((a) => a.id === g.action)
+    const ask = found?.confirm
     if (asks(ask, confirmed)) return { ok: false, need: 'confirm', text: ask }
+    if (typeof confirmed === 'string' && !ask && !found?.blocked)
+      return { ok: false, need: 'no', text: CHANGED }
     g.state = 'running'
     tell()
     const by = { name: me.name, role: me.role, how: 'ask' as const }

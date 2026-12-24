@@ -1237,3 +1237,27 @@ test('스튜디오에서 먼저 끝낸 앞 예배를 나중에 [방송 종료]�
   const { text } = (await server.api.report(PC, `${DAY} ${one.id}`))!
   expect(text).toContain('방송 종료 – 방송실 PC')
 })
+
+test('지난주에 스튜디오에서 끝낸 방송을 이번 주에 켜서 정리하면 바로 이번 주 예배를 다룬다', async () => {
+  await set({})
+  await goTo('11:00', '2026-12-20')
+  await prepare()
+  await press('start')
+  await onAir()
+  const old = yt.broadcasts.get(cur().broadcastId)!
+  server.close()
+  obs.stopStream()
+  old.status.lifeCycleStatus = 'complete'
+  old.snippet.actualEndTime = '2026-12-20T04:00:00Z'
+  shift = at('10:50') - Date.now()
+  await open()
+  await soon(() => expect(broadcast.choices()).not.toBeNull())
+  await vi.waitFor(
+    async () => {
+      await goTo('10:50')
+      expect(broadcast.prepare.all()[0].state).toBe('done')
+    },
+    { timeout: 3000, interval: 50 },
+  )
+  expect(cur()).toMatchObject({ day: DAY, state: 'planned' })
+})

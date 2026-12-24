@@ -15,6 +15,9 @@ type Deps = {
 
 const no = (text: string): ActionResult => ({ ok: false, need: 'no', text })
 
+/** 확인 글을 보고 눌렀는데 이제 물을 것이 없다. 다음 예배로 넘어갔을 수 있어 하지 않는다 */
+export const CHANGED = '그사이 상황이 바뀌어 하지 않았습니다. 화면을 보고 다시 눌러 주세요.'
+
 /** 사람에게 확인 글을 (다시) 보여 줘야 하는지 */
 export const asks = (text: string | undefined, confirmed: Confirmed): text is string =>
   !!text && confirmed !== true && confirmed !== text

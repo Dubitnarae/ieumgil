@@ -219,6 +219,12 @@ test('묻는 글이 있는 동작은 제안이어도 한 번 더 묻고, 거절�
 
   await suggest('go')
   await vi.waitFor(() => expect(items()).toHaveLength(2))
+  // 확인 글을 보는 사이에 물을 것이 없어졌으면(다음 예배로 넘어감) 하지 않는다
+  expect(await ok('answerSupport', card().id, true, CONFIRM)).toMatchObject({
+    need: 'no',
+    text: expect.stringContaining('그사이 상황이 바뀌어'),
+  })
+  expect(a.calls).toHaveLength(1)
   await ok('answerSupport', card().id, false, false)
   expect((await pc.call('answerSupport', card().id, true, true)).error).toContain('이미 답했거나')
   // 보기 역할은 답할 수 없다
