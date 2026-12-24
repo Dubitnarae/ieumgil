@@ -425,8 +425,9 @@ export function createYoutube(o: Options) {
       if (!client || TROUBLES[state]) throw new Error(TROUBLES[state] ?? EXPIRED)
       return apiOf(client, quiet)
     },
-    /** 유튜브 기준 지금 시각. 마지막 답의 시각으로 PC 시계가 틀린 만큼 고친다 */
-    clock: () => (offset === undefined ? now() : steady() + offset),
+    /** 유튜브 기준 지금 시각. 마지막 답의 시각으로 PC 시계가 틀린 만큼 고친다.
+     *  steady 에는 소수점이 있는데 DB 의 시각 칸은 정수만 받는다 */
+    clock: () => (offset === undefined ? now() : Math.round(steady() + offset)),
     /** 유튜브의 시각을 받아 clock 을 믿을 수 있는지 */
     timed: () => offset !== undefined,
     /** alone 이 하고 있는 일이 있으면 그것을 알리는 글. 없으면 빈 글 */

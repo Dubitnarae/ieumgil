@@ -88,7 +88,9 @@ afterEach(async () => {
 async function open() {
   broadcast = createBroadcast({
     ...fakePictures(),
-    ...{ db, settings, folder, log: openLog(logs), now: pcNow, steady: now },
+    ...{ db, settings, folder, log: openLog(logs), now: pcNow },
+    // 진짜 시계(performance.now)는 소수점이 있다. DB 의 시각 칸은 정수만 받는다
+    steady: () => now() + (performance.now() % 1),
     retry: () => 30,
     waitMs: 1500,
     replyMs,
