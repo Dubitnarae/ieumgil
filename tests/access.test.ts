@@ -118,8 +118,10 @@ test('문은 켰을 때만 열리고, PIN 없이는 켤 수 없으며, 다시 �
   const url = await opened()
   expect((await fetch(url)).status).toBe(200)
   const p = await phone('앞 휴대폰', HELPER)
+  // 답보다 먼저 끊길 수 있어 미리 기다린다
+  const closed = once(p.ws, 'close')
   await ok('setDoor', false)
-  await once(p.ws, 'close')
+  await closed
   await expect(fetch(url)).rejects.toThrow()
   await ok('setDoor', true)
   server.close()
