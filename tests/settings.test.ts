@@ -53,6 +53,17 @@ test('바뀐 것이 있거나 비밀번호를 적어 저장했을 때만 알린�
   expect(tell).toHaveBeenCalledTimes(2)
 })
 
+test('주소나 위치를 비워 저장하면 그 칸만 기본값으로 돌아간다', () => {
+  const { settings } = make()
+  const mine = { ...OBS_DEFAULT, url: 'ws://192.168.0.50:4455', exe: 'D:\\obs\\obs64.exe' }
+  settings.saveObs({ ...mine, mainScene: SCENE, password: PW })
+  expect(settings.saveObs({ ...settings.obs(), exe: '' })).toEqual(['위치'])
+  expect(settings.obs()).toEqual({ ...mine, exe: OBS_DEFAULT.exe, mainScene: SCENE })
+  expect(settings.saveObs({ ...settings.obs(), url: '  ' })).toEqual(['주소'])
+  expect(settings.obs()).toEqual({ ...OBS_DEFAULT, mainScene: SCENE })
+  expect(settings.obsPassword()).toBe(PW)
+})
+
 test('틀린 값은 쉬운 말로 거절하고 아무것도 저장하지 않는다', () => {
   const { db, settings } = make()
   const bad: [Record<string, unknown>, string][] = [

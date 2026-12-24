@@ -35,8 +35,12 @@ const NAMES: Record<keyof ObsInput, string> = {
   audioInput: '소리 입력',
 }
 
+/** 앞뒤 빈칸을 뺀 글. 칸을 비워 저장하면 외워서 적지 않아도 되게 기본값으로 되돌린다 */
+const textOr = (raw: unknown, normal: string) =>
+  typeof raw === 'string' ? raw.trim() || normal : ''
+
 function url(raw: unknown) {
-  const text = typeof raw === 'string' ? raw.trim() : ''
+  const text = textOr(raw, OBS_DEFAULT.url)
   const u = URL.parse(text)
   // 주소에 아이디·비밀번호를 섞으면 화면과 기록에 그대로 보이므로 받지 않는다
   if (!u || text.length > 200 || !['ws:', 'wss:'].includes(u.protocol) || u.username || u.password)
@@ -46,7 +50,7 @@ function url(raw: unknown) {
 
 /** 드라이브 글자로 시작하는 .exe 만. 네트워크 폴더의 프로그램은 [OBS 켜기]로 실행하지 않는다 */
 function exe(raw: unknown) {
-  const text = typeof raw === 'string' ? raw.trim() : ''
+  const text = textOr(raw, OBS_DEFAULT.exe)
   if (text.length > 260 || !/^[a-z]:\\[^<>:"|?*\p{Cc}]+\.exe$/iu.test(text))
     throw new Error(
       'OBS 위치는 C:\\Program Files\\obs-studio\\bin\\64bit\\obs64.exe 처럼 적어 주세요.',
