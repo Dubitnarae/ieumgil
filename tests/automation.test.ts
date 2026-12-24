@@ -205,6 +205,8 @@ test('주일 하루(10:40–13:30): 물어보기와 자동 실행으로 방송�
   expect(start).toMatchObject({ button: 'start', text: expect.stringContaining('가상 설교') })
   expect(await answer(PC, start.id)).toMatchObject({ ok: true })
   await soon(() => expect(obs.streaming).toBe(true))
+  // 켜지기 전에 시계를 돌리면 「유튜브에서 방송이 켜지지 않았습니다」가 요약에 들어간다
+  await soon(() => expect([...yt.broadcasts.values()].at(-1)?.status.lifeCycleStatus).toBe('live'))
   await goTo('11:29:35')
   expect(obs.scene).toBe('대기 화면')
   await goTo('11:30:10')
