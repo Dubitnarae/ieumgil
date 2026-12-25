@@ -233,7 +233,7 @@ export function Youtube() {
               disabled={busy || !key.original || key.obs === 'off'}
               onClick={() =>
                 void sure(
-                  'OBS를 전용 키를 넣기 전의 설정으로 되돌릴까요? 되돌리면 이음길이 준비한 방송은 나가지 않습니다.',
+                  'OBS를 전용 키를 넣기 전의 설정으로 되돌릴까요? 되돌리면 이음길이 준비한 방송은 나가지 않고, 끊긴 방송도 다시 이을 수 없습니다. 다시 하려면 [OBS에 넣기]를 눌러야 합니다.',
                   api.restoreStreamKey,
                 )
               }

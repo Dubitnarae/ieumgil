@@ -5,13 +5,14 @@ import { useEffect, useRef, useState } from 'react'
 import {
   CHECKS,
   privacyName,
+  privacyOf,
   RUN_STATES,
   STEPS,
   type Check,
   type ChecksView,
   type RunView,
 } from '../../../packages/shared/api.ts'
-import type { ActionInfo } from '../../../packages/shared/module.ts'
+import type { ActionInfo, Params } from '../../../packages/shared/module.ts'
 import { makeTitle, swapSermon, TITLE_MAX, titleProblem } from '../../../packages/shared/title.ts'
 import { HEIGHT, sheet, toJpg, WIDTH } from './draw.ts'
 import { forgetWorks, Maker, useWork } from './Maker.tsx'
@@ -105,6 +106,7 @@ function Run(p: Props & { run: RunView; load: () => Promise<void> }) {
   }
   const admin = useStore((s) => s.me?.role === 'admin')
   const can = useCan()
+  const support = useStore((s) => s.me?.support)
   const { work, change, clear } = useWork(id)
   const { sermon, passage } = { ...run, ...draft }
   /** 송출 중이면 유튜브에 있는 제목. 이때는 앞의 설교 제목만 바꾼다 */
@@ -128,9 +130,12 @@ function Run(p: Props & { run: RunView; load: () => Promise<void> }) {
   const rename = async (was: string) => {
     const text = `라이브 제목을 바꿉니다. 보고 있는 사람에게도 바로 보입니다.\n지금: 「${was}」\n새로: 「${title}」`
     if (title !== was && !(await ask(text))) return false
-    const ok = await start(module, 'title', { sermon, passage, title, was })
+    // 이름이 가려진 지원 화면에는 진짜 제목이 없다. 현장에서 지금 제목을 읽어 설교 제목만 바꾼다
+    const whole: Params = support?.names === false ? {} : { title, was }
+    const ok = await start(module, 'title', { sermon, passage, ...whole })
     const old = '넣어 둔 썸네일에는 앞의 설교 제목이 남아 있습니다. 새 제목으로 다시 만들까요?'
-    if (ok && run.picture && sermon !== run.sermon && (await ask(old))) change({ open: true })
+    if (ok && !support && run.picture && sermon !== run.sermon && (await ask(old)))
+      change({ open: true })
     return ok
   }
 
@@ -141,9 +146,13 @@ function Run(p: Props & { run: RunView; load: () => Promise<void> }) {
           {onDay(run.day)} {run.start}
         </b>{' '}
         {run.service} · <b className={`run-${run.state}`}>{RUN_STATES[run.state]}</b> ·{' '}
-        <Openness name={privacyName(run.broadcast?.privacy || run.privacy)} />{' '}
+        <Openness name={privacyName(privacyOf(run))} />{' '}
         <small>
-          {run.broadcast ? '유튜브에 있는 방송의 공개 범위' : '설정 → 예배 종류에서 정한 공개 범위'}
+          {run.state === 'done'
+            ? '새로 준비하면 이 공개 범위로 만듭니다(설정 → 예배 종류)'
+            : run.broadcast
+              ? '유튜브에 있는 방송의 공개 범위'
+              : '설정 → 예배 종류에서 정한 공개 범위'}
         </small>
       </p>
       {can && run.turns.length > 1 && run.state !== 'live' && <Turns run={run} load={load} />}
@@ -293,13 +302,19 @@ function Turns({ run, load }: { run: RunView; load: () => Promise<void> }) {
 function Checks() {
   const [view, setView] = useState<ChecksView | null>(null)
   const viewer = useStore((s) => s.me?.role === 'viewer')
+  const box = useRef<HTMLDetailsElement>(null)
   usePoll(() => void api.checks().then(setView, () => {}), LOAD_MS)
+  const wrong = view?.at ? view.list.filter((c) => c.state !== 'ok') : []
+  // 걸린 것이 있으면 펼치고 없으면 접는다. 사람이 접어 두었어도 걸린 것이 달라지면 다시 펼친다.
+  // key 로 새로 그리면 누르던 버튼의 초점이 없어진다
+  const ids = wrong.map((c) => c.id).join()
+  useEffect(() => {
+    if (box.current) box.current.open = !!ids
+  }, [ids])
   if (!view?.at) return null
-  const wrong = view.list.filter((c) => c.state !== 'ok')
   const again = () => void api.recheck().then(setView, (e: Error) => toast(e.message))
   return (
-    // 걸린 것이 있으면 펼쳐서, 없으면 한 줄로 보인다
-    <details className="checks" key={String(!!wrong.length)} open={!!wrong.length}>
+    <details className="checks" ref={box}>
       <summary>
         시작 전 점검 · {wrong.length ? `살펴볼 것 ${wrong.length}개` : '모두 됨'}{' '}
         <small>{clock(view.at)}에 봄</small>

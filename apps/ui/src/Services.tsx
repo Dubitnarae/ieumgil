@@ -15,9 +15,12 @@ import { noteEdit } from './unsaved.ts'
 const drafts = new Map<string, Partial<ServiceSettings>>()
 /** 고치던 예배(id)와, 새로 더하는 중이면 베낀 예배(from). 다른 탭에 다녀와도 그 칸이 다시 열리게 한다 */
 const opened = new Map<boolean, { id: string; from: string }>()
+/** 마지막으로 저장한 것이 준비해 둔 방송에 아직 안 들어갔는지. 열쇠는 drafts 와 같다 */
+const lates = new Map<string, boolean>()
 /** 아직 더하지 않은 예배의 id */
 const NEW = ''
 const SAME = 'OBS 설정과 같게'
+const OLD = '저장했습니다. 이미 준비한 방송에는 [다시 준비]를 눌러야 들어갑니다. 아직 옛값입니다.'
 /** 연습이 끝났거나 휴대폰에서 나갔을 때 */
 export function forgetService(demo: boolean) {
   for (const key of drafts.keys()) if (key.startsWith(`${demo} `)) drafts.delete(key)
@@ -179,27 +182,37 @@ function Service(p: {
   }
   const save = async () => {
     const changed = drafts.get(key)
+    // 물음이 떠 있는 사이에 앞의 [저장]이 끝났다
+    if (!changed) {
+      const late = lates.get(key)
+      if (late) toast(OLD)
+      return late ? 'again' : true
+    }
+    if (from) setBusy(true)
     try {
       let next
-      if (from) next = await api.addService(s, from.id)
+      if (from) next = await api.addService({ ...saved, ...changed }, from.id)
       else {
         // 그사이 다른 기기에서 바꾼 칸을 옛값으로 되돌리지 않게, 지금 값에 고친 칸만 얹는다
         const now = (await api.services()).find((x) => x.id === saved.id) ?? saved
-        next = await api.saveService({ ...now, ...draft })
+        next = await api.saveService({ ...now, ...changed })
       }
-      const late = IN_BROADCAST.some((k) => changed && k in changed) && (await prepared(saved.id))
+      const late = IN_BROADCAST.some((k) => k in changed) && (await prepared(saved.id))
+      lates.set(key, late)
+      const rest = drafts.get(key)
       forget()
+      // 저장하는 사이에 더 고친 것은 지우지 않는다. 새로 더한 예배면 그 예배의 것이 된다
+      if (rest && rest !== changed) drafts.set(`${demo} ${next.id}`, rest)
       setBehind((was) => was || late)
       await done(next)
-      if (late)
-        toast(
-          '저장했습니다. 이미 준비한 방송에는 [다시 준비]를 눌러야 들어갑니다. 아직 옛값입니다.',
-        )
+      if (late) toast(OLD)
       else toast(from ? '더했습니다. 시간표의 시각도 확인해 주세요.' : '저장했습니다.')
       return late ? 'again' : true
     } catch (e) {
       fail(e)
       return false
+    } finally {
+      if (from) setBusy(false)
     }
   }
   const name = from ? '새로 더하는 예배' : `예배 종류 「${saved.name}」`
@@ -208,16 +221,23 @@ function Service(p: {
     setBusy(true)
     try {
       const { title, category, description } = await api.lastBroadcast()
+      // 그사이 새 예배를 더했거나 그만두었으면 넣을 곳이 없다
+      if (from && opened.get(demo)?.from !== from.id) return
       set({ category, description })
+      // 그사이 다른 화면으로 갔으면 적어 둘 화면이 없다
+      noteEdit(`${demo} service ${saved.id}`, { name, save, drop: forget })
       toast(`「${title}」에서 가져왔습니다. 확인하고 [저장]을 눌러 주세요.`)
     } catch (e) {
       fail(e)
+    } finally {
+      setBusy(false)
     }
-    setBusy(false)
   }
   return (
     <form
       className="form"
+      // 새 예배는 더하거나 가져오는 동안 고치면 갈 곳 없는 글이 남는다
+      inert={!!from && busy}
       onSubmit={(e) => {
         e.preventDefault()
         void save()
@@ -386,6 +406,10 @@ function Service(p: {
         ) : (
           <p className="empty">{why || 'OBS와 연결된 뒤에 고를 수 있습니다.'}</p>
         )}
+        <small>
+          방송 중에 바꾸면 지금 나가는 방송에도 바로 적용됩니다. 다음 예배 것은 방송이 끝난 뒤에
+          바꿔 주세요.
+        </small>
       </fieldset>
       <fieldset>
         <legend>지난 방송과 같게 하는 것</legend>

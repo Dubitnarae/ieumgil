@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react'
 import type { AccessView } from '../../../packages/shared/api.ts'
 import { ROLES, type Role } from '../../../packages/shared/module.ts'
 import { Qr, usePoll, when } from './parts.tsx'
-import { api, ask, login, toast, useStore } from './store.ts'
+import { api, ask, leave, login, toast, useStore } from './store.ts'
 
 const LOAD_MS = 2000
 const PIN_MAX = 12
@@ -252,6 +252,13 @@ export function Lock() {
   const demo = useStore((s) => s.board?.demo)
   if (!local || !view) return null
   const ready = view.pins.includes('admin')
+  // 잠그면 설정 화면과 함께 적던 칸이 사라진다
+  const lock = async (on: boolean) => {
+    if (!on || (await leave('잠그기'))) await api.setLock(on).then(setView, fail)
+  }
+  const lockNow = async () => {
+    if (await leave('잠그기')) await api.lockNow().catch(fail)
+  }
   return (
     <section className="card">
       <h2>설정 잠금</h2>
@@ -260,7 +267,7 @@ export function Lock() {
           type="checkbox"
           checked={view.lock}
           disabled={demo || !ready}
-          onChange={(e) => void api.setLock(e.target.checked).then(setView, fail)}
+          onChange={(e) => void lock(e.target.checked)}
         />
         <span>방송실 PC의 설정을 관리자 PIN으로 잠그기</span>
       </label>
@@ -271,7 +278,7 @@ export function Lock() {
       </p>
       {view.lock && (
         <div className="actions">
-          <button onClick={() => void api.lockNow().catch(fail)}>지금 잠그기</button>
+          <button onClick={() => void lockNow()}>지금 잠그기</button>
         </div>
       )}
     </section>

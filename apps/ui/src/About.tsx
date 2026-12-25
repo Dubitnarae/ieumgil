@@ -2,17 +2,23 @@
 import { useState } from 'react'
 import type { UpdateState } from '../../../packages/shared/api.ts'
 import { usePoll } from './parts.tsx'
-import { api, leave, toast, useStore } from './store.ts'
+import { api, ask, leave, toast, useStore } from './store.ts'
 
 const LOAD_MS = 1000
 const fail = (e: Error) => toast(e.message)
 
-export async function setDemo(on: boolean) {
-  if (await leave()) await api.setDemo(on).then(toast, fail)
+/** here: 방송실 PC 에서 누른 것인지. 휴대폰에서 바꾸면 방송실의 화면도 바뀌므로 묻는다 */
+export async function setDemo(on: boolean, here = false) {
+  if (!(await leave())) return
+  const text = on
+    ? '방송실 PC의 화면도 함께 연습 모드로 바뀝니다. 방송실에서 쓰는 사람이 없는지 확인해 주세요. 켤까요?'
+    : '방송실 PC도 실제 화면으로 돌아옵니다. 그때부터 누르는 것은 실제로 실행됩니다. 끝낼까요?'
+  if (here || (await ask(text))) await api.setDemo(on).then(toast, fail)
 }
 
 export function Demo() {
   const demo = useStore((s) => s.board?.demo)
+  const local = useStore((s) => s.me?.local)
   const mine = useStore((s) => s.me?.local || s.me?.role === 'admin')
   if (!mine || demo) return null
   return (
@@ -24,7 +30,7 @@ export function Demo() {
         않습니다.
       </p>
       <div className="actions">
-        <button onClick={() => void setDemo(true)}>연습 모드 켜기</button>
+        <button onClick={() => void setDemo(true, local)}>연습 모드 켜기</button>
       </div>
     </section>
   )

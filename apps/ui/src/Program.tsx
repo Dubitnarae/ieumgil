@@ -55,7 +55,7 @@ function Place({ id, name }: { id: string; name: string }) {
   // 얹은 화면은 이음길 화면보다 늘 위에 있어, 물음과 위험, 결과 글이 떠 있는 동안은 치운다
   const covered = useStore(
     (s) =>
-      !!(s.ask || s.why || s.toast || s.board?.prompts.length) ||
+      !!(s.ask || s.unsaved || s.why || s.toast || s.board?.prompts.length) ||
       !!s.board?.alerts.some((a) => a.level === 'bad'),
   )
   const hidden = useRef(covered)

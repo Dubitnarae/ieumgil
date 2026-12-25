@@ -149,7 +149,8 @@ function Edit(p: {
     try {
       const { service } = view
       saved(await api.saveAutomation(merge(await api.automation(service)), service))
-      forget()
+      // 저장하는 사이에 더 고친 것은 지우지 않는다
+      if (drafts.get(key) === draft) forget()
       toast('저장했습니다.')
       return true
     } catch (e) {
