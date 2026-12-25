@@ -125,7 +125,7 @@ type Action = Pick<ActionInfo, 'label' | 'auto'> & {
   confirm?: () => string | undefined
   /** 송출 중에 이미 된 일인지. 예배를 마친 회차에서는 부르지 않는다 */
   done: () => boolean
-  run: () => Promise<ActionResult>
+  run: (auto: boolean) => Promise<ActionResult>
 }
 
 export function createOnAir(o: Options) {
@@ -319,11 +319,13 @@ export function createOnAir(o: Options) {
     if (t >= lookedAt && t - lookedAt < wait) return
     lookedAt = t
     looking = true
-    const id = run.broadcastId
+    const { broadcastId: id, title } = run
     try {
       const api = youtube.api(true)
       const [b, stream] = await Promise.all([api.onAir(id), api.streamState(run.streamId)])
       if (closed || current() !== run) return
+      // 읽는 사이에 제목을 바꿨으면 이 답의 제목은 옛것이다
+      if (b && run.title !== title) b.title = run.title
       seen = { id, at: now(), b, stream, gone: b ? 0 : (sameRun(run)?.gone ?? 0) + 1 }
       if (b) {
         const mark = () => `${run.title} ${run.seen?.privacy} ${run.peak} ${run.startedAt}`
@@ -483,7 +485,9 @@ export function createOnAir(o: Options) {
       ...[run.key, run.state, run.broadcastId, isDay(run)],
       ...[prepare.serviceOf(run).privacy, run.seen?.privacy],
     ])
-    if (!force && next === mark && !worked && Math.abs(now() - checks.at) < CHECK_MS) return
+    // 공개 범위가 다르다고 알린 날에는 사람이 고친 것을 곧 알아본다
+    const every = isDay(run) && prepare.differs(run) ? MIN : CHECK_MS
+    if (!force && next === mark && !worked && Math.abs(now() - checks.at) < every) return
     mark = next
     worked = false
     checks.busy = true
@@ -552,7 +556,7 @@ export function createOnAir(o: Options) {
     failed = { text, at: now(), run: current().key }
     return no(text)
   }
-  async function start(): Promise<ActionResult> {
+  async function start(auto: boolean): Promise<ActionResult> {
     failed = undefined
     if (obs().streaming) {
       await match()
@@ -573,6 +577,8 @@ export function createOnAir(o: Options) {
       return no(
         `공개 범위가 ${privacyName(asked)}에서 ${privacyName(found)}(으)로 바뀌어 있어 시작하지 않았습니다. 확인하고 다시 눌러 주세요.`,
       )
+    // 앞 단계를 하는 사이에 달라졌을 수 있다. 시간표는 다른 채로 시작하지 않는다
+    if (auto && prepare.differs(run)) return no(prepare.differs(run))
     const { waitingScene, mainScene } = conf()
     const first = run.state === 'live' && run.onMain && mainScene ? mainScene : waitingScene
     // 마이크가 켜진 채 예배 전 대화가 나가지 않게, 바뀐 것을 보기 전에는 시작하지 않는다
@@ -795,9 +801,9 @@ export function createOnAir(o: Options) {
         return lines.join('\n')
       },
       done: () => onStream(),
-      run() {
+      run(auto) {
         // 제목을 고치는 중에 시작되지 않게 유튜브에 쓰는 다른 일과 한 줄로 선다
-        const job = youtube.alone('방송 시작', start)
+        const job = youtube.alone('방송 시작', () => start(auto))
         const mine = job.finally(() => {
           if (starting === mine) starting = undefined
           void matchQuietly()
@@ -1064,9 +1070,9 @@ export function createOnAir(o: Options) {
       }
     },
     has: (id: string) => Object.hasOwn(actions, id),
-    async run(id: string): Promise<ActionResult> {
+    async run(id: string, auto: boolean): Promise<ActionResult> {
       const why = actions[id].blocked()
-      return why ? no(why) : actions[id].run()
+      return why ? no(why) : actions[id].run(auto)
     },
     onMain,
     /** 설교 중이고 본 화면이 나가고 있는지. 이때만 사진을 저장한다 */

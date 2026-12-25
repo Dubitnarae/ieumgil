@@ -346,6 +346,10 @@ export type CutModel = keyof typeof CUT_MODELS
 /** percent 는 모델을 받는 동안만. ready 는 받아 둔 모델 */
 export type CutView = { stage: 'idle' | 'loading' | 'cutting'; percent: number; ready: CutModel[] }
 
+/** 화면에 보일 공개 범위. 마친 방송이면 다음에 누를 것은 새로 준비하는 것이라 설정의 값이다 */
+export const privacyOf = (r: Pick<RunView, 'state' | 'broadcast' | 'privacy'>) =>
+  (r.state !== 'done' && r.broadcast?.privacy) || r.privacy
+
 /** 시작 전 점검 항목. bad 는 [방송 시작]을 막고 warn 은 알리기만 한다. text 는 고치는 법 */
 export const CHECKS = {
   obs: 'OBS 연결',

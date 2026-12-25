@@ -56,7 +56,7 @@ type Options = {
   /** 시험용: 흐른 시간을 재는 시계 */
   steady?: () => number
   /** 브라우저를 여는 법, 가상 유튜브의 주소 */
-  youtube?: Pick<Parameters<typeof createYoutube>[0], 'openUrl' | 'endpoints'>
+  youtube?: Pick<Parameters<typeof createYoutube>[0], 'openUrl' | 'endpoints' | 'askMs'>
   /** 방송실 PC 의 경고. 시작 전 점검에 함께 보인다 */
   pc?: () => Alert[]
   /** 아래는 시험용 */
@@ -422,7 +422,7 @@ export function createBroadcast(o: Options) {
     onChange: (f) => void (tell = f),
     run(action, params, by) {
       if (action === LAUNCH.id) return launchObs()
-      return air.has(action) ? air.run(action) : prepare.run(action, params, by)
+      return air.has(action) ? air.run(action, by.how === 'auto') : prepare.run(action, params, by)
     },
     preview: () => (link.seen.link === 'on' ? shot : undefined),
     close() {

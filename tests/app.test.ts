@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -23,6 +24,7 @@ import { startFakeYoutube, type FakeYoutube } from '../tools/fake-youtube/youtub
 import { fakePictures, FAKE_SECRET } from './fake-module.ts'
 import { joinServer } from './join.ts'
 
+const KEY = readFileSync(new URL('../tools/fake-youtube/fake-client.json', import.meta.url), 'utf8')
 let obs: FakeObs
 let yt: FakeYoutube
 let db: Db
@@ -260,3 +262,27 @@ test('연습 모드로 바꾸고 돌아와도 들어온 휴대폰은 PIN 을 다
   const back = await door(await switched(app.url, false))
   expect((await back.call('resume', token)).value).toBe(true)
 }, 30_000)
+
+test('방송 준비를 하는 중에는 연습 모드를 켜지 못하고, 준비는 끝까지 된다', async () => {
+  const app = await start()
+  const pc = await connect(app.url)
+  const must = async (name: string, ...args: unknown[]) => {
+    const r = await pc.call(name, ...args)
+    expect(r.error, name).toBeUndefined()
+    return r.value
+  }
+  await vi.waitFor(async () => expect(await must('obsChoices')).not.toBeNull())
+  await must('saveGoogleKey', KEY)
+  await must('youtubeLogin')
+  await must('youtubeConfirm', (await must('youtube')).found.id)
+  await must('makeStreamKey', false)
+  await must('putStreamKey')
+  yt.slowMs = 100
+  yt.scenario = 'slow'
+  const before = yt.broadcasts.size
+  const job = pc.press('prepare', { sermon: '가상 설교' })
+  await vi.waitFor(() => expect(yt.broadcasts.size).toBe(before + 1), { timeout: 10_000 })
+  expect((await pc.call('setDemo', true)).error).toContain('방송 준비')
+  expect(await job).toMatchObject({ ok: true })
+  expect([...yt.broadcasts.values()].at(-1)!.contentDetails.boundStreamId).toBeTruthy()
+}, 20_000)

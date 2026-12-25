@@ -5,6 +5,7 @@ import {
   BUTTONS,
   MODES,
   privacyName,
+  privacyOf,
   type Automation,
   type AutomationView,
   type ButtonId,
@@ -179,7 +180,11 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     // 하는 사이에 시간표를 고쳤으면 물음은 이미 없어졌다
     const same = asking.get(r.button) === a
     if (result.ok) put(r, day, 'done', result.text)
-    else if (by.how === 'auto') put(r, day, 'failed', result.text)
+    // 실행하기 직전에 유튜브의 공개 범위가 바뀌었다. 새 물음으로 띄운다
+    else if (by.how === 'auto' && doubtful(r)) {
+      put(r, day, 'again', result.text, until)
+      tellDoubt(r)
+    } else if (by.how === 'auto') put(r, day, 'failed', result.text)
     // 사람이 눌렀는데 안 된 것은 고친 뒤에 다시 누를 수 있게 물음을 그대로 둔다
     else {
       put(r, day, 'again', result.text, until)
@@ -192,6 +197,12 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
 
   /** 설정과 유튜브의 공개 범위가 다르면 저절로 시작하지 않는다 */
   const doubtful = (r: Rule) => r.button === 'start' && !!prepare.differs(prepare.current())
+  /** 자동으로 두면 방송실에 사람이 없을 수 있어 밖에도 알린다 */
+  function tellDoubt(r: Rule) {
+    const text = `공개 범위가 설정과 달라 ${r.at} [${BUTTONS[r.button]}]을(를) 저절로 하지 않았습니다. 이음길 화면에서 답해 주세요.`
+    write('이음길', text, false)
+    tell(text)
+  }
   const over = (r: Rule, day: string, c: number) =>
     r.button !== 'end' && c >= timeOf(day, prepare.service().end)
   function step(r: Rule, day: string) {
@@ -234,7 +245,12 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
         buttons.canAuto(r.button)
       if (!auto && c < due) return
       // 껐다 켜도 묻게 적어 둔다. 잘못 끝내고 다시 켠 방송을 저절로 끝내면 안 된다
-      if (early.has(r.button) && row?.result !== 'again') put(r, key, 'again', '', due)
+      // 유튜브의 시각을 받기 전에는 정하지 않는다. 틀린 PC 시계로 적어 두면 제 시각에 저절로 하지 않는다
+      const doubt = r.mode === 'auto' && broadcast.youtube.timed() && doubtful(r)
+      if ((early.has(r.button) || doubt) && row?.result !== 'again') {
+        put(r, key, 'again', '', due)
+        if (doubt) tellDoubt(r)
+      }
       asking.set(r.button, {
         id: ++lastId,
         mode: auto ? 'auto' : 'ask',
@@ -294,8 +310,8 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
   function notice(button: ButtonId) {
     const text = buttons.confirm(button)
     if (button === 'start' && text) return text
-    const { service, broadcast: made, privacy } = prepare.today()
-    const head = `${service} · 공개 범위: ${privacyName(made?.privacy || privacy)}`
+    const run = prepare.today()
+    const head = `${run.service} · 공개 범위: ${privacyName(privacyOf(run))}`
     return [head, text].filter(Boolean).join('\n')
   }
 

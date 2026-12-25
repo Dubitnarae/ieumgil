@@ -369,7 +369,8 @@ export function youtubeApi({ base, token, askMs, log, date, lost }: Options) {
     async renameVideo(id: string, title: string) {
       const old = await one('videos.list', 'id,snippet', id, (x) => rec(x.snippet))
       if (!old) throw new YoutubeError('videos.list', 404, 'videoNotFound')
-      const { description, tags, categoryId, defaultLanguage, defaultAudioLanguage } = old
+      // 음성 언어를 빠뜨리면 유튜브가 en-US 로 바꾼다(videos.update 문서)
+      const { description, tags, categoryId, defaultLanguage, defaultAudioLanguage = 'ko' } = old
       const snippet = {
         ...{ title, description, tags, categoryId, defaultLanguage, defaultAudioLanguage },
       }

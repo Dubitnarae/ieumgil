@@ -695,8 +695,9 @@ export async function startFakeYoutube({ port = 0, now = Date.now } = {}) {
       need(snippet.title, 'invalidTitle')
       need(snippet.categoryId, 'invalidCategoryId')
       checkBroadcast(snippet, {}, false)
-      // 방송과 달리 빠진 칸은 지워진다
-      Object.assign(b.snippet, { description: '', tags: undefined }, snippet)
+      // 방송과 달리 빠진 칸은 지워지고, 음성 언어는 영어가 된다
+      const gone = { description: '', tags: undefined, defaultAudioLanguage: 'en-US' }
+      Object.assign(b.snippet, gone, snippet)
       wrote('videos.update', b)
       return show('video', b, parts)
     },

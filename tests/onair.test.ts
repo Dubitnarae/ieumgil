@@ -13,7 +13,12 @@ import { createBroadcast } from '../apps/desktop/src/modules/broadcast/broadcast
 import { fakeGoogle } from '../apps/desktop/src/modules/broadcast/youtube.ts'
 import { startServer } from '../apps/desktop/src/server/server.ts'
 import { OBS_DEFAULT, openSettings, type Settings } from '../apps/desktop/src/settings.ts'
-import type { NewJournal, Me, ServiceSettings } from '../packages/shared/api.ts'
+import {
+  privacyOf,
+  type Me,
+  type NewJournal,
+  type ServiceSettings,
+} from '../packages/shared/api.ts'
 import type { Alert, By } from '../packages/shared/module.ts'
 import { swapSermon } from '../packages/shared/title.ts'
 import { joinFakes } from '../tools/fake-join.ts'
@@ -924,7 +929,11 @@ test('송출 중에 설교 제목을 바꾸면 앞의 설교 제목만 바뀌고
   Object.assign(b.snippet, { tags: ['가상'] })
   yt.failNext('liveBroadcasts.update', { status: 403, reason: 'MODIFICATION_NOT_ALLOWED' })
   expect(await press('title', { sermon: '또 고친 설교' })).toMatchObject({ ok: true })
-  expect(b.snippet).toEqual({ ...rest, tags: ['가상'], title: next.replace('고친', '또 고친') })
+  // 음성 언어를 빠뜨리면 유튜브가 영어로 바꾼다
+  expect(b.snippet).toEqual({
+    ...{ ...rest, tags: ['가상'], title: next.replace('고친', '또 고친') },
+    defaultAudioLanguage: 'ko',
+  })
 
   // 스튜디오에서 통째로 바꿨으면 사람이 전체를 적게 한다
   b.snippet.title = '성탄 특별 방송'
@@ -1249,4 +1258,77 @@ test('일찍 켜서 본 화면을 확인하고 이어서 예배한 방송도 마
   await pass(1000)
   expect(next()).toEqual([])
   expect(alert('not-ready')).toBeUndefined()
+})
+
+test('유튜브가 답하지 않으면 제목을 바꿨다고 하지 않고, 늦게라도 되면 진짜 결과를 알린다', async () => {
+  await live()
+  restart({
+    replyMs: 100,
+    youtube: { openUrl: (url) => fetch(url), endpoints: fakeGoogle(yt.url), askMs: 400 },
+  })
+  await linked()
+  await soon(() => expect(action('title').blocked).toBeUndefined())
+  yt.scenario = 'slow'
+  yt.slowMs = 150
+  expect(await press('title', { sermon: '고친 설교' })).toMatchObject({
+    ok: true,
+    text: expect.stringContaining('바꿨습니다'),
+  })
+  yt.slowMs = 1000
+  expect(await press('title', { sermon: '또 고친 설교' })).toMatchObject({ ok: false })
+  expect(journal.at(-1)).toMatchObject({ ok: false })
+  expect(today().sermon).toBe('고친 설교')
+  yt.scenario = 'normal'
+})
+
+test('비공개 시험을 마친 뒤에는 새로 준비할 방송의 공개 범위를 보인다', async () => {
+  await goTo('2026-12-27T09:00')
+  await ready({ privacy: 'private' })
+  expect(await press('start')).toMatchObject({ ok: true })
+  await soon(() => expect(life()).toEqual(['live']))
+  await pass(5000)
+  expect(await press('end')).toMatchObject({ ok: true })
+  await pass(2 * MIN)
+  set({ privacy: 'public' })
+  expect(next()).toEqual(['prepare'])
+  expect(metric('privacy')).toMatchObject({ value: '공개', sub: '설정' })
+  expect(privacyOf(today())).toBe('public')
+  expect(action('prepare').confirm).toContain('공개 범위: 공개')
+  await ready({})
+  expect(metric('privacy')).toMatchObject({ value: '공개', sub: '유튜브' })
+})
+
+test('설교를 시작한 뒤에 올린 썸네일은 예배 후 할 일에 표시하고, 그 전에 올린 임시 그림은 표시하지 않는다', async () => {
+  const picture = (n: number) =>
+    `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xe0, n]).toString('base64')}`
+  await live()
+  broadcast.prepare.putPicture(picture(1))
+  expect(await press('thumbnail')).toMatchObject({ ok: true })
+  expect(broadcast.prepare.current().did).toEqual([])
+  expect(await press('worship')).toMatchObject({ ok: true })
+  expect(await press('sermon')).toMatchObject({ ok: true })
+  broadcast.prepare.putPicture(picture(2))
+  expect(await press('thumbnail')).toMatchObject({ ok: true })
+  expect(broadcast.prepare.current().did).toEqual(['thumbnail'])
+})
+
+test('예배가 고른 소리 입력의 막대를 보이고, 공통 입력이 조용해도 소리 없음을 알리지 않는다', async () => {
+  const pick = (name: string) => ({ name, uuid: '' })
+  settings.saveObs({ ...settings.obs(), audioInput: pick('송출 소리') })
+  set({ audioInput: pick('데스크톱 소리') })
+  obs.scenario = 'silent'
+  await live()
+  await press('worship')
+  const loud = () => soon(() => expect(metric('sound')?.bar).toBeGreaterThan(0.3))
+  await loud()
+  expect(metric('sound')?.sub).toBe('데스크톱 소리')
+  status()
+  shift += MIN + 1000
+  await loud()
+  expect(alert('silence')).toBeUndefined()
+  // 고르지 않으면 공통 입력을 본다
+  set({ audioInput: null })
+  status()
+  shift += MIN + 1000
+  await soon(() => expect(alert('silence')).toBeDefined())
 })

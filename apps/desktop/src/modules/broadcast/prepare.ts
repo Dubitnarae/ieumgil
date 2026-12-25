@@ -149,8 +149,8 @@ type Action = Pick<ActionInfo, 'label' | 'params'> & {
   blocked: () => string
   confirm?: () => string | undefined
   run: (params: Params) => Promise<ActionResult>
-  /** 오래 걸릴 때 먼저 하는 답 */
-  late: string
+  /** 오래 걸릴 때 먼저 하는 답. 없으면 끝까지 기다린다(너무 길면 Hub 가 안 됨으로 답한다) */
+  late?: string
 }
 
 /** 예배 하나와 그 예배를 할 날 */
@@ -469,8 +469,8 @@ export function createPrepare(o: Options) {
     if (run.uploaded === sha) return false
     await api.setThumbnail(run.broadcastId, type, data)
     run.uploaded = sha
-    // 예배 전에 올린 것은 임시 그림이다
-    if (run.state === 'done') did(run, 'thumbnail', true)
+    // 설교 전에 올린 것은 임시 그림이다
+    if (run.state === 'done' || (run.state === 'live' && run.sermonAt)) did(run, 'thumbnail', true)
     else save(run)
     return true
   }
@@ -732,7 +732,7 @@ export function createPrepare(o: Options) {
         const r = current()
         // 어느 예배인지 적는다. 그사이 다음 예배로 넘어갔으면 앞의 확인으로 하지 않게
         return r.state === 'done'
-          ? `${short(r.day)} ${serviceOf(r).name}의 방송은 이미 끝났습니다. 새 방송을 하나 더 만듭니다. 끝난 방송은 그대로 둡니다.`
+          ? `${short(r.day)} ${serviceOf(r).name}의 방송은 이미 끝났습니다. 새 방송을 하나 더 만듭니다(공개 범위: ${privacyName(serviceOf(r).privacy)}). 끝난 방송은 그대로 둡니다.`
           : undefined
       },
       run: prepare,
@@ -742,8 +742,13 @@ export function createPrepare(o: Options) {
       label: '라이브 제목 바꾸기',
       params: [
         ...PARAMS,
-        { id: 'title', label: '새 제목 전체', type: 'text', optional: true },
-        { id: 'was', label: '지금 제목', type: 'text', optional: true },
+        {
+          id: 'title',
+          label: '새 제목 전체(비우면 설교 제목만 바꿈)',
+          type: 'text',
+          optional: true,
+        },
+        { id: 'was', label: '지금 제목(비우면 견주지 않음)', type: 'text', optional: true },
       ],
       blocked: () =>
         youtube.trouble() ||
@@ -751,8 +756,8 @@ export function createPrepare(o: Options) {
           ? ''
           : '송출 중일 때만 누를 수 있습니다. 송출 전에는 [다시 준비]로 바꿔 주세요.') ||
         youtube.busy(),
+      // 먼저 됐다고 답하면 화면이 적던 제목을 지운다. 그 뒤에 안 됐으면 알 길이 없다
       run: rename,
-      late: '제목을 바꾸는 중입니다. 잠시 뒤 유튜브에서 확인해 주세요.',
     },
     thumbnail: {
       label: '썸네일 올리기',
@@ -793,15 +798,14 @@ export function createPrepare(o: Options) {
       return no('지난 회차 정리는 관리자만 할 수 있습니다.')
     const why = action.blocked()
     if (why) return no(why)
-    return early(
-      youtube.alone(action.label, () => action.run(params)),
-      replyMs,
-      action.late,
-    )
+    const job = youtube.alone(action.label, () => action.run(params))
+    return action.late ? early(job, replyMs, action.late) : job
   }
 
-  /** 유튜브에서 읽은 공개 범위. 준비한 방송이 없거나 아직 읽지 못했으면 undefined */
-  const real = (run: Run) => (run.broadcastId && !foreign(run) ? run.seen?.privacy : undefined)
+  /** 유튜브에서 읽은 공개 범위. 준비한 방송이 없거나 아직 읽지 못했으면 undefined.
+   *  마친 방송이면 다음에 누를 것은 새로 준비하는 것이라 그 방송의 것은 보지 않는다 */
+  const real = (run: Run) =>
+    run.broadcastId && !foreign(run) && run.state !== 'done' ? run.seen?.privacy : undefined
   /** 설정과 유튜브의 공개 범위가 다르면 그 글과 고치는 법. 같으면 빈 글 */
   function differs(run: Run) {
     const { privacy } = serviceOf(run)

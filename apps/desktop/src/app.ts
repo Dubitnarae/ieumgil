@@ -254,7 +254,8 @@ export async function startApp(
         setDemo,
         access,
       })
-      return { ...server, onAir: () => broadcast.air.onAir() }
+      const doing = () => broadcast.youtube.busy()
+      return { ...server, onAir: () => broadcast.air.onAir(), doing }
     } catch (e) {
       if (!demo) for (const m of modules) m.close()
       throw e
@@ -277,6 +278,8 @@ export async function startApp(
     if (demoOnly) throw new Error('연습 모드로만 켠 이음길입니다. 창을 닫으면 끝납니다.')
     if (switching) throw new Error('연습 모드를 바꾸는 중입니다. 잠시 기다려 주세요.')
     if (on && onAir()) throw new Error('방송이 나가는 중에는 연습 모드를 켤 수 없습니다.')
+    // 휴대폰에서도 켜므로, 방송실에서 하던 방송 준비를 중간에 끊지 않는다
+    if (on && !demo && server.doing()) throw new Error(server.doing())
     if (on !== !!demo) void change(on)
     return on ? '연습 모드를 켜는 중입니다.' : '연습 모드를 끝내는 중입니다.'
   }
@@ -285,8 +288,8 @@ export async function startApp(
     try {
       const next = on ? await makeDemo(demoLog, images) : undefined
       await sleep(REPLY_MS)
-      // 가상 장비를 갖추는 사이에 방송을 시작했거나 이음길을 껐으면 바꾸지 않는다
-      if (closed || (on && onAir())) return next?.close()
+      // 가상 장비를 갖추는 사이에 방송을 준비하거나 시작했거나 이음길을 껐으면 바꾸지 않는다
+      if (closed || (on && (onAir() || server.doing()))) return next?.close()
       const port = Number(new URL(server.url).port)
       server.close()
       demo?.close()
