@@ -23,6 +23,9 @@ const TODO_IDS = Object.keys(TODOS) as TodoId[]
 const KEEP_MS = 365 * 86_400_000
 /** 마친 뒤 이만큼 있다가 보낸다. 누가 끝냈는지와 풀린 문제가 그 뒤에 적힌다 */
 const SEND_MS = 15_000
+/** 방송을 마친 뒤에 적은 「다음 사람에게」도 들어가게 이만큼마다, 이만큼 동안 다시 묻는다 */
+const AGAIN_MS = 60_000
+const AGAIN_FOR_MS = 2 * 60 * 60_000
 const TELEGRAM = 'report.telegram'
 /** 다른 프로그램에서 받은 기록이라는 표시. 뒤에 /와 이름이 붙은 것은 이름마다 하나씩 요약에 넣는다 */
 export const FROM_PROGRAM = 'program'
@@ -118,7 +121,7 @@ type Options = {
   /** 흐른 시간만 재는 시계 */
   steady: () => number
   send: (text: string) => unknown
-  /** 그동안 다른 프로그램에서 바꾼 것 */
+  /** 그동안 다른 프로그램에서 바꾼 것과 남긴 글. 프로그램마다 하나 */
   gather: (from: number, to: number) => Promise<{ module: string; text: string }[]>
   journal: (item: NewJournal) => void
 }
@@ -127,7 +130,8 @@ export function createReport({ db, broadcast, steady, send, gather, journal }: O
   const { prepare, youtube, air } = broadcast
   let cleaned = false
   // shortcut: 기억만 한다. 마치고 15초 안에 이음길을 끄면 보내지 않는다. 그래서 놓치는 일이 잦으면 DB 에 적는다
-  let due: { key: string; at: number } | undefined
+  // 다시 묻는 것(until)도 이음길을 끄면 그친다
+  let due: { key: string; at: number; until?: number } | undefined
 
   /** 마친 회차, 새것부터. 기록을 지운 회차는 문제가 없었던 것처럼 보이므로 뺀다 */
   const finished = () =>
@@ -146,15 +150,20 @@ export function createReport({ db, broadcast, steady, send, gather, journal }: O
   const view = (run: Run): ReportView => ({ text: textOf(run), did: run.did })
   const sends = () => db.getSetting(TELEGRAM) === '1'
 
-  /** 다른 프로그램은 나중에 꺼질 수 있어, 마친 직후에 한 번 받아 기록에 남긴다 */
-  async function finish(run: Run) {
+  /** 다른 프로그램은 나중에 꺼질 수 있어, 마친 직후에 받아 기록에 남긴다. 다시 물은 것은 달라졌을 때만 남긴다 */
+  async function finish(run: Run, again: boolean) {
     const { key: service, startedAt, endedAt } = run
-    for (const { module, text } of await gather(startedAt, endedAt))
+    const got = await gather(startedAt, endedAt)
+    const old = db.journal(-1, service)
+    for (const { module, text } of got) {
+      const last = old.find((i) => i.module === module && i.about === FROM_PROGRAM)
+      if (last?.text === text) continue
       journal({
         ...{ service, kind: 'note', module, who: '이음길', how: '', text, ok: true },
         about: FROM_PROGRAM,
       })
-    if (sends()) send(textOf(run))
+    }
+    if (!again && sends()) send(textOf(run))
   }
 
   return {
@@ -182,11 +191,18 @@ export function createReport({ db, broadcast, steady, send, gather, journal }: O
     },
     /** 1초마다 부른다 */
     tick() {
+      // 다음 방송이 나가면 그만 묻는다. 그 예배의 글이 앞 예배에 들어가지 않게
+      if (due?.until && (steady() > due.until || air.onAir())) due = undefined
       if (due && steady() >= due.at) {
-        const run = find(due.key)
-        due = undefined
+        const { key, until } = due
+        const run = find(key)
+        due = run && {
+          key,
+          at: steady() + AGAIN_MS,
+          until: until ?? steady() + AGAIN_FOR_MS,
+        }
         // 받는 사이에 이음길을 끄면 DB 가 닫혀 적지 못한다
-        if (run) void finish(run).catch(() => {})
+        if (run) void finish(run, !!until).catch(() => {})
       }
       // PC 시계가 앞서 있으면 남길 기록까지 지우므로 유튜브의 시각을 안 뒤에, 켤 때마다 한 번 한다
       if (cleaned || !youtube.timed() || air.onAir()) return

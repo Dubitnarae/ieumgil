@@ -316,14 +316,35 @@ test('예배 요약은 고른 때만, 방송을 마친 조금 뒤에 텔레그�
   expect(sent()[0]).toContain('방송 종료 – 김가상')
   // 다른 프로그램에서 바꾼 것은 방송한 동안만 물어 함께 넣는다
   expect(sent()[0]).toContain('이름 light 기록: 마이크 1번을 바꿈')
-  expect(facts).toHaveBeenCalledTimes(1)
+  // 마친 뒤에 적은 글은 다시 물어 요약에 넣되, 텔레그램은 또 보내지 않는다
+  const { key } = broadcast.prepare.current()
+  const rows = () => journal().filter((j) => j.about === 'program').length
+  expect(rows()).toBe(1)
+  const late = { at: 2, text: '다음 사람에게 「건전지」', ok: true }
+  facts.mockResolvedValue([{ at: 1, text: '마이크 1번을 바꿈', ok: true }, late])
+  await goTo('12:53')
+  await soon(async () =>
+    expect((await server.api.report(PC, key))?.text).toContain(
+      '이름 light 기록: 마이크 1번을 바꿈\n다음 사람에게 「건전지」\n남은 일',
+    ),
+  )
+  // 달라진 것이 없으면 기록을 늘리지 않는다
+  const asked = facts.mock.calls.length
+  await goTo('12:55')
+  await soon(() => expect(facts.mock.calls.length).toBeGreaterThan(asked))
+  expect(rows()).toBe(2)
+  expect(sent()).toHaveLength(1)
+  // 두 시간이 지나면 그만 묻는다
+  await goTo('14:55')
+  const stopped = facts.mock.calls.length
+  await goTo('14:58')
+  expect(facts).toHaveBeenCalledTimes(stopped)
   const [from, to] = facts.mock.calls[0]
   expect(Math.abs(from - at('11:20'))).toBeLessThan(15_000)
   expect(Math.abs(to - at('12:50'))).toBeLessThan(15_000)
   // 마친 뒤에 올린 썸네일은 저절로 한 일이 된다
   await server.api.setThumbnail(PC, JPG)
   await server.api.run(PC, 'broadcast', 'thumbnail', {}, true)
-  const { key } = broadcast.prepare.current()
   expect((await server.api.report(PC, key))?.did).toEqual(['thumbnail'])
 })
 

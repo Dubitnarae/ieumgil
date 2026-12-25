@@ -352,7 +352,8 @@ export async function startServer(o: Options) {
     const all = o.modules.map(async ({ info, journal: ask }) => {
       const list = (await ask?.(from + off, to + off).catch(() => [])) ?? []
       const program = info.name.split(' · ').at(-1)
-      return list.map((f) => ({ module: info.id, text: `${program} 기록: ${f.text}` }))
+      const text = list.map((f) => f.text).join('\n')
+      return text ? [{ module: info.id, text: `${program} 기록: ${text}` }] : []
     })
     return (await Promise.all(all)).flat()
   }
