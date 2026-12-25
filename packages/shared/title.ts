@@ -8,6 +8,18 @@ export const makeTitle = (sermon: string, day: string, service: string) =>
   // 맥에서 복사한 글은 자모가 풀려(NFD) 있어 한 글자가 두세 글자로 세어진다
   `${sermon.trim().normalize('NFC')}｜${day.replaceAll('-', '.')} ${service}`
 
+/** 설교 제목이 글의 맨 앞에 낱말째로 있는지. 「빛」이 「빛과 소금」의 앞부분으로 잡히지 않게 */
+const leads = (title: string, sermon: string) =>
+  !!sermon && title.startsWith(sermon) && !/^[\p{L}\p{N}]/u.test(title.slice(sermon.length))
+/** 유튜브의 지금 제목에서 앞의 설교 제목만 바꾼다. 뒤의 날짜·예배 이름과 사람이 붙인 부제는 그대로다.
+ *  이미 새 제목이면 그대로 돌려주고, 앞의 설교 제목을 찾을 수 없으면 빈 글 */
+export function swapSermon(title: string, before: string, after: string) {
+  const [now, was, next] = [title, before, after].map((s) => s.trim().normalize('NFC'))
+  // 「빛」을 「빛 되신 주」로 바꾼 뒤에 또 누르면 둘 다 맨 앞에 있다. 더 긴 쪽이 지금 적힌 것이다
+  if (leads(now, next) && !(was.length > next.length && leads(now, was))) return title
+  return leads(now, was) ? next + now.slice(was.length) : ''
+}
+
 /** 제목으로 쓸 수 없는 이유. 쓸 수 있으면 빈 글 */
 export function titleProblem(title: string) {
   if (title.length > TITLE_MAX)

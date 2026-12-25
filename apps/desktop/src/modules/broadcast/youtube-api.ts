@@ -365,6 +365,17 @@ export function youtubeApi({ base, token, askMs, log, date, lost }: Options) {
 
     /** 방송이 끝난 뒤의 영상까지. 설명과 카테고리를 읽을 때 */
     video: (id: string) => one('videos.list', 'id,snippet', id, readVideo),
+    /** 영상의 제목만 고친다. 이 요청은 빠진 칸을 지우므로 고칠 수 있는 칸을 모두 읽어 함께 보낸다 */
+    async renameVideo(id: string, title: string) {
+      const old = await one('videos.list', 'id,snippet', id, (x) => rec(x.snippet))
+      if (!old) throw new YoutubeError('videos.list', 404, 'videoNotFound')
+      const { description, tags, categoryId, defaultLanguage, defaultAudioLanguage } = old
+      const snippet = {
+        ...{ title, description, tags, categoryId, defaultLanguage, defaultAudioLanguage },
+      }
+      const name = 'videos.update'
+      return made(name, readVideo(await ask(name, { part: 'id,snippet' }, json({ id, snippet }))))
+    },
     playlists: () => pages('playlists.list', { part: 'id,snippet', mine: 'true' }, readPlaylist),
     async inPlaylist(playlistId: string, videoId: string) {
       const r = await ask('playlistItems.list', { part: 'id', playlistId, videoId })

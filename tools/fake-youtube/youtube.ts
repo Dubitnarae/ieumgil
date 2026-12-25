@@ -101,6 +101,7 @@ const ROUTES = {
   'POST /youtube/v3/liveBroadcasts/bind': 'liveBroadcasts.bind',
   'POST /youtube/v3/liveBroadcasts/transition': 'liveBroadcasts.transition',
   'GET /youtube/v3/videos': 'videos.list',
+  'PUT /youtube/v3/videos': 'videos.update',
   'GET /youtube/v3/playlists': 'playlists.list',
   'GET /youtube/v3/playlistItems': 'playlistItems.list',
   'POST /youtube/v3/playlistItems': 'playlistItems.insert',
@@ -684,6 +685,20 @@ export async function startFakeYoutube({ port = 0, now = Date.now } = {}) {
       only(q.params, ['id'])
       const all = byId([...broadcasts.values()], q.params.get('id'))
       return list(q, 'video', all, false)
+    },
+    'videos.update'({ body, parts, me }) {
+      need(body.id, 'idRequired')
+      const b = mine(broadcasts, body.id, me, 'videoNotFound')
+      const { snippet = {} } = body
+      if (parts.some((p) => p !== 'id' && p !== 'snippet'))
+        throw new Refuse(400, 'unknownPart', '가상 유튜브는 snippet 고치기만 흉내 냄')
+      need(snippet.title, 'invalidTitle')
+      need(snippet.categoryId, 'invalidCategoryId')
+      checkBroadcast(snippet, {}, false)
+      // 방송과 달리 빠진 칸은 지워진다
+      Object.assign(b.snippet, { description: '', tags: undefined }, snippet)
+      wrote('videos.update', b)
+      return show('video', b, parts)
     },
     'playlists.list'(q) {
       const by = only(q.params, ['id', 'mine'])

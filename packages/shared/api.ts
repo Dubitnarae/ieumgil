@@ -349,6 +349,7 @@ export const CHECKS = {
   youtube: '유튜브 방송',
   clash: '같은 키의 다른 방송',
   privacy: '공개 범위',
+  cutter: '배경 지우는 파일',
   pc: '방송실 PC',
 }
 export type Check = { id: keyof typeof CHECKS; state: 'ok' | 'warn' | 'bad'; text: string }
@@ -502,9 +503,10 @@ export type Api = {
    *  shot 은 이 그림에 쓴 설교 사진. 4주 뒤에도 지우지 않고, 오려 낸 사람을 다음에도 쓰게 남긴다 */
   setThumbnail: (image: string, shot?: number) => string
   cutState: () => CutView
-  /** 배경을 지우는 파일을 받는다. 다 받으면 답한다. 방송 중에는 받지 않는다 */
+  /** 배경을 지우는 파일을 받는다. 다 받으면 답한다. 방송 중에는 받지 않는다(지우는 것은 방송 중에도 된다) */
   loadCutter: (model: CutModel) => void
-  /** 설교 사진의 네모(0–1) 안에서 사람만 남긴 PNG(data URL). 방송 중에는 하지 않는다 */
+  /** 설교 사진의 네모(0–1) 안에서 사람만 남긴 PNG(data URL).
+   *  방송 중에는 메모리가 넉넉할 때만 하고, OBS 가 화면을 놓치기 시작하면 그만둔다 */
   cutOut: (
     shot: number,
     box: { x: number; y: number; w: number; h: number },

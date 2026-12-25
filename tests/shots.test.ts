@@ -45,6 +45,7 @@ const soon = (look: () => void) => vi.waitFor(look, { timeout: 3000, interval: 1
 async function open(more: Partial<Parameters<typeof createBroadcast>[0]> = {}) {
   broadcast = createBroadcast({
     ...{ db, settings, folder, now, ...pictures, subtitle: subtitle.showing },
+    free: () => 8e9,
     ...{ retry: () => 50, waitMs: 1500, readMs: 1500, retryMs: [0, 20, 40], tickMs: 3_600_000 },
     youtube: { openUrl: (url) => fetch(url), endpoints: fakeGoogle(yt.url) },
     ...more,
@@ -136,9 +137,9 @@ test('설교 시작부터 끝까지 30초마다 저장하고, 고르고 오려�
   // 자막이 없던 것, 모르는 것, 있던 것 차례
   expect((await list()).map((s) => s.subtitle)).toEqual([false, null, true])
 
-  // 방송 중에는 오리지 않는다
+  // OBS 가 잘 내보내고 있으면 방송 중에도 오린다
   const [best] = await list()
-  expect((await screen.call('cutOut', best.id, BOX, 'isnet')).error).toContain('방송 중에는')
+  expect((await screen.call('cutOut', best.id, BOX, 'isnet')).value).toMatch(/^data:image\/png/)
   expect(await press('sermonEnd')).toMatchObject({ ok: true })
   expect(await press('sermonEnd')).toMatchObject({ ok: true, already: true })
   expect(next()).toBeUndefined()
@@ -150,7 +151,6 @@ test('설교 시작부터 끝까지 30초마다 저장하고, 고르고 오려�
   expect((await screen.call('shotImage', best.id, false)).value.length).toBeGreaterThan(1000)
   const person = (await screen.call('cutOut', best.id, BOX, 'isnet')).value
   expect(person).toMatch(/^data:image\/png;base64,/)
-  expect((await screen.call('lastPerson')).value).toBeNull()
   expect((await screen.call('setThumbnail', JPG, best.id)).error).toBeUndefined()
   expect(await press('thumbnail')).toEqual({ ok: true, text: '썸네일을 올렸습니다.' })
   expect([...yt.thumbnails.values()]).toHaveLength(1)
@@ -209,7 +209,16 @@ test('배경을 지우는 중에 송출이 시작되면 1초마다 도는 일이
   const job = screen.call('cutOut', id, BOX, 'isnet')
   await soon(() => expect(cutting).toBe(true))
   obs.startStream()
-  expect((await job).error).toContain('방송 중에는')
+  expect((await job).error).toContain('방송이 시작되어')
+
+  // 방송 중에 다시 눌렀다. OBS 가 화면을 놓치기 시작하면 그만두고, 송출은 그대로다
+  cutting = false
+  const again = screen.call('cutOut', id, BOX, 'isnet')
+  await soon(() => expect(cutting).toBe(true))
+  obs.dropRate = 1
+  obs.scenario = 'drops'
+  expect((await again).error).toContain('끊기기 시작해')
+  expect(obs.streaming).toBe(true)
 })
 
 test('시험 때 누른 설교 시작이 진짜 예배까지 남지 않는다', async () => {

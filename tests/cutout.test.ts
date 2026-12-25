@@ -21,9 +21,13 @@ const BODY = Buffer.alloc(200_000, 7)
 let http: Server
 let folder: string
 let onAir: boolean
+let skipped: number | undefined
+let free: number
 let send: 'all' | 'broken' | 'slow' | 'none'
 beforeEach(async () => {
   onAir = false
+  skipped = 100
+  free = 8e9
   send = 'all'
   folder = mkdtempSync(join(tmpdir(), 'ieumgil-models-'))
   http = createServer((_, res) => {
@@ -48,6 +52,8 @@ function make(segment: Segment = fakeSegment) {
   return createCutout({
     ...{ folder, images: FAKE_IMAGES, segment, files, log: NO_LOG },
     onAir: () => onAir,
+    free: () => free,
+    skipped: async () => skipped ?? Promise.reject(new Error('끊김')),
   })
 }
 
@@ -107,7 +113,7 @@ test('깨진 채 왔거나 못 받으면 남기지 않고, 저장된 뒤에 깨�
   expect(readdirSync(folder)).toEqual([])
 })
 
-test('방송 중에는 받지도 지우지도 않고, 하는 중에 방송이 시작되면 그만둔다', async () => {
+test('방송 중에는 받지 않고, 받거나 지우는 중에 방송이 시작되면 그만둔다', async () => {
   const segment = vi.fn<Segment>(
     (_, signal) =>
       new Promise((_done, fail) => signal.addEventListener('abort', () => fail(signal.reason))),
@@ -121,31 +127,66 @@ test('방송 중에는 받지도 지우지도 않고, 하는 중에 방송이 �
   await vi.waitFor(() => expect(c.view().percent).toBeGreaterThan(0))
   await expect(c.load('human')).rejects.toThrow('앞의 일이')
   onAir = true
-  c.tick()
+  void c.tick()
   await loading
   expect(readdirSync(folder)).toEqual([])
 
   onAir = false
   send = 'all'
   await c.load('isnet')
-  onAir = true
-  await expect(c.cut(JPG, BOX, 'isnet')).rejects.toThrow('방송 중에는')
-  expect(segment).not.toHaveBeenCalled()
-  onAir = false
   // 해시를 확인하는 사이에 시작돼도 일을 맡기지 않는다
   const again = make(segment)
-  const checking = expect(again.cut(JPG, BOX, 'isnet')).rejects.toThrow('방송 중에는')
+  const checking = expect(again.cut(JPG, BOX, 'isnet')).rejects.toThrow('방송이 시작되어')
   onAir = true
-  again.tick()
+  void again.tick()
   await checking
   expect(segment).not.toHaveBeenCalled()
   onAir = false
-  const cutting = expect(c.cut(JPG, BOX, 'isnet')).rejects.toThrow('방송 중에는')
+  const cutting = expect(c.cut(JPG, BOX, 'isnet')).rejects.toThrow('방송이 시작되어')
   await vi.waitFor(() => expect(segment).toHaveBeenCalled())
   onAir = true
-  c.tick()
+  void c.tick()
   await cutting
   expect(c.view().stage).toBe('idle')
+})
+
+test('방송 중에 지우다가 OBS 가 화면을 놓치기 시작하거나 끊기면 그만두고, 메모리가 모자라면 시작하지 않는다', async () => {
+  const segment = vi.fn<Segment>(
+    (_, signal) =>
+      new Promise((_done, fail) => signal.addEventListener('abort', () => fail(signal.reason))),
+  )
+  await make().load('isnet')
+  onAir = true
+  // 잘 나가고 있으면 된다
+  expect((await make().cut(JPG, BOX, 'isnet')).toString('hex', 0, 4)).toBe('89504e47')
+
+  const c = make(segment)
+  free = 1.5e9
+  await expect(c.cut(JPG, BOX, 'isnet')).rejects.toThrow('2 GB 넘게')
+  free = 8e9
+  skipped = undefined
+  await expect(c.cut(JPG, BOX, 'isnet')).rejects.toThrow('볼 수 없어')
+  expect(segment).not.toHaveBeenCalled()
+
+  for (const [then, text] of [
+    [106, '끊기기 시작해'],
+    [undefined, '볼 수 없어'],
+  ] as const) {
+    skipped = 100
+    segment.mockClear()
+    const cutting = expect(c.cut(JPG, BOX, 'isnet')).rejects.toThrow(text)
+    await vi.waitFor(() => expect(segment).toHaveBeenCalled())
+    // 한두 장은 평소에도 놓친다. OBS 를 껐다 켜면 0 부터 다시 센다
+    for (const few of [105, 3, 8]) {
+      skipped = few
+      await c.tick()
+      expect(c.view().stage).toBe('cutting')
+    }
+    skipped = then && then - 97
+    await c.tick()
+    await cutting
+    expect(c.view().stage).toBe('idle')
+  }
 })
 
 test('네모와 방법은 검사한 뒤에만 쓴다', async () => {

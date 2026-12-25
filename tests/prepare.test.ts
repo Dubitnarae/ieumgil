@@ -384,7 +384,7 @@ test('송출을 시작한 뒤에는 제목·시각·공개 범위·키를 바꾸
   expect(await press('다른 설교')).toEqual({
     ok: false,
     need: 'no',
-    text: '송출을 시작한 방송이라 제목은 스튜디오에서 바꿔 주세요.',
+    text: '송출을 시작한 방송이라 제목은 [라이브 제목 바꾸기]로 바꿔 주세요.',
   })
   expect(today()).toMatchObject({ state: 'live', broadcast: { title: TITLE } })
   expect(await press()).toMatchObject({ ok: true, already: true })

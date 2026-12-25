@@ -12,12 +12,12 @@ import {
   type RunView,
 } from '../../../packages/shared/api.ts'
 import type { ActionInfo } from '../../../packages/shared/module.ts'
-import { makeTitle, TITLE_MAX, titleProblem } from '../../../packages/shared/title.ts'
+import { makeTitle, swapSermon, TITLE_MAX, titleProblem } from '../../../packages/shared/title.ts'
 import { HEIGHT, sheet, toJpg, WIDTH } from './draw.ts'
 import { forgetWorks, Maker, useWork } from './Maker.tsx'
 import { Actions, clock, copy, onDay, Openness, usePoll } from './parts.tsx'
 import { Report } from './Report.tsx'
-import { api, run as start, toast, useCan, useStore } from './store.ts'
+import { api, ask, run as start, toast, useCan, useStore } from './store.ts'
 
 const LOAD_MS = 1000
 const STEP_STATES: Record<RunView['steps'][number]['state'], string> = {
@@ -37,7 +37,8 @@ const readTime = (at: number) =>
     minute: '2-digit',
   })
 
-type Draft = { sermon?: string; passage?: string }
+/** whole: 송출 중에 직접 고친 제목 전체 */
+type Draft = { sermon?: string; passage?: string; whole?: string }
 /** 적는 중인 글. 다른 탭에 다녀와도 남게 화면 밖에 둔다 */
 const drafts = new Map<string, Draft>()
 const idOf = (demo: boolean | undefined, run: string) => `${demo} ${run}`
@@ -106,10 +107,32 @@ function Run(p: Props & { run: RunView; load: () => Promise<void> }) {
   const can = useCan()
   const { work, change, clear } = useWork(id)
   const { sermon, passage } = { ...run, ...draft }
-  const title = makeTitle(sermon, run.day, run.service)
+  /** 송출 중이면 유튜브에 있는 제목. 이때는 앞의 설교 제목만 바꾼다 */
+  const live = run.state === 'live' ? run.broadcast?.title : undefined
+  const swapped = live && swapSermon(live, run.sermon, sermon)
+  const title =
+    live === undefined ? makeTitle(sermon, run.day, run.service) : swapped || (draft.whole ?? live)
   const problem = titleProblem(title)
-  const blocked = actions.find((a) => a.id === 'prepare')?.blocked
+  const blocked = actions.find((a) => a.id === (live === undefined ? 'prepare' : 'title'))?.blocked
+  const same = title === live && sermon === run.sermon && passage === run.passage
   const only = (id: string) => actions.filter((a) => a.id === id)
+
+  const send = async () => {
+    const sent = drafts.get(id)
+    const ok =
+      live === undefined ? await start(module, 'prepare', { sermon, passage }) : await rename(live)
+    await load()
+    // 준비하는 사이에 더 적은 것은 지우지 않는다
+    if (ok && drafts.get(id) === sent) setDraft({})
+  }
+  const rename = async (was: string) => {
+    const text = `라이브 제목을 바꿉니다. 보고 있는 사람에게도 바로 보입니다.\n지금: 「${was}」\n새로: 「${title}」`
+    if (title !== was && !(await ask(text))) return false
+    const ok = await start(module, 'title', { sermon, passage, title, was })
+    const old = '넣어 둔 썸네일에는 앞의 설교 제목이 남아 있습니다. 새 제목으로 다시 만들까요?'
+    if (ok && run.picture && sermon !== run.sermon && (await ask(old))) change({ open: true })
+    return ok
+  }
 
   return (
     <>
@@ -140,12 +163,7 @@ function Run(p: Props & { run: RunView; load: () => Promise<void> }) {
             className="form"
             onSubmit={(e) => {
               e.preventDefault()
-              const sent = drafts.get(id)
-              void start(module, 'prepare', { sermon, passage }).then(async (ok) => {
-                await load()
-                // 준비하는 사이에 더 적은 것은 지우지 않는다
-                if (ok && drafts.get(id) === sent) setDraft({})
-              })
+              void send()
             }}
           >
             <label>
@@ -164,6 +182,20 @@ function Run(p: Props & { run: RunView; load: () => Promise<void> }) {
                 onChange={(e) => setDraft({ ...draft, passage: e.target.value })}
               />
             </label>
+            {swapped === '' && (
+              <label>
+                <span>라이브 제목 전체</span>
+                <input
+                  required
+                  value={title}
+                  onChange={(e) => setDraft({ ...draft, whole: e.target.value })}
+                />
+                <small>
+                  유튜브의 제목에서 앞의 설교 제목을 찾지 못했습니다. 여기서 제목 전체를 고쳐
+                  주세요.
+                </small>
+              </label>
+            )}
             <div className="preview">
               <small>
                 유튜브 제목 {title.length}/{TITLE_MAX}
@@ -172,8 +204,12 @@ function Run(p: Props & { run: RunView; load: () => Promise<void> }) {
               {problem && <p className="wrong">{problem}</p>}
             </div>
             <div className="action">
-              <button className="primary" disabled={!!blocked || !!problem}>
-                {run.state === 'planned' || run.state === 'done' ? '방송 준비' : '다시 준비'}
+              <button className="primary" disabled={!!blocked || !!problem || same}>
+                {live !== undefined
+                  ? '라이브 제목 바꾸기'
+                  : run.state === 'planned' || run.state === 'done'
+                    ? '방송 준비'
+                    : '다시 준비'}
               </button>
               {blocked && <small>{blocked}</small>}
             </div>

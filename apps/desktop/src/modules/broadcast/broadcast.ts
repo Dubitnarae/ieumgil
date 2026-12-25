@@ -60,6 +60,7 @@ type Options = {
   /** 방송실 PC 의 경고. 시작 전 점검에 함께 보인다 */
   pc?: () => Alert[]
   /** 아래는 시험용 */
+  free?: () => number
   retry?: (n: number) => number
   askMs?: number
   replyMs?: number
@@ -178,6 +179,7 @@ export function createBroadcast(o: Options) {
     streamKey,
     prepare,
     pc: o.pc ?? (() => []),
+    cutter: () => cutout.view().ready.length > 0,
     log,
     now,
     change: () => tell(),
@@ -194,6 +196,11 @@ export function createBroadcast(o: Options) {
     images: o.images,
     segment: o.segment,
     onAir: air.onAir,
+    free: o.free,
+    async skipped() {
+      const s = await link.ask('GetStats')
+      return s.renderSkippedFrames + s.outputSkippedFrames
+    },
     log,
   })
   const shots = createShots({
@@ -221,7 +228,7 @@ export function createBroadcast(o: Options) {
   const tick = setInterval(() => {
     void air.tick()
     void shots.tick()
-    cutout.tick()
+    void cutout.tick()
     tell()
   }, o.tickMs ?? TICK_MS)
 

@@ -107,6 +107,8 @@ type Options = {
   prepare: Prepare
   /** 방송실 PC 의 경고 */
   pc: () => Alert[]
+  /** 배경을 지우는 파일을 받아 두었는지 */
+  cutter: () => boolean
   log: Log
   now: () => number
   change: () => void
@@ -493,7 +495,17 @@ export function createOnAir(o: Options) {
     const state = pc.length ? 'warn' : 'ok'
     return {
       ...checks,
-      list: [...checks.list, { id: 'pc', state, text: pc.join(' ') || '여유 있습니다' }],
+      list: [
+        ...checks.list,
+        o.cutter()
+          ? { id: 'cutter', state: 'ok', text: '받아 두었습니다' }
+          : {
+              id: 'cutter',
+              state: 'warn',
+              text: '방송 중에 썸네일에 넣을 사람을 오려 내려면 시작하기 전에 [썸네일 만들기]에서 받아 주세요. 방송 중에는 받을 수 없습니다. 쓰지 않으면 그대로 두어도 됩니다.',
+            },
+        { id: 'pc', state, text: pc.join(' ') || '여유 있습니다' },
+      ],
     }
   }
 

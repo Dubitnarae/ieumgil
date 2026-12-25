@@ -15,6 +15,7 @@ import { startServer } from '../apps/desktop/src/server/server.ts'
 import { OBS_DEFAULT, openSettings, type Settings } from '../apps/desktop/src/settings.ts'
 import type { NewJournal, Me, ServiceSettings } from '../packages/shared/api.ts'
 import type { Alert, By } from '../packages/shared/module.ts'
+import { swapSermon } from '../packages/shared/title.ts'
 import { joinFakes } from '../tools/fake-join.ts'
 import { startFakeObs, type FakeObs } from '../tools/fake-obs/obs.ts'
 import { startFakeYoutube, type FakeYoutube } from '../tools/fake-youtube/youtube.ts'
@@ -871,6 +872,79 @@ test('준비하기 전에는 설정의, 준비한 뒤에는 유튜브의 공개 
   expect(check()?.text).toBe(
     '설정은 일부 공개, 유튜브는 공개입니다. 맞지 않으면 스튜디오에서 바꿔 주세요.',
   )
+})
+
+test('송출 중에 설교 제목을 바꾸면 앞의 설교 제목만 바뀌고, 부제·설명·분류·시각은 그대로다', async () => {
+  await ready()
+  expect(action('title').blocked).toContain('송출 중일 때만')
+  expect(action('title').auto).toBe(false)
+  expect(await press('start')).toMatchObject({ ok: true })
+  await soon(() => expect(life()).toEqual(['live']))
+  const [b] = made()
+  const was = '가상 설교｜2026.12.27 주일2부예배 - 사람이 붙인 부제'
+  Object.assign(b.snippet, { title: was, description: '사람이 적은 설명', categoryId: '29' })
+  const { title: _, ...rest } = structuredClone(b.snippet)
+  // 빠진 칸을 지우던 예전 문서의 동작이어도 남아야 한다
+  yt.updateClears = true
+  const next = '고친 설교｜2026.12.27 주일2부예배 - 사람이 붙인 부제'
+  // 화면이 옛 제목을 보고 눌렀으면 사람이 붙인 부제를 지우지 않는다
+  const old = {
+    sermon: '고친 설교',
+    title: '고친 설교｜2026.12.27 주일2부예배',
+    was: today().broadcast!.title,
+  }
+  expect(await press('title', old)).toMatchObject({
+    ok: false,
+    text: expect.stringContaining('그사이'),
+  })
+  expect(today().broadcast!.title).toBe(was)
+  expect(await press('title', { sermon: '고친 설교', passage: '가상복음 2:1' })).toMatchObject({
+    ok: true,
+    text: expect.stringContaining(`「${next}」`),
+  })
+  expect(b.snippet).toEqual({ ...rest, title: next })
+  expect(b.status).toMatchObject({ lifeCycleStatus: 'live', privacyStatus: 'public' })
+  expect(today()).toMatchObject({
+    sermon: '고친 설교',
+    passage: '가상복음 2:1',
+    broadcast: { title: next },
+  })
+  expect(journal.at(-1)).toMatchObject({ text: expect.stringContaining(`앞의 제목: 「${was}」`) })
+  // 또 눌러도 더 쓰지 않는다
+  const writes = yt.writes.length
+  expect(await press('title', { sermon: '고친 설교' })).toMatchObject({ ok: true, already: true })
+  expect(yt.writes).toHaveLength(writes)
+
+  // 방송으로 고치는 것을 유튜브가 거절하면 영상으로 고친다. 꼬리표까지 남는다
+  Object.assign(b.snippet, { tags: ['가상'] })
+  yt.failNext('liveBroadcasts.update', { status: 403, reason: 'MODIFICATION_NOT_ALLOWED' })
+  expect(await press('title', { sermon: '또 고친 설교' })).toMatchObject({ ok: true })
+  expect(b.snippet).toEqual({ ...rest, tags: ['가상'], title: next.replace('고친', '또 고친') })
+
+  // 스튜디오에서 통째로 바꿨으면 사람이 전체를 적게 한다
+  b.snippet.title = '성탄 특별 방송'
+  expect(await press('title', { sermon: '셋째 설교' })).toMatchObject({
+    ok: false,
+    text: expect.stringContaining('제목 전체를 고쳐'),
+  })
+  const whole = { sermon: '셋째 설교', title: '셋째 설교 성탄 방송', was: '성탄 특별 방송' }
+  expect(await press('title', whole)).toMatchObject({ ok: true })
+  expect(b.snippet.title).toBe('셋째 설교 성탄 방송')
+  expect(await press('title', { ...whole, title: '<b>', was: '' })).toMatchObject({ ok: false })
+  // 됐는지 모르면 다른 길로 또 쓰지 않는다
+  yt.failNext('liveBroadcasts.update', 'drop')
+  const before = yt.writes.filter((w) => w.op === 'videos.update').length
+  expect(await press('title', { sermon: '넷째', title: '넷째 방송' })).toMatchObject({ ok: false })
+  expect(yt.writes.filter((w) => w.op === 'videos.update')).toHaveLength(before)
+})
+
+test('설교 제목은 낱말째로 맨 앞에 있을 때만 바꾼다', () => {
+  expect(swapSermon('빛과 소금｜12.27', '빛', '소금')).toBe('')
+  expect(swapSermon('빛｜12.27', '빛', '빛 되신 주')).toBe('빛 되신 주｜12.27')
+  expect(swapSermon('빛 되신 주｜12.27', '빛', '빛 되신 주')).toBe('빛 되신 주｜12.27')
+  expect(swapSermon('빛 되신 주｜12.27', '빛 되신 주', '빛')).toBe('빛｜12.27')
+  expect(swapSermon('빛｜12.27', '', '소금')).toBe('')
+  expect(swapSermon('빛｜12.27'.normalize('NFD'), '빛', '소금')).toBe('소금｜12.27')
 })
 
 test('일부 공개로 알고 눌렀는데 공개로 바뀌어 있어도 시작하지 않는다', async () => {

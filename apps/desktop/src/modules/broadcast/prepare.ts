@@ -23,7 +23,7 @@ import type {
   Param,
   Params,
 } from '../../../../../packages/shared/module.ts'
-import { makeTitle, titleProblem } from '../../../../../packages/shared/title.ts'
+import { makeTitle, swapSermon, titleProblem } from '../../../../../packages/shared/title.ts'
 import type { Db } from '../../db/db.ts'
 import { scrub, type Log } from '../../log.ts'
 import { openPictures } from './pictures.ts'
@@ -67,7 +67,7 @@ const PARAMS: Param[] = [
 const NO_KEY = '이음길 전용 스트림 키가 없습니다. 설정 → 유튜브에서 먼저 만들어 주세요.'
 const NOT_YET =
   '방금 만든 방송이 유튜브 목록에 아직 안 보일 수 있습니다. 30초 뒤에 다시 눌러 주세요.'
-const STARTED = '송출을 시작한 방송이라 제목은 스튜디오에서 바꿔 주세요.'
+const STARTED = '송출을 시작한 방송이라 제목은 [라이브 제목 바꾸기]로 바꿔 주세요.'
 /** 지난번에 끝내지 않고 둔 방송 */
 export const LEFT =
   '지난번에 끝내지 않은 방송이 있습니다. [방송 종료]를 누르고 [방송 준비]부터 해 주세요.'
@@ -623,6 +623,47 @@ export function createPrepare(o: Options) {
     return { ok: true, text: `방송을 준비했습니다: 「${title}」.${only}` }
   }
 
+  // ── 송출 중 제목 바꾸기 ──────────────────────────────────
+  /** title 은 화면에서 확인한 새 제목 전체, was 는 그때 유튜브에 있던 제목. 없으면 지금 제목에서 설교 제목만 바꾼다 */
+  async function rename(p: Params): Promise<ActionResult> {
+    const { sermon = '', passage = '', title = '', was = '' } = p
+    const run = current()
+    const api = youtube.api()
+    const b = await find(api, run.broadcastId)
+    if (!b) return no('유튜브에서 이 방송을 찾지 못했습니다.')
+    look(run, b)
+    save(run)
+    // 확인한 뒤에 사람이 스튜디오에서 부제를 붙였으면 그것이 지워진다
+    if (was && b.title !== was)
+      return no(
+        `그사이 유튜브의 제목이 「${b.title}」(으)로 바뀌어 있어 하지 않았습니다. 새 제목을 보고 다시 눌러 주세요.`,
+      )
+    const next = title.trim().normalize('NFC') || swapSermon(b.title, run.sermon, sermon)
+    const wrong = next
+      ? titleProblem(next)
+      : `유튜브의 제목 「${b.title}」에서 앞의 설교 제목을 찾지 못했습니다. 제목 전체를 고쳐 주세요.`
+    if (wrong) return no(wrong)
+    const same = next === b.title
+    if (!same)
+      try {
+        // 사람이 스튜디오에서 적은 설명과 분류가 지워지지 않게 방금 읽은 것을 함께 보낸다
+        const { description, categoryId, scheduledStartTime, scheduledEndTime } = b
+        await api.editBroadcast(b.id, {
+          ...{ title: next, description, categoryId, scheduledStartTime, scheduledEndTime },
+        })
+      } catch (e) {
+        // 송출 중에 방송으로는 못 고쳐도 영상으로는 고쳐질 수 있다(문서에 없음). 됐는지 모를 때는 또 부르지 않는다
+        if (!(e instanceof YoutubeError) || e.maybe) throw e
+        log.add('rename-video', { run: run.key, reason: e.reason })
+        await api.renameVideo(b.id, next)
+      }
+    Object.assign(run, { title: next, sermon: sermon.trim(), passage: passage.trim() })
+    save(run)
+    return same
+      ? { ok: true, already: true, text: `유튜브의 제목은 이미 「${next}」입니다.` }
+      : { ok: true, text: `라이브 제목을 「${next}」(으)로 바꿨습니다. 앞의 제목: 「${b.title}」` }
+  }
+
   // ── 썸네일, 정리 ─────────────────────────────────────────
   async function thumbnail(): Promise<ActionResult> {
     return (await upload(youtube.api(), current()))
@@ -676,7 +717,7 @@ export function createPrepare(o: Options) {
   }
 
   // ── 이음 규격으로 내주기 ─────────────────────────────────
-  // 셋 다 유튜브 채널에 무언가를 만들거나 바꾸므로 사람이 눌러야 한다(auto: false)
+  // 모두 유튜브 채널에 무언가를 만들거나 바꾸므로 사람이 눌러야 한다(auto: false)
   const actions: Record<string, Action> = {
     prepare: {
       label: '방송 준비',
@@ -696,6 +737,22 @@ export function createPrepare(o: Options) {
       },
       run: prepare,
       late: '방송을 준비하는 중입니다. 단계가 모두 끝날 때까지 기다려 주세요.',
+    },
+    title: {
+      label: '라이브 제목 바꾸기',
+      params: [
+        ...PARAMS,
+        { id: 'title', label: '새 제목 전체', type: 'text', optional: true },
+        { id: 'was', label: '지금 제목', type: 'text', optional: true },
+      ],
+      blocked: () =>
+        youtube.trouble() ||
+        (current().state === 'live' && !foreign(current())
+          ? ''
+          : '송출 중일 때만 누를 수 있습니다. 송출 전에는 [다시 준비]로 바꿔 주세요.') ||
+        youtube.busy(),
+      run: rename,
+      late: '제목을 바꾸는 중입니다. 잠시 뒤 유튜브에서 확인해 주세요.',
     },
     thumbnail: {
       label: '썸네일 올리기',

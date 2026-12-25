@@ -178,14 +178,6 @@ function Photos({ live, done }: { live: boolean; done: (p: Person) => void }) {
     look()
   }, LOAD_MS)
   if (!shots || !cutter) return <p className="empty">설교 사진을 읽는 중입니다.</p>
-  if (!shots.length)
-    return (
-      <p className="empty">
-        설교 사진이 없습니다. 방송 중에 [설교 시작]을 누르면 30초마다 저장됩니다. 사진 없이도 만들
-        수 있습니다.
-      </p>
-    )
-
   const pick = (id: number) =>
     void api.shotImage(id, false).then(
       (url) => setShot({ id, url }),
@@ -209,6 +201,31 @@ function Photos({ live, done }: { live: boolean; done: (p: Person) => void }) {
     look()
   }
   const idle = cutter.stage === 'idle'
+  const load = (
+    <button type="button" disabled={live || !idle} onClick={get}>
+      {cutter.stage === 'loading'
+        ? `받는 중 ${cutter.percent}%`
+        : '배경 지우는 파일 받기(180 MB, 처음 한 번)'}
+    </button>
+  )
+  if (!shots.length)
+    return (
+      <div className="form">
+        <p className="empty">
+          설교 사진이 없습니다. 방송 중에 [설교 시작]을 누르면 30초마다 저장됩니다. 사진 없이도 만들
+          수 있습니다.
+        </p>
+        {!cutter.ready.includes(model) && !live && (
+          <div className="action">
+            {load}
+            <small>
+              방송 중에는 받을 수 없습니다. 방송 중에 사람을 넣은 썸네일을 만들려면 미리 받아
+              주세요.
+            </small>
+          </div>
+        )}
+      </div>
+    )
   return (
     <div className="form">
       <p>1. 사진을 고르세요. 자막이 없는 사진이 앞에 있습니다.</p>
@@ -243,17 +260,19 @@ function Photos({ live, done }: { live: boolean; done: (p: Person) => void }) {
           </label>
           <div className="action">
             {cutter.ready.includes(model) ? (
-              <button type="button" disabled={live || !idle} onClick={() => void cut(shot.id)}>
+              <button type="button" disabled={!idle} onClick={() => void cut(shot.id)}>
                 {cutter.stage === 'cutting' ? '배경을 지우는 중(10초쯤)' : '배경 지우기'}
               </button>
             ) : (
-              <button type="button" disabled={live || !idle} onClick={get}>
-                {cutter.stage === 'loading'
-                  ? `받는 중 ${cutter.percent}%`
-                  : '배경 지우는 파일 받기(180 MB, 처음 한 번)'}
-              </button>
+              load
             )}
-            {live && <small>방송 중에는 할 수 없습니다. 방송이 끝난 뒤에 해 주세요.</small>}
+            {live && (
+              <small>
+                {cutter.ready.includes(model)
+                  ? '방송 중에는 PC에 부담이 됩니다. 화면이 끊기기 시작하면 저절로 그만두고, 그때는 방송이 끝난 뒤에 해 주세요.'
+                  : '방송 중에는 받을 수 없습니다. 방송이 끝난 뒤에 받아 주세요.'}
+              </small>
+            )}
           </div>
         </>
       )}
