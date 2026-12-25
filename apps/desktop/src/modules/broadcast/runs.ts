@@ -160,8 +160,10 @@ export const newRun = (service: string, day: string): Run => ({
 })
 
 const BAD_ID = '백업 파일의 예배 번호가 맞지 않습니다. 다른 백업 파일로 해 주세요.'
+/** 둘 수 있는 예배 수. 백업 파일도 같다. 예배가 수백 개면 상태판을 만드는 일이 느려져 이음길을 쓸 수 없게 된다 */
+const SERVICES_MAX = 50
 const ONE_WEEKLY = '매주 하는 예배가 하나는 있어야 합니다.'
-const NAMES: Record<Exclude<keyof ServiceSettings, 'id'>, string> = {
+export const NAMES: Record<Exclude<keyof ServiceSettings, 'id'>, string> = {
   name: '이름',
   weekday: '요일',
   date: '날짜',
@@ -329,6 +331,10 @@ export function openRuns(db: Db, now: () => number) {
     },
     /** 새 예배를 더한다. table 은 검사한 값으로 시간표를 만들어 준다 */
     addService(raw: unknown, table: (s: ServiceSettings) => unknown): ServiceSettings {
+      if (list().length >= SERVICES_MAX)
+        throw new Error(
+          `예배는 ${SERVICES_MAX}개까지 둘 수 있습니다. 지난 예배를 지운 뒤에 더해 주세요.`,
+        )
       let n = Math.floor(now())
       while (kept.has(`s${n.toString(36)}`)) n++
       const next = check(raw, `s${n.toString(36)}`)
@@ -347,7 +353,10 @@ export function openRuns(db: Db, now: () => number) {
 
     /** 백업 파일의 예배 종류를 검사한다. 저장은 하지 않는다 */
     checkAll(raw: unknown): ServiceSettings[] {
-      const next = (Array.isArray(raw) ? raw : []).map((s) => {
+      const given = Array.isArray(raw) ? raw : []
+      if (given.length > SERVICES_MAX)
+        throw new Error(`백업 파일의 예배가 너무 많습니다. ${SERVICES_MAX}개까지 됩니다.`)
+      const next = given.map((s) => {
         const id = String(rec(s).id)
         if (!/^(sunday2|s[0-9a-z]{1,12})$/.test(id)) throw new Error(BAD_ID)
         return check(s, id)
@@ -358,12 +367,16 @@ export function openRuns(db: Db, now: () => number) {
       for (const s of next) checkWith(s, s, next)
       return next
     },
-    /** 예배 종류를 통째로 바꾼다. 없는 것은 지운 것으로 두고, 전에 지운 것은 되살린다 */
-    replaceAll(next: Kept[]) {
+    /** 예배 종류를 통째로 바꾼다. 없는 것은 지운 것으로 두고, 전에 지운 것은 되살린다.
+     *  also 가 적는 것까지 모두 되거나 하나도 되지 않는다 */
+    replaceAll(next: Kept[], also: () => void) {
       const ids = new Set(next.map((k) => k.settings.id))
       const left = [...kept.values()].filter((k) => !k.gone && !ids.has(k.settings.id))
       const all = [...next, ...left.map((k) => ({ ...k, gone: true }))]
-      db.putServices(all.map((k) => ({ id: k.settings.id, data: JSON.stringify(k) })))
+      db.atomic(() => {
+        also()
+        for (const k of all) db.putService(k.settings.id, JSON.stringify(k))
+      })
       for (const k of all) kept.set(k.settings.id, k)
     },
 

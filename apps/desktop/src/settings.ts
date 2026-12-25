@@ -39,11 +39,15 @@ const NAMES: Record<keyof ObsInput, string> = {
 const textOr = (raw: unknown, normal: string) =>
   typeof raw === 'string' ? raw.trim() || normal : ''
 
+/** 줄바꿈이나 글자 방향을 뒤집는 글자. 묻는 글에서 진짜 주소와 위치를 감출 수 있다 */
+const SLY = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
+
 function url(raw: unknown) {
   const text = textOr(raw, OBS_DEFAULT.url)
   const u = URL.parse(text)
   // 주소에 아이디·비밀번호를 섞으면 화면과 기록에 그대로 보이므로 받지 않는다
-  if (!u || text.length > 200 || !['ws:', 'wss:'].includes(u.protocol) || u.username || u.password)
+  const odd = SLY.test(text) || text.length > 200
+  if (!u || odd || !['ws:', 'wss:'].includes(u.protocol) || u.username || u.password)
     throw new Error('OBS 주소는 ws://127.0.0.1:4455 처럼 적어 주세요.')
   return text
 }
@@ -51,7 +55,7 @@ function url(raw: unknown) {
 /** 드라이브 글자로 시작하는 .exe 만. 네트워크 폴더의 프로그램은 [OBS 켜기]로 실행하지 않는다 */
 function exe(raw: unknown) {
   const text = textOr(raw, OBS_DEFAULT.exe)
-  if (text.length > 260 || !/^[a-z]:\\[^<>:"|?*\p{Cc}]+\.exe$/iu.test(text))
+  if (text.length > 260 || SLY.test(text) || !/^[a-z]:\\[^<>:"|?*]+\.exe$/i.test(text))
     throw new Error(
       'OBS 위치는 C:\\Program Files\\obs-studio\\bin\\64bit\\obs64.exe 처럼 적어 주세요.',
     )
@@ -166,6 +170,16 @@ export function openSettings(db: Db, secret: Secret) {
       db.setSetting(SUBTITLE, JSON.stringify(next))
       for (const tell of subtitleListeners) tell()
       return changed
+    },
+    /** 백업에서 되돌린 것을 적기만 한다. 돌려준 것을 부르면 바뀌었다고 알린다 */
+    put(nextObs: ObsSettings, nextSubtitle: SubtitleSettings) {
+      const told = [
+        ...(JSON.stringify(nextObs) === JSON.stringify(obs()) ? [] : listeners),
+        ...(JSON.stringify(nextSubtitle) === JSON.stringify(subtitle()) ? [] : subtitleListeners),
+      ]
+      db.setSetting(OBS, JSON.stringify(nextObs))
+      db.setSetting(SUBTITLE, JSON.stringify(nextSubtitle))
+      return () => told.forEach((tell) => tell())
     },
     /** 자막 설정이 바뀌면 부른다 */
     onSubtitle: (tell: () => void) => void subtitleListeners.add(tell),

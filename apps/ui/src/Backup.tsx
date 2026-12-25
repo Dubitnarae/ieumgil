@@ -2,6 +2,8 @@
 import { saveFile } from './parts.tsx'
 import { api, leave, settle, toast, useStore } from './store.ts'
 
+/** 서버가 한 번에 받는 글(1 MB)보다 크면 까닭을 알리지 못하고 끊긴다. 백업 파일은 예배 하나에 2 KB 쯤이다 */
+const FILE_MAX = 900_000
 const fail = (e: Error) => toast(e.message)
 
 /** done: 되돌린 뒤에 다른 칸들이 새 설정을 읽게 한다 */
@@ -16,9 +18,11 @@ export function Backup({ done }: { done: () => void }) {
   const restore = async (input: HTMLInputElement) => {
     const file = input.files?.[0]
     if (!file) return
-    const text = await file.text()
+    const big = file.size > FILE_MAX
+    const text = big ? '' : await file.text()
     // 같은 파일을 다시 골라도 알아차리게 비운다
     input.value = ''
+    if (big) return toast('이음길의 설정 백업 파일이 아닙니다.')
     if (!(await leave('계속'))) return
     if (await settle((confirmed) => api.restoreBackup(text, confirmed))) done()
   }

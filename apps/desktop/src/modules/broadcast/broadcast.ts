@@ -103,6 +103,8 @@ export function createBroadcast(o: Options) {
   let target = { url: common.url, password: settings.obsPassword() }
   let sound: { at: number; channels: Channel[] } | undefined
   let shot: string | undefined
+  /** 그 그림을 송출 중에 찍었는지. OBS 는 그림을 5초마다 주므로 시작한 뒤에도 시작 전의 것이 남아 있다 */
+  let aired = false
   let tell = () => {}
   let closed = false
 
@@ -129,8 +131,9 @@ export function createBroadcast(o: Options) {
           tell()
         },
         frames: (kind, skipped, total) => watch.frames(now(), kind, skipped, total),
-        shot(image) {
+        shot(image, streaming) {
           // OBS 는 'jpg' 를 달라고 하면 image/jpg 라고 적는데, 바른 이름은 image/jpeg 다
+          aired = streaming
           shot = image.replace(/^data:image\/jpg;/, 'data:image/jpeg;')
           watch.shot(now(), shot)
         },
@@ -458,8 +461,8 @@ export function createBroadcast(o: Options) {
       writeFileSync(personFile, person.png)
     },
     lastPerson: () => (existsSync(personFile) ? pngUrl(readFileSync(personFile)) : null),
-    /** 지금 나가고 있는 화면의 작은 그림. 송출하지 않을 때의 예배당은 내주지 않는다 */
-    onScreen: () => (link.seen.streaming && module.preview?.()) || null,
+    /** 지금 나가고 있는 화면의 작은 그림. 송출하지 않을 때 찍은 예배당은 내주지 않는다 */
+    onScreen: () => (link.seen.streaming && aired && module.preview?.()) || null,
     /** 원격 지원에서 고르지 않으면 보내지 않는 이름과 ID */
     names() {
       const { channel, found } = youtube.view()

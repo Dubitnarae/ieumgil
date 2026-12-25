@@ -67,7 +67,11 @@ export const tunnelWith =
         )
       }
       const timer = setTimeout(() => stop(`시간 초과 ${said.slice(-200)}`), OPEN_MS)
-      child.on('error', (e) => stop(e.message))
+      child.on('error', (e) => {
+        // 띄우지 못했으면 close 가 오지 않는다
+        if (!child.pid) process.off('exit', kill)
+        stop(e.message)
+      })
       child.on('exit', (code) => stop(`종료 ${code} ${said.slice(-200)}`))
       child.stderr.setEncoding('utf8')
       child.stderr.on('data', (text: string) => {

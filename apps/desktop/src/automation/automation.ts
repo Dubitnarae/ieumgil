@@ -422,8 +422,9 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
       throw new Error(`[${BUTTONS[button]}]의 방송 단계는 하나여야 합니다.`)
     return steps
   }
-  /** before: 저장해 둔 묶음. 연결이 없어 검사할 수 없는 단계는 이것과 같아야 한다 */
-  function check(raw: unknown, before: Automation['steps']): Automation {
+  /** before: 저장해 둔 묶음. 연결이 없어 검사할 수 없는 단계는 이것과 같아야 한다.
+   *  lower: 자동으로 할 수 없는 줄을 거절하지 않고 물어보기로 둔다 */
+  function check(raw: unknown, before: Automation['steps'], lower = false): Automation {
     const given = obj(raw)
     const list = (Array.isArray(given.rules) ? given.rules : []).map(obj)
     const next = {
@@ -434,15 +435,17 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     } as Automation
     for (const r of next.rules) {
       const by = next.steps[r.button].find((s) => hub.action(s.module, s.action)?.auto === false)
-      if (r.mode === 'auto' && by)
+      if (r.mode !== 'auto' || !by) continue
+      if (!lower)
         throw new Error(
           `[${BUTTONS[r.button]}]은(는) 자동으로 할 수 없습니다. 「${by.label}」은(는) 사람이 눌러야 합니다.`,
         )
+      r.mode = 'ask'
     }
     return next
   }
   /** 백업 파일의 시간표. 새 PC 에는 아직 다른 프로그램이 이어지지 않았으므로 그 단계는 모양만 보고 받는다.
-   *  자동으로 하면 안 되는 동작은 이어진 뒤에 실행할 때 막힌다 */
+   *  자동으로 하면 안 되는 동작은 이어진 뒤에 실행할 때 막히고, 이미 이어져 있으면 물어보기로 둔다 */
   function fromFile(raw: unknown, name: string): Automation {
     const { rules, steps } = obj(raw)
     const step = (s: Record<string, unknown>): Step => ({
@@ -461,7 +464,7 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
       }),
     ) as Automation['steps']
     try {
-      return check({ rules, steps: shaped }, shaped)
+      return check({ rules, steps: shaped }, shaped, true)
     } catch (e) {
       throw new Error(`「${name}」 시간표: ${(e as Error).message}`)
     }
@@ -644,6 +647,8 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     save,
     table: tableOf,
     fromFile,
+    /** 지금 이어진 프로그램의 동작인지 */
+    linked: (s: Step) => !!hub.action(s.module, s.action),
     /** 시간표가 버튼을 실행하는 중인지 */
     running: () => [...asking.values()].some((a) => a.running),
     /** 백업에서 되돌린 시간표를 새로 읽는다. 떠 있던 물음도 새로 정한다 */

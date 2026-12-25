@@ -39,6 +39,7 @@ let broadcast: ReturnType<typeof createBroadcast>
 let server: Awaited<ReturnType<typeof startServer>>
 let tunnels: { closed: boolean; lose: () => void }[]
 let failures: number
+let uiDir: string
 
 async function boot(demo = false) {
   const settings = openSettings(db, FAKE_SECRET)
@@ -50,7 +51,7 @@ async function boot(demo = false) {
     youtube: { openUrl: (url) => fetch(url), endpoints: fakeGoogle(yt.url) },
   })
   a = fakeModule('a', { actions: [action('go')], detail: '모듈의 자세한 글' })
-  const uiDir = mkdtempSync(join(tmpdir(), 'ieumgil-ui-'))
+  uiDir = mkdtempSync(join(tmpdir(), 'ieumgil-ui-'))
   writeFileSync(join(uiDir, 'index.html'), '<p>화면</p>')
   server = await startServer({
     ...{ db, log, uiDir, port: 0, settings, broadcast, demo },
@@ -117,11 +118,23 @@ test('켜야 열리고, 「보기」 PIN 이 있어야 켤 수 있으며, 방송
     on: true,
     url: '',
   })
+  // 인터넷에 여는 문이라 짧은 PIN 은 쓸 수 없다
+  await expect(async () => server.api.savePin(PC, 'viewer', '1357')).rejects.toThrow('6–12')
   // PIN 을 지우면 아무도 들어올 수 없는 문이 남는다
   await expect(async () => server.api.savePin(PC, 'viewer', '')).rejects.toThrow('교회 밖')
   await server.api.setOutside(PC, false)
   expect(tunnels[0].closed).toBe(true)
   await expect(fetch(url)).rejects.toThrow()
+  await server.api.savePin(PC, 'viewer', '1357')
+  await expect(async () => server.api.setOutside(PC, true)).rejects.toThrow('6자리')
+})
+
+test('PIN 을 처음으로 되돌리면 교회 밖의 문도 닫힌 채로 둔다', async () => {
+  await opened()
+  const access = createAccess(db)
+  expect(access.outside()).toBe(true)
+  access.reset()
+  expect(createAccess(db).outside()).toBe(false)
 })
 
 test('열쇠와 PIN 이 둘 다 맞아야 들어오고, 관리자의 PIN 은 받지 않는다', async () => {
@@ -176,6 +189,11 @@ test('들어와도 정한 것만 보이고, 다른 기능은 하나도 부를 �
     expect((await p.call(name, 'a', 'go', {}, true)).error, name).toContain('교회 밖')
   expect(a.calls).toEqual([])
 
+  // 경고 없이 살펴볼 것이 있는 모듈의 상태 글(빛길의 씬 이름 같은 것)도 보내지 않는다
+  a.set({ level: 'warn' })
+  expect(((await p.call('outside')).value as OutsideView).overall).toEqual({
+    ...{ level: expect.any(String), title: expect.any(String) },
+  })
   a.set({ level: 'bad', alerts: [{ id: 'x', level: 'bad', text: '소리가 안 나감', at: 1 }] })
   server.tick()
   const look = async () => (await p.call('outside')).value as OutsideView
@@ -189,7 +207,11 @@ test('들어와도 정한 것만 보이고, 다른 기능은 하나도 부를 �
   await vi.waitFor(() => expect(broadcast.preview!()).toBeTruthy(), 8000)
   expect((await look()).picture).toBeNull()
   obs.startStream()
+  await vi.waitFor(async () => expect((await look()).headline).toContain('송출 중'))
+  // 시작하기 전에 찍어 둔 그림도 보내지 않는다
+  expect((await look()).picture).toBeNull()
   await vi.waitFor(async () => expect((await look()).picture).toMatch(/^data:image\//), 8000)
+  expect((await look()).metrics.map((m) => m.id)).toEqual(['time', 'viewers'])
   obs.stopStream()
   await vi.waitFor(async () => expect((await look()).picture).toBeNull())
 
@@ -209,7 +231,8 @@ test('들어와도 정한 것만 보이고, 다른 기능은 하나도 부를 �
     'actions',
   ])
     expect(raw, s).not.toContain(s)
-})
+  // OBS 의 그림은 5초마다 온다
+}, 20_000)
 
 test('새 주소는 텔레그램으로만 보내고, 링크의 열쇠는 기록과 로그, 다른 화면에 남기지 않는다', async () => {
   await server.api.saveTelegram(PC, FAKE_TOKEN, FAKE_CHAT)
@@ -258,4 +281,74 @@ test('내보내거나 PIN 을 바꾸면 바로 끊긴다', async () => {
   const changed = once(x.ws, 'close')
   await server.api.savePin(PC, 'viewer', '86420864')
   await changed
+})
+
+test('주소만 아는 사람은 교회 안의 휴대폰을 밀어내거나 끝없이 부를 수 없다', async () => {
+  const { url } = await opened()
+  await server.api.setDoor(PC, true)
+  const [lan] = (await view()).urls
+  const phone = await joinServer(lan)
+  for (let n = 0; n < 25; n++) await joinServer(url)
+  await joinServer(lan)
+  expect(phone.ws.readyState).toBe(WebSocket.OPEN)
+  const x = await joinServer(url)
+  const gone = once(x.ws, 'close')
+  for (let n = 0; n < 101; n++) void x.call('login', 'x', VIEWER, '틀림')
+  await gone
+})
+
+test('한 사람이 너무 자주 불러도 밖의 다른 사람은 끊기지 않는다', async () => {
+  const p = await enter()
+  const other = await joinServer(p.url)
+  await other.call('login', '다른 사람', VIEWER, p.key)
+  const gone = once(p.ws, 'close')
+  for (let n = 0; n < 201; n++) void p.call('outside')
+  await gone
+  expect((await other.call('outside')).error).toBeUndefined()
+})
+
+test('되풀이해 들어오면 막고, PIN 을 확인하는 사이에 끄면 들어온 것으로 적지 않는다', async () => {
+  const { url, key } = await opened()
+  const late = await joinServer(url)
+  void late.call('login', '늦은 사람', VIEWER, key)
+  await new Promise((done) => setTimeout(done, 5))
+  await server.api.setOutside(PC, false)
+  await new Promise((done) => setTimeout(done, 300))
+  expect((await view()).devices).toEqual([])
+  expect(JSON.stringify(db.journal(100))).not.toContain('들어왔습니다')
+  await server.api.setOutside(PC, true)
+  const next = await link()
+  const errors: unknown[] = []
+  for (let n = 0; n < 31; n++) {
+    const x = await joinServer(next.url)
+    errors.push((await x.call('login', 'x', VIEWER, next.key)).error)
+    x.ws.close()
+  }
+  expect(errors.filter(Boolean)).toHaveLength(1)
+  expect(String(errors.at(-1))).toContain('1분 뒤')
+})
+
+test('교회 밖에는 글꼴을 보내지 않고, 화면 파일은 1분에 정한 크기까지만 내준다', async () => {
+  writeFileSync(join(uiDir, 'big.js'), 'x'.repeat(16 << 20))
+  writeFileSync(join(uiDir, 'font.woff2'), 'x')
+  const { url } = await opened()
+  const get = async (base: string, file: string) => (await fetch(`${base}/${file}`)).status
+  expect(await get(url, 'font.woff2')).toBe(404)
+  expect(await get(server.url, 'font.woff2')).toBe(200)
+  // 문이 살아 있는지 스스로 보는 것은 세지 않는다
+  for (let n = 0; n < 3; n++)
+    expect((await fetch(`${url}/big.js`, { method: 'HEAD' })).status).toBe(200)
+  expect([await get(url, 'big.js'), await get(url, 'big.js')]).toEqual([200, 404])
+  expect(await get(server.url, 'big.js')).toBe(200)
+})
+
+test('보이지 않는 글자나 다른 빈칸으로 방송실 PC 처럼 보이는 이름을 쓰지 못한다', async () => {
+  const { url, key } = await opened()
+  for (const name of ['방송실\u00a0PC', '방송실 PC\ufe0f', '방송실  PC\u3164']) {
+    const x = await joinServer(url)
+    await x.call('login', name, VIEWER, key)
+    expect(x.seen.me?.name).toMatch(/^방송실 PC \d$/)
+  }
+  const x = await joinServer(url)
+  expect((await x.call('login', '\u3164\u2800', VIEWER, key)).error).toContain('이름')
 })

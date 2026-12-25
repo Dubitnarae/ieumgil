@@ -166,6 +166,10 @@ test('틀린 파일은 까닭을 말하고 아무것도 바꾸지 않는다', as
     ['새 버전', (f) => (f.v = 99)],
     ['OBS 주소', (f) => (f.obs.url = 'http://example.com')],
     ['OBS 위치', (f) => (f.obs.exe = '\\\\server\\x.exe')],
+    // 줄바꿈이나 글자 방향을 뒤집는 글자로 묻는 글에서 진짜 주소와 위치를 감추지 못한다
+    ['OBS 주소', (f) => (f.obs.url = `ws://127.0.0.1${'\n'.repeat(99)}.evil.test:4455`)],
+    ['OBS 위치', (f) => (f.obs.exe = 'C:\\\u202Eobs.exe')],
+    ['너무 많습니다', (f) => (f.services = Array(51).fill(f.services[0]))],
     ['포트', (f) => (f.subtitle.port = 0)],
     ['매주 하는 예배', (f) => (f.services = [])],
     ['매주 하는 예배', (f) => delete f.services],
@@ -195,6 +199,89 @@ test('틀린 파일은 까닭을 말하고 아무것도 바꾸지 않는다', as
     ).rejects.toThrow(why)
   }
   expect(stored(fresh)).toBe(before)
+})
+
+test('공개 범위, 자동 실행, 버튼이 할 일이 바뀌면 묻는 글에 보인다', async () => {
+  const file = JSON.parse((await old.api.backup(PC)) as string)
+  const [sunday, other] = file.services
+  sunday.settings.privacy = 'private'
+  sunday.settings.mainScene = SCENE
+  Object.assign(
+    sunday.automation.rules.find((r: any) => r.button === 'start'),
+    { mode: 'auto', at: '03:00' },
+  )
+  sunday.automation.steps.sermon.push({
+    ...{ module: 'light', action: 'on', label: 'x', params: {}, must: false },
+  })
+  file.at = '2026-12-25 10:00:00\n지금과 같습니다'
+  const { text } = await back(old, JSON.stringify(file), false)
+  for (const s of [
+    '2026-12-25 10:00에 저장한',
+    '「주일2부예배」 공개 범위: 공개 → 비공개',
+    '「주일2부예배」 달라지는 것: 공개 범위, 본 화면, 시간표의 [방송 시작]',
+    '「주일2부예배」 자동으로 실행할 것: 03:00 [방송 시작]',
+    '「주일2부예배」 [설교 시작]이 할 일:',
+    '이름 light 동작 on',
+  ])
+    expect(text).toContain(s)
+  expect(text).not.toContain('지금과 같습니다')
+  expect(text).not.toContain(`「${other.settings.name}」`)
+})
+
+test('파일에 적힌 이름표로 묻는 글을 꾸미지 못한다', async () => {
+  const file = JSON.parse((await old.api.backup(PC)) as string)
+  const [step] = file.services[1].automation.steps.worship.slice(-1)
+  step.label = '조명\n\n\u202EOBS 위치: 그대로입니다'
+  file.services[1].settings.name = '수요\u2028예배'
+  const lines = (await back(fresh, JSON.stringify(file), false)).text!.split(/[\n\u2028]/)
+  expect(lines[1]).toBe('OBS 위치: D:\\obs\\obs64.exe')
+  expect(lines.filter((l) => l.startsWith('OBS 위치'))).toHaveLength(1)
+  expect(lines.join()).toContain('조명 OBS 위치: 그대로입니다(연결 전: light/on)')
+  expect(lines.join()).not.toMatch(/\p{Bidi_Control}/u)
+})
+
+test('자동을 허락하지 않은 프로그램이 이어져 있으면 그 줄만 물어보기로 두고 나머지를 되돌린다', async () => {
+  const file = JSON.parse((await old.api.backup(PC)) as string)
+  const { settings, automation } = file.services[1]
+  const p = await pc(false)
+  all.push(p)
+  p.server.hub.add(fakeModule('light', { actions: [{ ...action('on'), auto: false }] }).module)
+  const n = automation.rules.findIndex((r: any) => r.button === 'worship')
+  automation.rules[n].mode = 'auto'
+  expect((await back(p, JSON.stringify(file), false)).text).toContain(
+    '「가상 수요예배」 자동으로 할 수 없어 물어보기로 둘 것: [예배 시작]',
+  )
+  expect(await back(p, JSON.stringify(file))).toMatchObject({ ok: true })
+  const { rules } = await p.api.automation(PC, settings.id)
+  expect(rules[n].mode).toBe('ask')
+  expect(rules[0].mode).toBe('auto')
+})
+
+test('준비한 방송이 있는 예배의 날을 되돌리기로 옮기지 못한다', async () => {
+  const file = (await old.api.backup(PC)) as string
+  const s = old.broadcast.prepare.services().find((x) => x.weekday === 3)!
+  const held = await pc(false, false, (db) => {
+    db.putService(s.id, JSON.stringify({ settings: { ...s, date: '2099-01-08' } }))
+    const run = { key: `2099-01-08 ${s.id}`, service: s.id, day: '2099-01-08', state: 'ready' }
+    db.putRun({ ...run, broadcast_id: 'x', data: '{}', at: 0 })
+  })
+  all.push(held)
+  const before = stored(held)
+  await expect(async () => back(held, file)).rejects.toThrow('날짜나 요일을 바꿀 수 없습니다')
+  expect(stored(held)).toBe(before)
+})
+
+test('적다가 실패하면 하나도 바뀌지 않고, 다음에 다시 할 수 있다', async () => {
+  const file = (await old.api.backup(PC)) as string
+  const before = [stored(fresh), all_(fresh)]
+  fresh.db.sql.exec(
+    "CREATE TRIGGER full BEFORE INSERT ON services BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+  )
+  await expect(async () => back(fresh, file)).rejects.toThrow('disk full')
+  expect([stored(fresh), all_(fresh)]).toEqual(before)
+  fresh.db.sql.exec('DROP TRIGGER full')
+  expect(await back(fresh, file)).toMatchObject({ ok: true })
+  expect(all_(fresh)).toEqual(all_(old))
 })
 
 test('방송실 PC 의 관리자만, 방송과 연습 중이 아닐 때만 된다', async () => {

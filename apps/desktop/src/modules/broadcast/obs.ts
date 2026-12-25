@@ -68,7 +68,8 @@ export type Hooks = {
   /** OBS 가 쌓아 세는 수 */
   frames: (kind: FrameKind, skipped: number, total: number) => void
   /** 지금 본 화면 장면의 작은 그림(data URL) */
-  shot: (image: string) => void
+  /** streaming: 그림을 달라고 한 때 송출 중이었는지 */
+  shot: (image: string, streaming: boolean) => void
 }
 
 // OBS 에서 온 값은 모양을 확인하고 길이를 자른 뒤에만 쓴다
@@ -179,11 +180,12 @@ export function linkObs(
     hooks.frames('encode', num(s.outputSkippedFrames), num(s.outputTotalFrames))
   }
   async function shot() {
+    const { streaming } = seen
     const scene = seen.scene
     if (!scene?.name) return
     const source = scene.uuid ? { sourceUuid: scene.uuid } : { sourceName: scene.name }
     const image = text((await ask('GetSourceScreenshot', { ...source, ...SHOT })).imageData, 2e6)
-    if (image.startsWith('data:image/')) hooks.shot(image)
+    if (image.startsWith('data:image/')) hooks.shot(image, streaming)
   }
 
   function listen(me: OBSWebSocket) {

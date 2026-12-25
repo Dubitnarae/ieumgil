@@ -11,7 +11,7 @@ const PIN_MAX = 12
 const CAN: Record<Role, string> = {
   admin: '버튼과 설정. 비밀번호, 유튜브 로그인, PIN은 방송실 PC에서만 바꿉니다. 숫자 6자리 이상',
   volunteer: '예배 버튼, 시간표 승인, 썸네일. 숫자 4자리 이상',
-  viewer: '상태와 기록 보기만. 숫자 4자리 이상',
+  viewer: '상태와 기록 보기만. 숫자 4자리 이상(교회 밖에서 보기를 쓰면 6자리)',
 }
 const fail = (e: Error) => toast(e.message)
 

@@ -40,7 +40,7 @@ export function OutsideDoor() {
               {on ? '교회 밖에서 보기 끄기' : '교회 밖에서 보기 켜기'}
             </button>
           </div>
-          {!ready && <p className="alert">먼저 위에서 보기 PIN을 정해 주세요.</p>}
+          {!ready && <p className="alert">먼저 위에서 보기 PIN을 6자리 이상으로 정해 주세요.</p>}
           {on && <Link {...view.outside} />}
           <small>
             켜 두면 이음길을 켤 때마다 주소가 바뀌고, 새 주소는 텔레그램으로 보냅니다. 링크를 열고

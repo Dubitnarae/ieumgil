@@ -124,13 +124,14 @@ export function openDb(path: string) {
     services: () => services.all() as unknown as { id: string; data: string }[],
     putService: (id: string, data: string) => void putService.run(id, data),
     /** 모두 적거나 하나도 적지 않는다 */
-    putServices(list: { id: string; data: string }[]) {
+    atomic(job: () => void) {
       sql.exec('BEGIN')
       try {
-        for (const { id, data } of list) putService.run(id, data)
+        job()
         sql.exec('COMMIT')
       } catch (e) {
-        sql.exec('ROLLBACK')
+        // 디스크가 가득 차면 SQLite 가 먼저 되돌려 놓기도 한다
+        if (sql.isTransaction) sql.exec('ROLLBACK')
         throw e
       }
     },

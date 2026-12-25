@@ -159,9 +159,9 @@ export type AccessView = {
 /** 교회 밖으로 나가는 것 전부. 여기 없는 것은 보내지 않는다 */
 export type OutsideView = {
   at: number
-  overall: Overall
+  overall: Pick<Overall, 'level' | 'title'>
   alerts: Pick<Alert, 'level' | 'text' | 'at'>[]
-  /** 방송 타일의 글과 큰 숫자 */
+  /** 방송 타일의 글, 방송 시간과 시청자 */
   headline: string
   metrics: Metric[]
   /** 예배 이름과 날짜, 시작 시각 */

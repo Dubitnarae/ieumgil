@@ -14,6 +14,8 @@ const LOCK_MS = 60_000
 const OPEN_MS = 10 * 60_000
 const NAME_MAX = 20
 const MIN_DIGITS: Record<Role, number> = { admin: 6, volunteer: 4, viewer: 4 }
+/** 교회 밖의 문을 쓸 때 「보기」 PIN. 4자리면 1분에 5번씩 하루 남짓이면 모두 넣어 볼 수 있다 */
+const OUTSIDE_DIGITS = 6
 /** 방송실 PC 에서 틀린 횟수를 세는 자리 */
 const PC = PC_NAME
 
@@ -21,13 +23,15 @@ const PC = PC_NAME
 export const OUTSIDE = '교회 밖'
 
 export type Session = { id: number; name: string; role: Role; ip: string; at: number }
-/** door: 휴대폰용 문을 켜 두었는지, lock: 설정 잠금을 쓰는지, outside: 교회 밖의 문을 켜 두었는지(0.8.0 까지는 없음) */
+/** door: 휴대폰용 문을 켜 두었는지, lock: 설정 잠금을 쓰는지, outside: 교회 밖의 문을 켜 두었는지,
+ *  long: 「보기」 PIN 이 교회 밖의 문에 쓸 만큼 긴지(뒤의 둘은 0.8.0 까지 없음) */
 type Saved = {
   salt: string
   hash: Partial<Record<Role, string>>
   door: boolean
   lock: boolean
   outside?: boolean
+  long?: boolean
 }
 
 const hashPin = async (pin: string, salt: string) =>
@@ -43,7 +47,7 @@ export type Access = ReturnType<typeof createAccess>
 export function createAccess(db: Db, steady: () => number = () => performance.now()) {
   const fresh = (): Saved => ({
     ...{ salt: randomBytes(16).toString('hex'), hash: {} },
-    ...{ door: false, lock: false },
+    ...{ door: false, lock: false, outside: false, long: false },
   })
   let saved: Saved = JSON.parse(db.getSetting(SAVED) ?? 'null') ?? fresh()
   const save = (patch: Partial<Saved>) => {
@@ -98,7 +102,16 @@ export function createAccess(db: Db, steady: () => number = () => performance.no
     door: () => saved.door,
     setDoor: (door: boolean) => save({ door }),
     outside: () => !!saved.outside,
-    setOutside: (outside: boolean) => save({ outside }),
+    setOutside(outside: boolean) {
+      if (outside && !saved.hash.viewer)
+        throw new Error(`먼저 위에서 「보기」 PIN을 ${OUTSIDE_DIGITS}자리 이상으로 정해 주세요.`)
+      // 0.8.0 까지 정한 것은 길이를 적어 두지 않았고, 저장한 값으로는 알 수 없다
+      if (outside && !saved.long)
+        throw new Error(
+          `위에서 「보기」 PIN을 ${OUTSIDE_DIGITS}자리 이상으로 다시 저장해 주세요. 쓰던 것이 ${OUTSIDE_DIGITS}자리 이상이면 같은 것을 넣어도 됩니다.`,
+        )
+      save({ outside })
+    },
     sessions: (): Session[] => [...sessions.values()].filter(alive),
     valid: (s: Session) => [...sessions.values()].some((x) => x === s && alive(x)),
 
@@ -111,7 +124,8 @@ export function createAccess(db: Db, steady: () => number = () => performance.no
         if (role === 'viewer' && saved.outside)
           throw new Error('먼저 「교회 밖에서 보기」를 꺼 주세요.')
       } else {
-        const least = MIN_DIGITS[role]
+        const away = role === 'viewer' && saved.outside
+        const least = away ? OUTSIDE_DIGITS : MIN_DIGITS[role]
         if (typeof pin !== 'string' || !/^\d{4,12}$/.test(pin) || pin.length < least)
           throw new Error(`${ROLES[role]} PIN은 숫자 ${least}–12자리로 정해 주세요.`)
         made = (await hashPin(pin, saved.salt)).toString('hex')
@@ -121,13 +135,16 @@ export function createAccess(db: Db, steady: () => number = () => performance.no
       // 기다린 뒤의 값에 더한다. 두 역할을 거의 함께 저장해도 하나가 사라지지 않게
       const hash = { ...saved.hash, [role]: made }
       if (!made) delete hash[role]
-      save({ hash })
+      save(role === 'viewer' ? { hash, long: String(pin).length >= OUTSIDE_DIGITS } : { hash })
       drop((s) => s.role === role)
     },
 
     async login(ip: string, rawName: unknown, pin: unknown, onLock: () => void) {
+      // 모양이 다른 빈칸이나 보이지 않는 글자로 「방송실 PC」처럼 보이는 이름을 만들지 못하게
       const name = String(rawName ?? '')
-        .replace(/\p{C}/gu, '')
+        .normalize('NFKC')
+        .replace(/[\p{C}\p{Default_Ignorable_Code_Point}\u2800]/gu, '')
+        .replace(/\s+/g, ' ')
         .trim()
         .slice(0, NAME_MAX)
       if (!name) throw new Error('누구인지 알 수 있게 이름을 적어 주세요.')

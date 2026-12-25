@@ -55,6 +55,16 @@ const LOGIN_BYTES = 8192
 /** 보기 역할이 한 주소에서 부를 수 있는 수. 화면이 되풀이해 읽는 것은 1초에 몇 번이다 */
 const RUSH_MS = 10_000
 const RUSH_MAX = 200
+/** PIN 을 넣지 않은 화면 하나가 보낼 수 있는 글의 수. 사람이 PIN 을 넣는 데는 몇 번이면 된다 */
+const ASKED_MAX = 100
+/** 교회 밖에서 1분에 새로 들어올 수 있는 수. 되풀이해 들어와 기록을 덮거나 PC 를 바쁘게 하지 못하게 */
+const LOGINS_MS = 60_000
+const LOGINS_MAX = 30
+/** 교회 밖에서 들어온 접속을 기억하는 수 */
+const OUTSIDE_MAX = 100
+/** 교회 밖의 문으로 1분에 내주는 화면 파일의 크기. 송출과 같은 인터넷을 나눠 쓴다(약 4 Mbps) */
+const FILES_MS = 60_000
+const FILES_MAX = 30 << 20
 /** 휴대폰 하나(한 주소)가 하루에 문제 기록에 남길 수 있는 줄 수. 하루치를 다 채우지 못하게 한다 */
 const PHONE_LOGS = 100
 /** 서버가 접속을 끝냄(내보냄, 시간 지남, PIN 바뀜) */
@@ -111,6 +121,8 @@ export const VIEWER_CAN: ReadonlySet<string> = new Set<keyof Api>([
 
 /** 교회 밖에서 부를 수 있는 기능과 받는 글. 여기 없는 것은 모두 막는다 */
 const OUTSIDE_CAN: ReadonlySet<string> = new Set<keyof Api>(['outside', 'logout'])
+/** 교회 밖에 보이는 숫자. 방송 타일에 칸을 더해도 저절로 나가지 않게 이름으로 적는다 */
+const OUTSIDE_METRICS: ReadonlySet<string> = new Set(['time', 'viewers'])
 const OUTSIDE_GETS: ReadonlySet<string> = new Set<ServerMessage['t']>(['login', 'me', 'reply'])
 
 /** guest: 원격 지원 링크로 붙은 화면. phone: 휴대폰용 문이나 교회 밖의 문으로 붙은 화면.
@@ -123,6 +135,8 @@ type Peer = {
   /** 상태판이 바뀌었는데 아직 보내지 않음, 마지막으로 보낸 때 */
   old?: boolean
   sentAt?: number
+  /** PIN 을 넣기 전에 보낸 글의 수 */
+  asked?: number
 }
 
 export type Options = {
@@ -184,12 +198,12 @@ export async function startServer(o: Options) {
   const peers = new Set<Peer>()
   const logs = new Map<string, number>()
   const rush = new Map<string, { from: number; count: number }>()
-  /** 접속을 여러 개 붙여도 함께 세도록 주소마다 센다 */
-  function rushing(ip: string) {
+  /** 접속을 여러 개 붙여도 함께 세도록 주소마다 센다. 교회 밖은 주소를 몰라 들어온 사람마다 센다 */
+  function rushing(who: string, max = RUSH_MAX, ms = RUSH_MS, by = 1) {
     const at = performance.now()
-    let r = rush.get(ip)
-    if (!r || at - r.from >= RUSH_MS) rush.set(ip, (r = { from: at, count: 0 }))
-    return ++r.count > RUSH_MAX
+    let r = rush.get(who)
+    if (!r || at - r.from >= ms) rush.set(who, (r = { from: at, count: 0 }))
+    return (r.count += by) > max
   }
   /** 문제 기록에 남겨도 되는지. 링크로 붙은 쪽과 아직 PIN 을 넣지 않은 쪽은 남기지 못한다 */
   function mayLog({ me, guest, phone }: Peer) {
@@ -408,12 +422,21 @@ export async function startServer(o: Options) {
     }
   }
 
-  /** socket: 이 화면이 붙을 WebSocket 주소. 옛 Safari 는 'self' 에 넣어 주지 않는다 */
-  const files = async (req: IncomingMessage, res: ServerResponse, socket = '') => {
+  /** socket: 이 화면이 붙을 WebSocket 주소. 옛 Safari 는 'self' 에 넣어 주지 않는다.
+   *  away: 교회 밖의 문. 큰 글꼴은 보내지 않고(휴대폰의 글꼴로 보인다) 한도까지만 내준다 */
+  const files = async (req: IncomingMessage, res: ServerResponse, socket = '', away = false) => {
     try {
       const file = uiFile(uiDir, req.url!)
       if (!file) throw new Error('화면 폴더 밖')
+      if (away && extname(file) === '.woff2') throw new Error('교회 밖에는 보내지 않는 파일')
       const body = await readFile(file)
+      // HEAD 는 보내는 것이 없고, 문이 살아 있는지 스스로 볼 때 쓴다(outside.ts)
+      if (
+        away &&
+        req.method !== 'HEAD' &&
+        rushing('교회 밖 파일', FILES_MAX, FILES_MS, body.length)
+      )
+        throw new Error('너무 많이 받음')
       res.writeHead(200, {
         'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
         'content-security-policy':
@@ -458,7 +481,10 @@ export async function startServer(o: Options) {
   function arrive(ws: WebSocket, phone: { ip: string; ok?: (key: unknown) => boolean }) {
     // 넘치면 같은 주소의 오래된 것부터 끊는다. 한 기기가 새로 열기를 되풀이해도 PIN 을 적던 다른 기기가 밀려나지 않게
     const mine = (p: Peer) => Number(p.phone?.ip === phone.ip)
-    const waiting = [...peers].filter((p) => p.phone && !p.me).toSorted((a, b) => mine(b) - mine(a))
+    // 두 문의 자리는 따로 센다. 밖에서 자리를 채워 교회 안의 휴대폰을 밀어내지 못하게
+    const waiting = [...peers]
+      .filter((p) => p.phone && !p.me && !p.phone.ok === !phone.ok)
+      .toSorted((a, b) => mine(b) - mine(a))
     for (const p of waiting.slice(0, 1 - WAITING_MAX)) p.ws.terminate()
     const peer: Peer = { ws, phone }
     serve(peer)
@@ -474,7 +500,7 @@ export async function startServer(o: Options) {
     o.openTunnel && !demo
       ? createOutside({
           ...{ openTunnel: o.openTunnel, log, waits: o.outsideWaits },
-          page: (req, res, socket) => void files(req, res, socket),
+          page: (req, res, socket) => void files(req, res, socket, true),
           join: (ws, ok) => arrive(ws, { ip: OUTSIDE, ok }),
           opened(link) {
             // 링크는 기록에 남기지 않는다
@@ -768,8 +794,6 @@ export async function startServer(o: Options) {
     setOutside(me, on) {
       doorAdmin(me, '교회 밖에서 보기는')
       if (!outside) throw new Error('여기서는 교회 밖에서 보기를 쓸 수 없습니다.')
-      if (on === true && !access.pins().includes('viewer'))
-        throw new Error('먼저 위에서 「보기」 PIN을 정해 주세요.')
       access.setOutside(on === true)
       outside.turn(on === true)
       accessNote(me.name, `설정: 교회 밖에서 보기를 ${on === true ? '켰습니다' : '껐습니다'}`)
@@ -779,12 +803,14 @@ export async function startServer(o: Options) {
       const b = onAir()
       const run = b.prepare.today()
       const { headline, metrics } = b.status()
+      // reason 에는 다른 프로그램의 이름과 상태 글이 들어간다
+      const { level, title } = overall(hub.views())
       return {
-        ...{ at: Date.now(), overall: overall(hub.views()) },
+        ...{ at: Date.now(), overall: { level, title } },
         alerts: notify
           .alerts()
           .map(({ name, level, text, at }) => ({ level, text: `${name}: ${text}`, at })),
-        ...{ headline, metrics: metrics.filter((m) => m.main) },
+        ...{ headline, metrics: metrics.filter((m) => m.main && OUTSIDE_METRICS.has(m.id)) },
         ...{ service: run.service, day: run.day, start: run.start },
         ...{ title: run.broadcast?.title ?? '', privacy: privacyName(privacyOf(run)) },
         picture: b.onScreen(),
@@ -872,11 +898,24 @@ export async function startServer(o: Options) {
     }
     if (msg.name !== 'login') throw new Error('먼저 PIN을 넣어 주세요.')
     const { ip } = phone
+    // 들어온 것만 센다. PIN 을 모르는 사람이 이 한도를 채워 남을 막지 못하게(틀린 것은 access 가 막는다)
+    const entered = (by: number) => rushing('교회 밖 로그인', LOGINS_MAX - 1, LOGINS_MS, by)
+    if (phone.ok && entered(0))
+      throw new Error('들어오는 사람이 많습니다. 1분 뒤에 다시 해 주세요.')
     const [name, pin] = msg.args
     const { token, session } = await access.login(
       ...([ip, name, pin, manyWrong(phone.ok ? OUTSIDE : `휴대폰(${ip})`)] as const),
     )
+    // PIN 을 확인하는 사이에 문을 끄거나 화면이 끊겼으면 들어온 것이 아니다
+    if (peer.ws.readyState !== peer.ws.OPEN) return access.kick(session.id)
     accept(session)
+    if (phone.ok) {
+      entered(1)
+      // 화면을 닫은 접속부터 끝낸다. 보고 있는 사람은 SCREENS_MAX 보다 많지 않다
+      const away = access.sessions().filter((s) => s.ip === OUTSIDE)
+      const left = away.find((s) => ![...peers].some((p) => p.phone?.session === s))
+      if (away.length > OUTSIDE_MAX && left) access.kick(left.id)
+    }
     const where = phone.ok ? '교회 밖에서' : '휴대폰으로'
     accessNote(session.name, `${where} 들어왔습니다(${ROLES[session.role]})`)
     return token
@@ -924,8 +963,15 @@ export async function startServer(o: Options) {
     ws.on('error', () => {})
     ws.on('message', async (raw) => {
       const { me, phone } = peer
-      if (phone && !me && (raw as Buffer).length > LOGIN_BYTES) return ws.terminate()
-      if (phone && me?.role === 'viewer' && rushing(phone.ip)) return ws.terminate()
+      if (phone && !me) {
+        peer.asked = (peer.asked ?? 0) + 1
+        if ((raw as Buffer).length > LOGIN_BYTES || peer.asked > ASKED_MAX) return ws.terminate()
+      }
+      if (phone && me?.role === 'viewer') {
+        const who = phone.ok ? `${OUTSIDE} ${phone.session!.id}` : phone.ip
+        // 교회 밖의 화면이 답을 읽지 않은 채 부르기만 하면 보낼 그림이 메모리에 쌓인다
+        if (rushing(who) || (phone.ok && ws.bufferedAmount > 4 * BACKLOG)) return ws.terminate()
+      }
       let msg: ClientMessage
       try {
         msg = JSON.parse(String(raw))

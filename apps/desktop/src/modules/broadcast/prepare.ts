@@ -827,8 +827,8 @@ export function createPrepare(o: Options) {
     if (run.state === 'planned') return run.pressedAt ? 'stopped' : 'planned'
     return unbound(run) ? 'stopped' : run.state
   }
-  /** 준비했거나 나가고 있는 방송이 있는 예배는 지우지 못한다 */
-  function mayRemove(id: string, name: string) {
+  /** 준비했거나 나가고 있는 방송이 있는 예배는 지우지 못한다. 그 방송을 이음길이 놓친다 */
+  function mayRemove(id: string, name: string, what = '지울') {
     const day = dayOf(youtube.clock())
     const left = runs
       .all()
@@ -840,7 +840,7 @@ export function createPrepare(o: Options) {
       )
     if (left)
       throw new Error(
-        `「${name}」에는 준비한 방송(${short(left.day)})이 있어 지울 수 없습니다. 그 방송이 끝나거나 날짜가 지난 뒤에 지워 주세요.`,
+        `「${name}」에는 준비한 방송(${short(left.day)})이 있어 ${what} 수 없습니다. 그 방송이 끝나거나 날짜가 지난 뒤에 해 주세요.`,
       )
   }
   function stepsOf(run: Run): RunView['steps'] {
@@ -1026,10 +1026,13 @@ export function createPrepare(o: Options) {
       const now = runs.list()
       const gone = now.filter((s) => next.every((n) => n.id !== s.id))
       for (const { id, name } of gone) mayRemove(id, name)
+      for (const { id, name, date, weekday } of now)
+        if (next.some((n) => n.id === id && (n.date !== date || n.weekday !== weekday)))
+          mayRemove(id, name, '날짜나 요일을 바꿀')
       return { next, gone, now }
     },
-    replaceServices(next: Kept[]) {
-      runs.replaceAll(next)
+    replaceServices(next: Kept[], also: () => void) {
+      runs.replaceAll(next, also)
       change()
     },
     /** 다룰 예배를 사람이 고른다. 때에 맞는 예배를 고르면 다시 저절로 넘어간다 */
