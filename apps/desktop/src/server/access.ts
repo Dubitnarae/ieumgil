@@ -17,9 +17,18 @@ const MIN_DIGITS: Record<Role, number> = { admin: 6, volunteer: 4, viewer: 4 }
 /** 방송실 PC 에서 틀린 횟수를 세는 자리 */
 const PC = PC_NAME
 
+/** 교회 밖의 문으로 들어온 기기의 자리. 터널을 지나와 주소를 알 수 없다 */
+export const OUTSIDE = '교회 밖'
+
 export type Session = { id: number; name: string; role: Role; ip: string; at: number }
-/** door: 휴대폰용 문을 켜 두었는지, lock: 설정 잠금을 쓰는지 */
-type Saved = { salt: string; hash: Partial<Record<Role, string>>; door: boolean; lock: boolean }
+/** door: 휴대폰용 문을 켜 두었는지, lock: 설정 잠금을 쓰는지, outside: 교회 밖의 문을 켜 두었는지(0.8.0 까지는 없음) */
+type Saved = {
+  salt: string
+  hash: Partial<Record<Role, string>>
+  door: boolean
+  lock: boolean
+  outside?: boolean
+}
 
 const hashPin = async (pin: string, salt: string) =>
   (await promisify(scrypt)(pin, salt, 32)) as Buffer
@@ -88,6 +97,8 @@ export function createAccess(db: Db, steady: () => number = () => performance.no
     pins: () => Object.keys(saved.hash) as Role[],
     door: () => saved.door,
     setDoor: (door: boolean) => save({ door }),
+    outside: () => !!saved.outside,
+    setOutside: (outside: boolean) => save({ outside }),
     sessions: (): Session[] => [...sessions.values()].filter(alive),
     valid: (s: Session) => [...sessions.values()].some((x) => x === s && alive(x)),
 
@@ -97,6 +108,8 @@ export function createAccess(db: Db, steady: () => number = () => performance.no
       let made: string | undefined
       if (pin === '') {
         if (role === 'admin' && saved.lock) throw new Error('먼저 설정 잠금을 꺼 주세요.')
+        if (role === 'viewer' && saved.outside)
+          throw new Error('먼저 「교회 밖에서 보기」를 꺼 주세요.')
       } else {
         const least = MIN_DIGITS[role]
         if (typeof pin !== 'string' || !/^\d{4,12}$/.test(pin) || pin.length < least)
@@ -118,7 +131,7 @@ export function createAccess(db: Db, steady: () => number = () => performance.no
         .trim()
         .slice(0, NAME_MAX)
       if (!name) throw new Error('누구인지 알 수 있게 이름을 적어 주세요.')
-      const role = await check(ip, pin, onLock)
+      const role = await check(ip, pin, onLock, ip === OUTSIDE ? 'viewer' : undefined)
       drop((s) => !alive(s))
       // 기록에서 누가 했는지 헷갈리지 않게 같은 이름에는 번호를 붙인다
       const used = [PC_NAME, SUPPORT_NAME, '이음길', ...[...sessions.values()].map((s) => s.name)]
@@ -129,9 +142,10 @@ export function createAccess(db: Db, steady: () => number = () => performance.no
       sessions.set(token, session)
       return { token, session: session as Session }
     },
-    resume(token: unknown): Session | undefined {
+    /** 교회 안에서 받은 열쇠는 밖에서 쓸 수 없다. 관리자의 것일 수 있다 */
+    resume(token: unknown, ip: string): Session | undefined {
       const s = sessions.get(String(token))
-      return s && alive(s) ? s : undefined
+      return s && alive(s) && (s.ip === OUTSIDE) === (ip === OUTSIDE) ? s : undefined
     },
     kick: (id: number) => drop((s) => s.id === id),
 
@@ -153,7 +167,7 @@ export function createAccess(db: Db, steady: () => number = () => performance.no
     touch() {
       if (steady() < openUntil) openUntil = steady() + OPEN_MS
     },
-    /** 관리자 PIN 을 잊었을 때: PIN, 문, 잠금을 처음으로 되돌린다 */
+    /** 관리자 PIN 을 잊었을 때: PIN, 문(교회 밖의 것도), 잠금을 처음으로 되돌린다 */
     reset() {
       sessions.clear()
       save(fresh())

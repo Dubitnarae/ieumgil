@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react'
 import type { AccessView } from '../../../packages/shared/api.ts'
 import { ROLES, type Role } from '../../../packages/shared/module.ts'
 import { Qr, usePoll, when } from './parts.tsx'
-import { api, ask, leave, login, toast, useStore } from './store.ts'
+import { api, ask, leave, login, OUTSIDE, toast, useStore } from './store.ts'
 
 const LOAD_MS = 2000
 const PIN_MAX = 12
@@ -73,20 +73,26 @@ function Enter(p: {
 
 /** 휴대폰·태블릿이 처음 들어올 때 */
 export function Login() {
+  const away = location.hash.startsWith(OUTSIDE)
   const [name, setName] = useState(localStorage.getItem('name') ?? '')
   return (
     <main className="login">
-      <Enter title="이음길 들어가기" label="PIN" button="들어가기" send={(pin) => login(name, pin)}>
+      <Enter
+        title="이음길 들어가기"
+        label={away ? '보기 PIN' : 'PIN'}
+        button="들어가기"
+        send={(pin) => login(name, pin)}
+      >
         <label>
           <span>이름</span>
           <input
             required
             maxLength={20}
             value={name}
-            placeholder="예: 앞자리 태블릿"
+            placeholder={away ? '예: 홍길동' : '예: 앞자리 태블릿'}
             onChange={(e) => setName(e.target.value)}
           />
-          <small>누가 눌렀는지 기록에 남습니다.</small>
+          <small>{away ? '누가 들어왔는지' : '누가 눌렀는지'} 기록에 남습니다.</small>
         </label>
       </Enter>
     </main>
@@ -105,7 +111,7 @@ export const Unlock = () => (
   </Enter>
 )
 
-function useAccess() {
+export function useAccess() {
   const [view, setView] = useState<AccessView | null>(null)
   usePoll(() => void api.access().then(setView, () => {}), LOAD_MS)
   return [view, setView] as const

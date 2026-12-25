@@ -18,7 +18,11 @@ const JOURNAL = 100
 /** 서버가 원격 지원이나 휴대폰의 접속을 끝냄 */
 const ENDED = 4001
 /** 원격 지원 링크의 열쇠. # 뒤의 글은 브라우저가 주소에 실어 보내지 않아 중간 기록에 남지 않는다 */
-const supportKey = location.hash.slice(1)
+const link = location.hash
+/** 교회 밖에서 보는 링크의 앞 글. 뒤에 열쇠가 온다(서버의 outside.ts 와 같게) */
+export const OUTSIDE = '#out.'
+const outsideKey = link.startsWith(OUTSIDE) ? link.slice(OUTSIDE.length) : ''
+const supportKey = outsideKey ? '' : link.slice(1)
 /** 휴대폰이 다음에 PIN 없이 들어올 열쇠를 두는 자리 */
 const TOKEN = 'token'
 /** 휴대폰에는 서버가 5초마다 보낸다. 이만큼 조용하면 Wi-Fi 가 끊긴 것이다 */
@@ -88,14 +92,14 @@ export const api = new Proxy(
 async function resume() {
   const token = localStorage.getItem(TOKEN)
   // 답을 받기 전에 끊겼으면 그대로 두고, 다시 이어질 때 또 해 본다
-  const ok = token ? await api.resume(token).catch(() => undefined) : false
+  const ok = token ? await api.resume(token, outsideKey).catch(() => undefined) : false
   // 다음 사람에게 앞사람이 보던 것이 남지 않게 비운다
   if (ok === false)
     set({ ...{ online: true, needPin: true }, ...{ me: null, board: null, journal: [] } })
 }
 /** 들어가지 못하면 던진다 */
 export async function login(name: string, pin: string) {
-  localStorage.setItem(TOKEN, await api.login(name, pin))
+  localStorage.setItem(TOKEN, await api.login(name, pin, outsideKey))
   localStorage.setItem('name', name)
 }
 
@@ -126,10 +130,11 @@ function open() {
     const m: ServerMessage = JSON.parse(e.data)
     if (m.t === 'me') {
       set({ online: true, me: m.me, needPin: false })
-      void api.journal(JOURNAL).then(
-        (journal) => set({ journal }),
-        () => {},
-      )
+      if (!m.me.outside)
+        void api.journal(JOURNAL).then(
+          (journal) => set({ journal }),
+          () => {},
+        )
     } else if (m.t === 'login') void resume()
     else if (m.t === 'board') set({ board: m.board })
     else if (m.t === 'support') set({ support: m.support })
@@ -146,9 +151,11 @@ open()
 
 /** 휴대폰은 Wi-Fi 가 끊겨도 한참 동안 이어진 줄 안다. 지난 상태를 보고 있지 않게 버리고 다시 잇는다 */
 function watch() {
-  const phone = store.me && !store.me.local && !store.me.support
-  // PIN 화면에는 서버가 먼저 보내는 것이 없으므로, 부른 것의 답이 오지 않는 것으로 안다
-  const stuck = !store.me && [...calls.values()].some((c) => Date.now() - c.at >= SILENT_MS)
+  const { me } = store
+  const phone = me && !me.local && !me.support && !me.outside
+  // PIN 화면과 교회 밖에는 서버가 먼저 보내는 것이 없으므로, 부른 것의 답이 오지 않는 것으로 안다
+  const stuck =
+    (!me || me.outside) && [...calls.values()].some((c) => Date.now() - c.at >= SILENT_MS)
   if (!phone && !stuck && ws.readyState !== WebSocket.CONNECTING) return
   if (Date.now() - heardAt < SILENT_MS || !ws.onclose) return
   const lost = ws.onclose

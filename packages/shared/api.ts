@@ -4,6 +4,7 @@ import type {
   Alert,
   How,
   Level,
+  Metric,
   ModuleInfo,
   ModuleStatus,
   Param,
@@ -21,6 +22,8 @@ export type Me = {
   local: boolean
   /** 원격 지원 링크로 들어온 개발자. names: 이름과 그림도 보기로 했는지 */
   support?: { names: boolean }
+  /** 교회 밖에서 보는 화면. outside 로 받은 것만 보인다 */
+  outside?: boolean
 }
 export const SUPPORT_NAME = '원격 지원'
 
@@ -150,6 +153,27 @@ export type AccessView = {
   devices: Device[]
   /** 방송실 PC 의 설정을 관리자 PIN 으로 잠그는지 */
   lock: boolean
+  /** 교회 밖에서 보기. url 은 방송실 PC 의 관리자에게만 보내고, 여는 중이면 빈 글이다 */
+  outside: { on: boolean; url: string; problem: string }
+}
+/** 교회 밖으로 나가는 것 전부. 여기 없는 것은 보내지 않는다 */
+export type OutsideView = {
+  at: number
+  overall: Overall
+  alerts: Pick<Alert, 'level' | 'text' | 'at'>[]
+  /** 방송 타일의 글과 큰 숫자 */
+  headline: string
+  metrics: Metric[]
+  /** 예배 이름과 날짜, 시작 시각 */
+  service: string
+  day: string
+  start: string
+  /** 방송 제목. 아직 준비하지 않았으면 빈 글 */
+  title: string
+  /** 공개 범위의 이름 */
+  privacy: string
+  /** 송출 중인 화면의 작은 그림(data URL). 송출하지 않을 때는 null */
+  picture: string | null
 }
 
 /** 새 버전. found: 있음, loading: 받는 중, ready: 다 받아 끌 때 설치함 */
@@ -536,19 +560,24 @@ export type Api = {
   lastPerson: () => string | null
   /** 휴대폰용 문과 들어온 기기. 관리자만. 설정을 잠가 둔 방송실 PC 의 봉사자에게는 주소만(pins 와 devices 는 빈 목록) */
   access: () => AccessView
-  /** 역할의 PIN. 빈 글이면 그 역할로 들어오지 못한다. 이 아래 다섯은 방송실 PC 에서만 */
+  /** 역할의 PIN. 빈 글이면 그 역할로 들어오지 못한다. 이 아래 여섯은 방송실 PC 에서만 */
   savePin: (role: Role, pin: string) => AccessView
   setDoor: (on: boolean) => AccessView
+  /** 교회 밖에서 보기를 켜고 끈다. 켜 두면 이음길을 켤 때마다 새 주소로 열고 텔레그램으로 보낸다 */
+  setOutside: (on: boolean) => AccessView
   setLock: (on: boolean) => AccessView
   /** 잠근 설정을 관리자 PIN 으로 연다. 관리자 일을 10분 쉬면 다시 잠긴다 */
   unlock: (pin: string) => void
   lockNow: () => void
   /** 들어온 기기를 내보낸다. 관리자만 */
   kick: (id: number) => void
-  /** 아래 셋은 휴대폰에서 쓴다. 들어오면 다음에 PIN 없이 들어올 열쇠를 돌려준다 */
-  login: (name: string, pin: string) => string
-  resume: (token: string) => boolean
+  /** 아래 셋은 휴대폰에서 쓴다. 들어오면 다음에 PIN 없이 들어올 열쇠를 돌려준다.
+   *  교회 밖에서는 링크의 열쇠(key)도 낸다 */
+  login: (name: string, pin: string, key?: string) => string
+  resume: (token: string, key?: string) => boolean
   logout: () => void
+  /** 교회 밖에서 볼 것 */
+  outside: () => OutsideView
   /** 원격 지원을 연다. 휴대폰에서는 관리자만. 열리거나 실패할 때까지 기다린다.
    *  names 가 true 면 사람·채널 이름과 화면 그림도 보낸다 */
   startSupport: (problem: string, names: boolean) => void

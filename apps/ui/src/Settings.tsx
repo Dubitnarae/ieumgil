@@ -8,6 +8,7 @@ import { Backup } from './Backup.tsx'
 import { AutoStart, Telegram } from './Notices.tsx'
 import { Pick, useObsChoices, useUnsaved } from './parts.tsx'
 import { Services } from './Services.tsx'
+import { OutsideDoor } from './Outside.tsx'
 import { api, ask, toast, useStore } from './store.ts'
 import { Subtitle } from './Subtitle.tsx'
 import { Support } from './Support.tsx'
@@ -39,6 +40,7 @@ export function Settings({ again }: { again: () => void }) {
       </Fragment>
       <AutoStart />
       <Phones />
+      <OutsideDoor />
       <Lock />
       <Backup done={() => setRestored((n) => n + 1)} />
       <Support />

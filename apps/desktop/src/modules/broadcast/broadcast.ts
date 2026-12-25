@@ -458,6 +458,8 @@ export function createBroadcast(o: Options) {
       writeFileSync(personFile, person.png)
     },
     lastPerson: () => (existsSync(personFile) ? pngUrl(readFileSync(personFile)) : null),
+    /** 지금 나가고 있는 화면의 작은 그림. 송출하지 않을 때의 예배당은 내주지 않는다 */
+    onScreen: () => (link.seen.streaming && module.preview?.()) || null,
     /** 원격 지원에서 고르지 않으면 보내지 않는 이름과 ID */
     names() {
       const { channel, found } = youtube.view()

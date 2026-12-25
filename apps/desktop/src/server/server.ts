@@ -8,6 +8,8 @@ import nodePath, { extname } from 'node:path'
 import { WebSocketServer, type WebSocket } from 'ws'
 import {
   PC_NAME,
+  privacyName,
+  privacyOf,
   type AccessView,
   type Api,
   type Board,
@@ -16,6 +18,7 @@ import {
   type Me,
   type NewJournal,
   type ObsInput,
+  type OutsideView,
   type ServerMessage,
 } from '../../../../packages/shared/api.ts'
 import { ROLES, type Module } from '../../../../packages/shared/module.ts'
@@ -33,8 +36,9 @@ import { createTelegram } from '../notify/telegram.ts'
 import { createReport, FROM_PROGRAM } from '../report/report.ts'
 import type { Settings } from '../settings.ts'
 import type { Updater } from '../updater.ts'
-import { createAccess, type Access, type Session } from './access.ts'
+import { createAccess, OUTSIDE, type Access, type Session } from './access.ts'
 import { createDoor } from './door.ts'
+import { createOutside } from './outside.ts'
 import { cleanParams, createSupport, mask, type Guest, type OpenTunnel } from './support.ts'
 
 const FLUSH_MS = 100 // 바뀐 상태를 모아서 보내는 간격
@@ -105,12 +109,17 @@ export const VIEWER_CAN: ReadonlySet<string> = new Set<keyof Api>([
   ] as const),
 ])
 
-/** guest: 원격 지원 링크로 붙은 화면. phone: 휴대폰용 문으로 붙은 화면. 열쇠나 PIN 을 내기 전에는 me 가 없다 */
+/** 교회 밖에서 부를 수 있는 기능과 받는 글. 여기 없는 것은 모두 막는다 */
+const OUTSIDE_CAN: ReadonlySet<string> = new Set<keyof Api>(['outside', 'logout'])
+const OUTSIDE_GETS: ReadonlySet<string> = new Set<ServerMessage['t']>(['login', 'me', 'reply'])
+
+/** guest: 원격 지원 링크로 붙은 화면. phone: 휴대폰용 문이나 교회 밖의 문으로 붙은 화면.
+ *  열쇠나 PIN 을 내기 전에는 me 가 없다. ok 는 교회 밖의 문에만 있고 링크의 열쇠가 맞는지 본다 */
 type Peer = {
   ws: WebSocket
   me?: Me
   guest?: Guest
-  phone?: { ip: string; session?: Session }
+  phone?: { ip: string; session?: Session; ok?: (key: unknown) => boolean }
   /** 상태판이 바뀌었는데 아직 보내지 않음, 마지막으로 보낸 때 */
   old?: boolean
   sentAt?: number
@@ -134,8 +143,10 @@ export type Options = {
   setDemo?: (on: boolean) => string
   /** 설치한 앱에만 있다 */
   updater?: Updater
-  /** 원격 지원 때 인터넷 주소를 얻는 법. 없으면 원격 지원을 쓸 수 없다 */
+  /** 원격 지원과 교회 밖에서 보기 때 인터넷 주소를 얻는 법. 없으면 둘 다 쓸 수 없다 */
   openTunnel?: OpenTunnel
+  /** 시험용: 교회 밖의 문을 다시 여는 간격 */
+  outsideWaits?: number[]
   /** PIN 과 접속. 연습 모드로 바꿔도 휴대폰이 그대로 이어지게 밖에서 넣는다 */
   access?: Access
   /** 휴대폰용 문을 열 곳. 없으면 휴대폰을 쓸 수 없다 */
@@ -189,8 +200,9 @@ export async function startServer(o: Options) {
     logs.set(key, (logs.get(key) ?? 0) + 1)
     return logs.get(key)! <= PHONE_LOGS
   }
-  /** 원격 지원 화면으로 가는 것은 모두 여기서 가린다 */
-  const send = ({ ws, guest }: Peer, msg: ServerMessage) => {
+  /** 원격 지원과 교회 밖의 화면으로 가는 것은 모두 여기서 가린다 */
+  const send = ({ ws, guest, phone }: Peer, msg: ServerMessage) => {
+    if (phone?.ok && !OUTSIDE_GETS.has(msg.t)) return
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(guest ? guest.hide(msg) : msg))
   }
   const broadcast = (msg: ServerMessage) => {
@@ -232,8 +244,14 @@ export async function startServer(o: Options) {
     pcAdmin(me, what)
     if (demo) throw new Error(`연습 모드에서는 ${what} 바꿀 수 없습니다.`)
   }
-  const accessView = (): AccessView => ({
+  /** 링크는 이 PC 의 관리자에게만. 휴대폰은 암호화되지 않은 Wi-Fi 로 붙는다 */
+  const outsideView = (me: Me) => {
+    const state = outside?.state() ?? { on: false, url: '', problem: '' }
+    return { ...state, url: me.local && me.role === 'admin' ? state.url : '' }
+  }
+  const accessView = (me: Me): AccessView => ({
     ...door.state(),
+    outside: outsideView(me),
     pins: access.pins(),
     lock: access.lock(),
     devices: access.sessions().map((s) => ({
@@ -436,21 +454,38 @@ export async function startServer(o: Options) {
   function tellSupport() {
     for (const p of peers) if (p.me) send(p, { t: 'support', support: support.state(p.me) })
   }
+  /** PIN 을 넣어야 하는 화면이 붙었다 */
+  function arrive(ws: WebSocket, phone: { ip: string; ok?: (key: unknown) => boolean }) {
+    // 넘치면 같은 주소의 오래된 것부터 끊는다. 한 기기가 새로 열기를 되풀이해도 PIN 을 적던 다른 기기가 밀려나지 않게
+    const mine = (p: Peer) => Number(p.phone?.ip === phone.ip)
+    const waiting = [...peers].filter((p) => p.phone && !p.me).toSorted((a, b) => mine(b) - mine(a))
+    for (const p of waiting.slice(0, 1 - WAITING_MAX)) p.ws.terminate()
+    const peer: Peer = { ws, phone }
+    serve(peer)
+    send(peer, { t: 'login' })
+  }
   const door = createDoor({
     ...(o.phone ?? { host: '127.0.0.1', port: 0 }),
     page: (req, res, socket) => void files(req, res, socket),
-    join(ws, ip) {
-      // 넘치면 같은 주소의 오래된 것부터 끊는다. 한 기기가 새로 열기를 되풀이해도 PIN 을 적던 다른 기기가 밀려나지 않게
-      const mine = (p: Peer) => Number(p.phone?.ip === ip)
-      const waiting = [...peers]
-        .filter((p) => p.phone && !p.me)
-        .toSorted((a, b) => mine(b) - mine(a))
-      for (const p of waiting.slice(0, 1 - WAITING_MAX)) p.ws.terminate()
-      const peer: Peer = { ws, phone: { ip } }
-      serve(peer)
-      send(peer, { t: 'login' })
-    },
+    join: (ws, ip) => arrive(ws, { ip }),
   })
+  // 연습은 밖에서 볼 것이 아니다. 끝나면 서버를 새로 열 때 저절로 다시 열린다
+  const outside =
+    o.openTunnel && !demo
+      ? createOutside({
+          ...{ openTunnel: o.openTunnel, log, waits: o.outsideWaits },
+          page: (req, res, socket) => void files(req, res, socket),
+          join: (ws, ok) => arrive(ws, { ip: OUTSIDE, ok }),
+          opened(link) {
+            // 링크는 기록에 남기지 않는다
+            const sent = tell(
+              `🔗 교회 밖에서 보는 새 주소입니다. 앞의 주소는 더 쓸 수 없습니다. 이름과 「보기」 PIN을 넣어 주세요.\n${link}`,
+            )
+            const how = sent ? '새 주소를 텔레그램으로 보냈습니다' : '새 주소는 설정에 있습니다'
+            accessNote('이음길', `교회 밖에서 보는 문을 열었습니다(${how})`)
+          },
+        })
+      : undefined
   http.listen(o.port, '127.0.0.1')
   await once(http, 'listening')
   const url = `http://127.0.0.1:${(http.address() as { port: number }).port}`
@@ -708,17 +743,18 @@ export async function startServer(o: Options) {
     },
     access(me) {
       // 설정 화면이 되풀이해 읽으므로, 잠기는 때를 미루지 않게 역할만 본다
-      if (me.role === 'admin') return accessView()
+      if (me.role === 'admin') return accessView(me)
       if (!me.local) throw new Error(ADMIN_ONLY)
       // 설정을 잠가 둔 방송실 PC 에서도 봉사자가 휴대폰을 붙일 수 있게 주소만 보인다
-      return { ...door.state(), pins: [], lock: access.lock(), devices: [] }
+      const rest = { pins: [], lock: access.lock(), devices: [] }
+      return { ...door.state(), ...rest, outside: outsideView(me) }
     },
     async savePin(me, role, pin) {
       doorAdmin(me, 'PIN은')
       await access.savePin(role, pin)
       sweep()
       accessNote(me.name, `설정: ${ROLES[role]} PIN을 ${pin ? '정했습니다' : '지웠습니다'}`)
-      return accessView()
+      return accessView(me)
     },
     async setDoor(me, on) {
       doorAdmin(me, '휴대폰 접속은')
@@ -727,14 +763,39 @@ export async function startServer(o: Options) {
       await door.turn(on === true)
       access.setDoor(on === true)
       accessNote(me.name, `설정: 휴대폰 접속을 ${on === true ? '켰습니다' : '껐습니다'}`)
-      return accessView()
+      return accessView(me)
+    },
+    setOutside(me, on) {
+      doorAdmin(me, '교회 밖에서 보기는')
+      if (!outside) throw new Error('여기서는 교회 밖에서 보기를 쓸 수 없습니다.')
+      if (on === true && !access.pins().includes('viewer'))
+        throw new Error('먼저 위에서 「보기」 PIN을 정해 주세요.')
+      access.setOutside(on === true)
+      outside.turn(on === true)
+      accessNote(me.name, `설정: 교회 밖에서 보기를 ${on === true ? '켰습니다' : '껐습니다'}`)
+      return accessView(me)
+    },
+    outside(): OutsideView {
+      const b = onAir()
+      const run = b.prepare.today()
+      const { headline, metrics } = b.status()
+      return {
+        ...{ at: Date.now(), overall: overall(hub.views()) },
+        alerts: notify
+          .alerts()
+          .map(({ name, level, text, at }) => ({ level, text: `${name}: ${text}`, at })),
+        ...{ headline, metrics: metrics.filter((m) => m.main) },
+        ...{ service: run.service, day: run.day, start: run.start },
+        ...{ title: run.broadcast?.title ?? '', privacy: privacyName(privacyOf(run)) },
+        picture: b.onScreen(),
+      }
     },
     setLock(me, on) {
       doorAdmin(me, '설정 잠금은')
       access.setLock(on === true)
       sweep()
       accessNote(me.name, `설정: 설정 잠금을 ${on === true ? '켰습니다' : '껐습니다'}`)
-      return accessView()
+      return accessView(me)
     },
     async unlock(me, pin) {
       if (!me.local) throw new Error('설정 잠금은 방송실 PC에서만 풀 수 있습니다.')
@@ -794,22 +855,30 @@ export async function startServer(o: Options) {
     else send(peer, { t: 'support', support: support.state(me) })
   }
   /** 휴대폰이 들어오는 길. PIN 이나 전에 받은 열쇠로만 들어온다 */
-  async function enter(peer: Peer, phone: { ip: string; session?: Session }, msg: ClientMessage) {
+  async function enter(peer: Peer, phone: NonNullable<Peer['phone']>, msg: ClientMessage) {
     const accept = (s: Session) => {
       phone.session = s
-      welcome(peer, { name: s.name, role: s.role, local: false })
+      const me = { name: s.name, role: s.role, local: false }
+      welcome(peer, phone.ok ? { ...me, outside: true } : me)
     }
+    // 링크를 모르는 사람이 PIN 을 맞혀 보거나 틀린 횟수를 채우지 못하게 열쇠부터 본다
+    const asked = msg.name === 'login' || msg.name === 'resume'
+    if (phone.ok && asked && !phone.ok(msg.args[msg.name === 'login' ? 2 : 1]))
+      throw new Error('링크가 맞지 않습니다. 마지막으로 받은 링크를 통째로 열어 주세요.')
     if (msg.name === 'resume') {
-      const found = access.resume(msg.args[0])
+      const found = access.resume(msg.args[0], phone.ip)
       if (found) accept(found)
       return !!found
     }
     if (msg.name !== 'login') throw new Error('먼저 PIN을 넣어 주세요.')
     const { ip } = phone
     const [name, pin] = msg.args
-    const { token, session } = await access.login(ip, name, pin, manyWrong(`휴대폰(${ip})`))
+    const { token, session } = await access.login(
+      ...([ip, name, pin, manyWrong(phone.ok ? OUTSIDE : `휴대폰(${ip})`)] as const),
+    )
     accept(session)
-    accessNote(session.name, `휴대폰으로 들어왔습니다(${ROLES[session.role]})`)
+    const where = phone.ok ? '교회 밖에서' : '휴대폰으로'
+    accessNote(session.name, `${where} 들어왔습니다(${ROLES[session.role]})`)
     return token
   }
   /** 화면이 부른 기능 하나 */
@@ -833,11 +902,14 @@ export async function startServer(o: Options) {
       access.kick(phone.session.id)
       return sweep()
     }
+    if (phone?.ok && !OUTSIDE_CAN.has(msg.name))
+      throw new Error('교회 밖에서는 보기만 할 수 있습니다.')
     guest?.check()
     if (guest && !SUPPORT_CAN.has(msg.name))
       throw new Error('원격 지원에서는 보기와 제안만 할 수 있습니다.')
     if (msg.name === 'logError' && !mayLog(peer)) return
-    if (!guest && me!.role === 'viewer' && !VIEWER_CAN.has(msg.name)) throw new Error(VIEW_ONLY)
+    if (!guest && me!.role === 'viewer' && !phone?.ok && !VIEWER_CAN.has(msg.name))
+      throw new Error(VIEW_ONLY)
     return (api[msg.name] as (me: Me, ...args: unknown[]) => unknown)(me!, ...msg.args)
   }
   function serve(peer: Peer) {
@@ -898,6 +970,8 @@ export async function startServer(o: Options) {
   if (o.phone && access.door())
     void door.turn(true).catch((e: Error) => log.add('door-fail', { error: scrub(e.message) }))
 
+  if (access.outside()) outside?.turn(true)
+
   return {
     url,
     hub,
@@ -931,6 +1005,7 @@ export async function startServer(o: Options) {
       support.stop('이음길을 끄거나 연습 모드를 바꿈', true)
       for (const m of o.modules) o.showProgram?.(m.info.id, '', null, false, demo)
       door.close()
+      outside?.close()
       hub.close()
       for (const ws of wss.clients) ws.terminate()
       wss.close()

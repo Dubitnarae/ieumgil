@@ -7,6 +7,7 @@ import { Automation, forgetTable } from './Automation.tsx'
 import { Broadcast } from './Broadcast.tsx'
 import { Flow } from './Flow.tsx'
 import { Guide } from './Guide.tsx'
+import { OutsideScreen } from './Outside.tsx'
 import { Actions, Alerts, Bar, clock, Metrics, Modal } from './parts.tsx'
 import { Band, Popups, useCalm } from './Popups.tsx'
 import { Program } from './Program.tsx'
@@ -236,6 +237,7 @@ export function App() {
       </main>
     )
   if (needPin && online) return <Login />
+  if (me?.outside) return <OutsideScreen />
   const logout = async () => {
     if (!(await leave())) return
     if (await ask('이 기기에서 나갈까요? 다시 들어올 때 PIN을 넣어야 합니다.'))

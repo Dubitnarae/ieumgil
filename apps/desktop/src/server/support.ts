@@ -94,7 +94,8 @@ export const localTunnel: OpenTunnel = async (port) => ({
 })
 
 const digest = (text: unknown) => createHash('sha256').update(String(text)).digest()
-function supportKey() {
+/** 링크에 넣는 열쇠. 짐작해서 맞힐 수 없는 길이다 */
+export function supportKey() {
   const text = randomBytes(32).toString('base64url')
   return { text, ok: (given: unknown) => timingSafeEqual(digest(given), digest(text)) }
 }
