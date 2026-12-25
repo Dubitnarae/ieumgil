@@ -1,9 +1,10 @@
 // 설정 화면. 검사와 저장은 서버(api.saveObs)가 하고, 여기서는 값을 모아 보내기만 한다.
 // 비밀번호는 화면으로 오지 않는다. 넣어 두었는지만 알고, 바꿀 때만 새로 적는다.
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { type ObsInput, type ObsSettings, type SettingsView } from '../../../packages/shared/api.ts'
 import { Demo, Update } from './About.tsx'
 import { Lock, Phones, Unlock } from './Access.tsx'
+import { Backup } from './Backup.tsx'
 import { AutoStart, Telegram } from './Notices.tsx'
 import { Pick, useObsChoices, useUnsaved } from './parts.tsx'
 import { Services } from './Services.tsx'
@@ -15,6 +16,8 @@ import { Youtube } from './Youtube.tsx'
 /** again: 「오늘 방송」의 [다시 준비]로 데려간다 */
 export function Settings({ again }: { again: () => void }) {
   const admin = useStore((s) => s.me?.role === 'admin')
+  /** 백업에서 되돌린 횟수. 바뀌면 칸들이 새 설정을 다시 읽는다 */
+  const [restored, setRestored] = useState(0)
   // 방송실 PC 의 설정을 잠가 둠. 도움을 청하고 연습하는 것은 누구나 한다
   if (!admin)
     return (
@@ -27,14 +30,17 @@ export function Settings({ again }: { again: () => void }) {
     )
   return (
     <>
-      <Obs />
-      <Youtube />
-      <Services again={again} />
-      <Subtitle />
-      <Telegram />
+      <Fragment key={restored}>
+        <Obs />
+        <Youtube />
+        <Services again={again} />
+        <Subtitle />
+        <Telegram />
+      </Fragment>
       <AutoStart />
       <Phones />
       <Lock />
+      <Backup done={() => setRestored((n) => n + 1)} />
       <Support />
       <Demo />
       <Update />

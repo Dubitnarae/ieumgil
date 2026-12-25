@@ -36,6 +36,7 @@ import {
   runDay,
   timeOf,
   type Attempt,
+  type Kept,
   type Run,
 } from './runs.ts'
 import { YoutubeError, type Broadcast, type YoutubeApi } from './youtube-api.ts'
@@ -826,6 +827,22 @@ export function createPrepare(o: Options) {
     if (run.state === 'planned') return run.pressedAt ? 'stopped' : 'planned'
     return unbound(run) ? 'stopped' : run.state
   }
+  /** 준비했거나 나가고 있는 방송이 있는 예배는 지우지 못한다 */
+  function mayRemove(id: string, name: string) {
+    const day = dayOf(youtube.clock())
+    const left = runs
+      .all()
+      .find(
+        (r) =>
+          r.service === id &&
+          !foreign(r) &&
+          (r.state === 'live' || (!!r.broadcastId && r.state !== 'done' && r.day >= day)),
+      )
+    if (left)
+      throw new Error(
+        `「${name}」에는 준비한 방송(${short(left.day)})이 있어 지울 수 없습니다. 그 방송이 끝나거나 날짜가 지난 뒤에 지워 주세요.`,
+      )
+  }
   function stepsOf(run: Run): RunView['steps'] {
     return ORDER.map((id) => {
       if (doing?.run === run.key && doing.step === id) return { id, state: 'doing', text: '' }
@@ -998,22 +1015,22 @@ export function createPrepare(o: Options) {
     /** 지우고 그 이름을 돌려준다 */
     removeService(raw: unknown) {
       const { id, name } = runs.of(String(raw))
-      const day = dayOf(youtube.clock())
-      const left = runs
-        .all()
-        .find(
-          (r) =>
-            r.service === id &&
-            !foreign(r) &&
-            (r.state === 'live' || (!!r.broadcastId && r.state !== 'done' && r.day >= day)),
-        )
-      if (left)
-        throw new Error(
-          `「${name}」에는 준비한 방송(${short(left.day)})이 있어 지울 수 없습니다. 그 방송이 끝나거나 날짜가 지난 뒤에 지워 주세요.`,
-        )
+      mayRemove(id, name)
       runs.removeService(id)
       change()
       return name
+    },
+    /** 백업 파일의 예배 종류를 검사하고, 지금과 무엇이 달라지는지 알려 준다. 저장은 하지 않는다 */
+    checkServices(raw: unknown) {
+      const next = runs.checkAll(raw)
+      const now = runs.list()
+      const gone = now.filter((s) => next.every((n) => n.id !== s.id))
+      for (const { id, name } of gone) mayRemove(id, name)
+      return { next, gone, now }
+    },
+    replaceServices(next: Kept[]) {
+      runs.replaceAll(next)
+      change()
     },
     /** 다룰 예배를 사람이 고른다. 때에 맞는 예배를 고르면 다시 저절로 넘어간다 */
     pick(id: unknown) {

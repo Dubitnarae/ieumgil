@@ -90,6 +90,23 @@ function password(raw: unknown) {
   return raw
 }
 
+const rec = (raw: unknown) => (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+/** 검사한 OBS 설정. 하나라도 틀리면 던진다 */
+export function checkObs(raw: unknown): ObsSettings {
+  const input = rec(raw)
+  return {
+    url: url(input.url),
+    exe: exe(input.exe),
+    waitingScene: ref(input.waitingScene),
+    mainScene: ref(input.mainScene),
+    audioInput: ref(input.audioInput),
+  }
+}
+export function checkSubtitle(raw: unknown): SubtitleSettings {
+  const input = rec(raw)
+  return { host: host(input.host), port: port(input.port) }
+}
+
 export type Settings = ReturnType<typeof openSettings>
 
 export function openSettings(db: Db, secret: Secret) {
@@ -139,8 +156,7 @@ export function openSettings(db: Db, secret: Secret) {
     subtitle,
     /** 검사한 뒤에 저장하고, 바뀐 것의 이름을 돌려준다 */
     saveSubtitle(raw: unknown): string[] {
-      const input = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
-      const next: SubtitleSettings = { host: host(input.host), port: port(input.port) }
+      const next = checkSubtitle(raw)
       const was = subtitle()
       const changed = [
         ...(next.host === was.host ? [] : ['주소']),
@@ -155,15 +171,9 @@ export function openSettings(db: Db, secret: Secret) {
     onSubtitle: (tell: () => void) => void subtitleListeners.add(tell),
     /** 검사한 뒤에 저장하고, 바뀐 것의 이름을 돌려준다. 하나라도 틀리면 아무것도 저장하지 않는다 */
     saveObs(raw: unknown): string[] {
-      const input = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
-      const next: ObsSettings = {
-        url: url(input.url),
-        exe: exe(input.exe),
-        waitingScene: ref(input.waitingScene),
-        mainScene: ref(input.mainScene),
-        audioInput: ref(input.audioInput),
-      }
-      const secretNext = input.password === undefined ? undefined : password(input.password)
+      const next = checkObs(raw)
+      const given = rec(raw).password
+      const secretNext = given === undefined ? undefined : password(given)
       const before = obs()
       const changed: (keyof ObsInput)[] = (Object.keys(next) as (keyof ObsSettings)[]).filter(
         (k) => JSON.stringify(next[k]) !== JSON.stringify(before[k]),

@@ -159,6 +159,7 @@ export const newRun = (service: string, day: string): Run => ({
   at: 0,
 })
 
+const BAD_ID = '백업 파일의 예배 번호가 맞지 않습니다. 다른 백업 파일로 해 주세요.'
 const ONE_WEEKLY = '매주 하는 예배가 하나는 있어야 합니다.'
 const NAMES: Record<Exclude<keyof ServiceSettings, 'id'>, string> = {
   name: '이름',
@@ -235,7 +236,7 @@ export type Runs = ReturnType<typeof openRuns>
 
 /** automation: 이 예배의 시간표와 버튼 묶음. automation.ts 가 검사하고 쓴다.
  *  gone: 지운 것. 지난 회차에 예배 이름이 보이고 id 를 다시 쓰지 않게 남겨 둔다 */
-type Kept = { settings: ServiceSettings; automation?: unknown; gone?: boolean }
+export type Kept = { settings: ServiceSettings; automation?: unknown; gone?: boolean }
 /** 사람이 고른 회차 */
 export type Picked = { service: string; day: string }
 const PICK = 'broadcast.pick'
@@ -271,8 +272,8 @@ export function openRuns(db: Db, now: () => number) {
       .toSorted((a, b) => order(a).localeCompare(order(b)))
   }
   /** 혼자서는 맞아도 다른 예배와 함께 두면 틀리는 것 */
-  function checkWith(next: ServiceSettings, was?: ServiceSettings) {
-    const others = list().filter((s) => s.id !== next.id)
+  function checkWith(next: ServiceSettings, was?: ServiceSettings, all = list()) {
+    const others = all.filter((s) => s.id !== next.id)
     if (others.some((s) => s.name === next.name))
       throw new Error('같은 이름의 예배가 이미 있습니다. 이름을 다르게 적어 주세요.')
     if (next.date && next.date !== was?.date && next.date < dayOf(now()))
@@ -342,6 +343,28 @@ export function openRuns(db: Db, now: () => number) {
       open(id)
       if (list().every((s) => s.id === id || s.date)) throw new Error(ONE_WEEKLY)
       keep(id, { gone: true })
+    },
+
+    /** 백업 파일의 예배 종류를 검사한다. 저장은 하지 않는다 */
+    checkAll(raw: unknown): ServiceSettings[] {
+      const next = (Array.isArray(raw) ? raw : []).map((s) => {
+        const id = String(rec(s).id)
+        if (!/^(sunday2|s[0-9a-z]{1,12})$/.test(id)) throw new Error(BAD_ID)
+        return check(s, id)
+      })
+      if (!next.length) throw new Error(ONE_WEEKLY)
+      if (new Set(next.map((s) => s.id)).size < next.length) throw new Error(BAD_ID)
+      // 날짜가 지난 하루짜리 예배는 저장할 때부터 있던 것이라 받는다
+      for (const s of next) checkWith(s, s, next)
+      return next
+    },
+    /** 예배 종류를 통째로 바꾼다. 없는 것은 지운 것으로 두고, 전에 지운 것은 되살린다 */
+    replaceAll(next: Kept[]) {
+      const ids = new Set(next.map((k) => k.settings.id))
+      const left = [...kept.values()].filter((k) => !k.gone && !ids.has(k.settings.id))
+      const all = [...next, ...left.map((k) => ({ ...k, gone: true }))]
+      db.putServices(all.map((k) => ({ id: k.settings.id, data: JSON.stringify(k) })))
+      for (const k of all) kept.set(k.settings.id, k)
     },
 
     automation: (id: string) => known(id).automation,

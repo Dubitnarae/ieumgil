@@ -21,6 +21,7 @@ import {
 import { ROLES, type Module } from '../../../../packages/shared/module.ts'
 import { createAutomation } from '../automation/automation.ts'
 import { isButton } from '../automation/buttons.ts'
+import { createBackup } from '../backup.ts'
 import type { Db } from '../db/db.ts'
 import { Hub } from '../hub/hub.ts'
 import { overall } from '../hub/overall.ts'
@@ -346,6 +347,18 @@ export async function startServer(o: Options) {
     if (!report) throw new Error('방송 모듈이 없습니다.')
     return report
   }
+  const backups =
+    o.broadcast &&
+    automation &&
+    report &&
+    createBackup({ settings, broadcast: o.broadcast, automation, report })
+  /** 파일에는 OBS 주소와 실행할 파일이 들어 있어 방송실 PC 에서만 */
+  function backup(me: Me) {
+    pcAdmin(me, '설정 백업은')
+    if (demo) throw new Error('연습 모드를 끝낸 뒤에 해 주세요.')
+    if (!backups) throw new Error('방송 모듈이 없습니다.')
+    return backups
+  }
   const telegramView = () => ({ ...telegram.view(), summary: report?.sends() ?? false })
   /** 하나가 잘못돼도 다른 것은 계속 돈다 */
   function tick() {
@@ -543,6 +556,12 @@ export async function startServer(o: Options) {
         throw new Error('방송이 끝난 뒤에 내보내 주세요. 방송 중에는 원격 지원을 써 주세요.')
       const all = { app: 'ieumgil-export', ...facts(EXPORT_LINES, EXPORT_LINES) }
       return JSON.stringify(mask(all, names()), null, 1)
+    },
+    backup: (me) => backup(me).make(),
+    restoreBackup(me, file, confirmed) {
+      const done = backup(me).restore(file, seenText(confirmed))
+      if (done.ok && !done.already) noteSetting(me, '백업 파일대로 되돌렸습니다')
+      return done
     },
     logError: (me, text) => log.add('ui-error', { who: me.name, error: scrub(text) }),
     settings: () => settings.view(),

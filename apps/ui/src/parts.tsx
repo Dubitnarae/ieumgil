@@ -59,6 +59,17 @@ export async function copy(field: HTMLInputElement | HTMLTextAreaElement | null,
   }
 }
 
+/** 글을 파일로 내려받는다. 파일 이름 뒤에 오늘 날짜가 붙는다 */
+export function saveFile(name: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text]))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `${name}_${new Date().toLocaleDateString('sv')}.json`
+  link.click()
+  // 바로 지우면 저장이 시작되지 않을 수 있다
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
+}
+
 /** 이 화면이 보이는 동안만 ms 마다 부른다. 다른 창에 가렸다가 돌아오면 다음 차례를 기다리지 않고 바로 부른다 */
 export function usePoll(load: () => void, ms: number) {
   const latest = useEffectEvent(load)

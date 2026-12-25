@@ -8,7 +8,7 @@ import {
   type TodoId,
 } from '../../../packages/shared/api.ts'
 import { HOWS } from '../../../packages/shared/module.ts'
-import { copy, usePoll, when } from './parts.tsx'
+import { copy, saveFile, usePoll, when } from './parts.tsx'
 import { api, toast, useCan, useStore } from './store.ts'
 
 const LOAD_MS = 5000
@@ -58,19 +58,7 @@ export function Report({ run }: { run: string }) {
 }
 
 /** 개발자에게 줄 파일로 저장한다 */
-async function save() {
-  try {
-    const url = URL.createObjectURL(new Blob([await api.exportJournal()]))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `이음길_기록_${new Date().toLocaleDateString('sv')}.json`
-    link.click()
-    // 바로 지우면 저장이 시작되지 않을 수 있다
-    setTimeout(() => URL.revokeObjectURL(url), 60_000)
-  } catch (e) {
-    fail(e as Error)
-  }
-}
+const save = () => api.exportJournal().then((text) => saveFile('이음길_기록', text), fail)
 
 export function Journal({ recent, names }: { recent: JournalItem[]; names: Map<string, string> }) {
   const me = useStore((s) => s.me)

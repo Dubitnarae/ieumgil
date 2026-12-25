@@ -449,6 +449,10 @@ export type Api = {
   setTodo: (run: string, id: TodoId, on: boolean) => ReportView
   /** 개발자에게 줄 기록(JSON). 사람·교회·채널 이름과 제목은 가린다. 관리자만 */
   exportJournal: () => string
+  /** 설정 백업 파일(JSON). 비밀값과 PIN 은 없다. 아래 것과 함께 방송실 PC 의 관리자만 */
+  backup: () => string
+  /** 백업 파일대로 바꾼다. 무엇이 달라지는지 먼저 묻는다 */
+  restoreBackup: (file: string, confirmed: Confirmed) => ActionResult
   /** 화면에서 난 오류를 기록에 남긴다 */
   logError: (text: string) => void
   settings: () => SettingsView

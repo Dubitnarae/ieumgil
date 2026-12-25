@@ -123,6 +123,17 @@ export function openDb(path: string) {
     /** 예배 종류마다 JSON 하나 */
     services: () => services.all() as unknown as { id: string; data: string }[],
     putService: (id: string, data: string) => void putService.run(id, data),
+    /** 모두 적거나 하나도 적지 않는다 */
+    putServices(list: { id: string; data: string }[]) {
+      sql.exec('BEGIN')
+      try {
+        for (const { id, data } of list) putService.run(id, data)
+        sql.exec('COMMIT')
+      } catch (e) {
+        sql.exec('ROLLBACK')
+        throw e
+      }
+    },
     runs: () => runs.all() as unknown as RunRow[],
     putRun: (r: RunRow) =>
       void putRun.run(r.key, r.service, r.day, r.state, r.broadcast_id, r.data, r.at),
