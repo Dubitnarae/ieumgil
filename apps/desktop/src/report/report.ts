@@ -27,8 +27,8 @@ const SEND_MS = 15_000
 const AGAIN_MS = 60_000
 const AGAIN_FOR_MS = 2 * 60 * 60_000
 const TELEGRAM = 'report.telegram'
-/** 다른 프로그램에서 받은 기록이라는 표시. 뒤에 /와 이름이 붙은 것은 이름마다 하나씩 요약에 넣는다 */
-export const FROM_PROGRAM = 'program'
+/** 다른 프로그램에서 받은 기록이라는 표시. v0.10.0까지의 소리길 기록은 뒤에 /와 이름이 붙어 있고, 이름마다 하나씩 요약에 넣는다 */
+const FROM_PROGRAM = 'program'
 
 const hm = (t: number) => kst(t).slice(11, 16)
 const secret = (run: Run) => run.seen?.privacy === 'private'

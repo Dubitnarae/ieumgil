@@ -327,6 +327,8 @@ export function App() {
                     new Map([
                       ['support', SUPPORT_NAME],
                       ['access', '접속'],
+                      // v0.10.0까지 남긴 기록
+                      ['sorigil', '점검 · 소리길'],
                       ...modules.map(({ info }) => [info.id, info.name] as const),
                     ])
                   }

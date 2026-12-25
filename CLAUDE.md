@@ -4,7 +4,7 @@
 
 - 화면 이름: 이음길 / 저장소: Dubitnarae/ieumgil / 앱 ID: com.dubitnarae.ieumgil / 포트: 8940(이 PC), 8941(휴대폰)
 - 계획과 완료 기준: docs/PLAN.md · 이음 규격: docs/MODULES.md · 사람이 할 설정: docs/SETUP.md
-- 함께 쓰는 프로그램: 소리지기(sorijigi), 빛길(bitgil), 소리길(sorigil). 코드 관례는 소리지기를 따른다.
+- 함께 쓰는 프로그램: 소리지기(sorijigi), 빛길(bitgil). 코드 관례는 소리지기를 따른다.
 
 ## 절대 규칙
 

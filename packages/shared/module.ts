@@ -105,9 +105,6 @@ export type Module = {
   preview?: () => string | undefined
   /** 바깥 프로그램만: 그동안 그 프로그램에서 바꾼 것. 예배 요약에 넣는다 */
   journal?: (from: number, to: number) => Promise<{ at: number; text: string; ok: boolean }[]>
-  /** 안에 든 모듈만: 이음길 창에 연 그 모듈의 화면이 알려 온 기록을 읽는다. 모양이 어긋나면 던진다.
-   *  sum 이 있으면 예배 요약에 넣는다. 같은 sum 은 마지막 것만 */
-  report?: (raw: unknown) => { who: string; text: string; sum?: string }
   /** 휴대폰에서 새 탭으로 열 화면 */
   phone?: () => Promise<PhoneScreen>
 }

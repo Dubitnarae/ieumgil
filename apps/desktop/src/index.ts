@@ -123,12 +123,8 @@ function popupWindow(main: BrowserWindow, home: string, count: () => number) {
   })
 }
 
-/** 이어진 프로그램의 화면을 이음길 창 안에 얹는다. 닫으면 화면을 없애 뒤에서 그려지지 않게 한다.
- *  report: 소리길 화면이 기록을 남겼다 */
-function programView(
-  main: () => BrowserWindow | undefined,
-  report: (id: string, raw: unknown) => void,
-) {
+/** 이어진 프로그램의 화면을 이음길 창 안에 얹는다. 닫으면 화면을 없애 뒤에서 그려지지 않게 한다 */
+function programView(main: () => BrowserWindow | undefined) {
   let now: { id: string; ui: string; view: WebContentsView } | undefined
   function close() {
     const old = now
@@ -144,18 +140,14 @@ function programView(
         ...{ sandbox: true, spellcheck: false },
         // 프로그램마다 저장하는 곳을 나눠 서로의 것을 읽지 못하게 한다. 연습에서 남긴 것은 이음길을 끄면 사라진다
         partition: demo ? `demo-program-${id}` : `persist:program-${id}`,
-        ...(id === 'sorigil' && { preload: join(import.meta.dirname, '../preload/preload.cjs') }),
       },
     })
     const { webContents: page } = view
     const { origin } = new URL(ui)
-    // 소리길의 [카톡으로 보고하기]가 글을 복사한다
+    // 소리지기와 빛길의 원격 지원 칸이 링크를 복사한다
     page.session.setPermissionRequestHandler((_w, what, answer) =>
       answer(what === 'clipboard-sanitized-write'),
     )
-    page.ipc.on('report', (e, raw) => {
-      if (e.senderFrame?.origin === origin) report(id, raw)
-    })
     page.on('will-navigate', (e) => {
       if (URL.parse(e.url)?.origin !== origin) e.preventDefault()
     })
@@ -168,7 +160,7 @@ function programView(
       if (now?.view === view) close()
     }
     page.on('render-process-gone', gone)
-    // 처음 여는데 인터넷이 없으면 흰 화면이 남는다. 치워서 뒤의 안내가 보이게 한다
+    // 여는 사이에 그 프로그램이 꺼지면 흰 화면이 남는다. 치워서 뒤의 안내가 보이게 한다
     page.on('did-fail-load', (_e, code, _d, _u, main) => {
       if (main && code !== ABORTED) setImmediate(gone)
     })
@@ -198,9 +190,6 @@ function programView(
 }
 
 app.setAppUserModelId('com.dubitnarae.ieumgil')
-// 앱 이름이 한글이라 브라우저 이름표(User-Agent)에도 한글이 든다. 그러면 한 번 연 소리길을 다시 열 때
-// 서비스 워커가 답하지 못해 화면이 뜨지 않는다(ERR_FAILED). 한글이 든 토막을 뺀다
-app.userAgentFallback = app.userAgentFallback.replace(/ \S*[^ -~]\S*/g, '')
 // 가상 유튜브(npm run fake-youtube)의 주소. 개발 모드에서만 보고, 설치한 앱에서는 무시한다
 const fake = app.isPackaged ? undefined : process.env.IEUMGIL_FAKE_YOUTUBE
 // 가상으로 시험한 열쇠·채널·기록이 진짜 자료에 섞이지 않게 저장하는 곳을 나눈다
@@ -213,10 +202,7 @@ if (!app.requestSingleInstanceLock()) app.quit()
 else {
   let win: BrowserWindow | undefined
   let ieumgil: Awaited<ReturnType<typeof startApp>> | undefined
-  const program = programView(
-    () => win,
-    (id, raw) => ieumgil?.report(id, raw),
-  )
+  const program = programView(() => win)
   app.on('second-instance', () => {
     if (win?.isMinimized()) win.restore()
     win?.focus()

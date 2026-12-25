@@ -9,15 +9,6 @@ export default defineConfig({
       },
     },
   },
-  preload: {
-    build: {
-      rollupOptions: {
-        input: 'apps/desktop/src/preload.ts',
-        // sandbox 안의 preload 는 CommonJS 만 읽는다
-        output: { format: 'cjs', entryFileNames: '[name].cjs' },
-      },
-    },
-  },
   renderer: {
     root: 'apps/ui',
     build: { rollupOptions: { input: 'apps/ui/index.html' } },

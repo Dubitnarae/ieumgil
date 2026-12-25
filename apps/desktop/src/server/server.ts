@@ -33,7 +33,7 @@ import type { BroadcastModule } from '../modules/broadcast/broadcast.ts'
 import type { Done } from '../modules/broadcast/youtube.ts'
 import { createNotify } from '../notify/notify.ts'
 import { createTelegram } from '../notify/telegram.ts'
-import { createReport, FROM_PROGRAM } from '../report/report.ts'
+import { createReport } from '../report/report.ts'
 import type { Settings } from '../settings.ts'
 import type { Updater } from '../updater.ts'
 import { createAccess, OUTSIDE, type Access, type Session } from './access.ts'
@@ -1028,20 +1028,6 @@ export async function startServer(o: Options) {
     tick,
     /** 곧 시간표가 할 일이 있어 PC 가 잠들면 안 되는지 */
     waiting: () => automation?.waiting() ?? false,
-    /** 이음길 창에 연 모듈의 화면이 기록을 남겼다 */
-    report(id: string, raw: unknown) {
-      try {
-        const got = o.modules.find((m) => m.info.id === id)?.report?.(raw)
-        if (!got) return
-        const about = got.sum === undefined ? '' : `${FROM_PROGRAM}/${got.sum}`
-        const { who, text } = got
-        journal({
-          ...{ service: service(), kind: 'note', module: id, who, how: '', text, ok: true, about },
-        })
-      } catch (e) {
-        log.add('report-odd', { module: id, error: scrub((e as Error).message) })
-      }
-    },
     /** 사람이 봐야 할 물음(하는 중인 것까지)과 위험의 수. 이음길 창이 가려져 있으면 작은 창을 띄운다 */
     popups: () =>
       (automation?.prompts().length ?? 0) + notify.alerts().filter((a) => a.level === 'bad').length,

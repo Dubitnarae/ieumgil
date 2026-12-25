@@ -66,7 +66,7 @@ test('다른 프로그램에서 받은 기록은 프로그램마다 마지막 �
   ])
 })
 
-test('소리길의 체크는 이름마다 마지막 것, 메모는 모두 요약에 넣는다', () => {
+test('v0.10.0까지 소리길에서 받아 둔 기록도 지난 예배의 요약에 그대로 나온다: 체크는 이름마다 마지막 것, 메모는 모두', () => {
   const from = (id: string) =>
     ({ kind: 'note', module: 'sorigil', ok: true, about: `program/${id}` }) as const
   const items = [
