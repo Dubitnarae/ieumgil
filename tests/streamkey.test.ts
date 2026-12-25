@@ -334,6 +334,9 @@ test('전용 키를 다루는 동안 OBS 에 쓰는 요청은 SetStreamServiceSe
   await streamKey.restore()
   const asked = new Set(obs.requests)
   for (const r of READS) asked.delete(r)
+  // 음량 플러그인을 찾아보는 것은 아무것도 바꾸지 않는다
+  asked.delete('CallVendorRequest')
+  expect(obs.dock.asked.filter((r) => r !== 'get_loudness')).toEqual([])
   expect([...asked]).toEqual(['SetStreamServiceSettings'])
   expect([...WRITES]).toEqual([
     'SetStreamServiceSettings',
@@ -344,13 +347,16 @@ test('전용 키를 다루는 동안 OBS 에 쓰는 요청은 SetStreamServiceSe
   const none = () => {}
   const link = linkObs(
     { url: obs.url, password: PW },
-    { change: none, meters: none, frames: none, shot: none },
+    { change: none, meters: none, loudness: none, frames: none, shot: none },
   )
   try {
     await vi.waitFor(() => expect(link.seen.link).toBe('on'), { timeout: 2000 })
     await expect(link.ask('RemoveScene', { sceneName: '본 화면' })).rejects.toThrow(
       '보내지 않는 요청',
     )
+    // 다른 플러그인에도 무엇이든 시킬 수 있는 요청이라 이 길로는 보내지 않는다
+    const vendor = { vendorName: '다른 플러그인', requestType: '아무것' }
+    await expect(link.ask('CallVendorRequest', vendor)).rejects.toThrow('보내지 않는 요청')
   } finally {
     link.close()
   }

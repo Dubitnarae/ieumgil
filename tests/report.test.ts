@@ -7,7 +7,7 @@ import { expect, test } from 'vitest'
 import { openDb } from '../apps/desktop/src/db/db.ts'
 import { ON_AIR, PRIVATE } from '../apps/desktop/src/modules/broadcast/onair.ts'
 import { newRun, type Run } from '../apps/desktop/src/modules/broadcast/runs.ts'
-import { summarize } from '../apps/desktop/src/report/report.ts'
+import { createReport, summarize } from '../apps/desktop/src/report/report.ts'
 import type { JournalItem } from '../packages/shared/api.ts'
 
 const at = (hm: string) => Date.parse(`2026-12-27T${hm.length > 5 ? hm : `${hm}:00`}+09:00`)
@@ -178,5 +178,56 @@ test('앞 버전에서 만든 DB 도 열어, 경고가 무엇인지까지 적는
     ['새것', 'disk'],
     ['옛것', ''],
   ])
+  db.close()
+})
+
+test('방송 평균 음량은 잰 시간과 지난번 것을 함께 적고, 재지 않았으면 적지 않는다', () => {
+  const before = run({ day: '2026-12-20', loud: { average: -18.25, ms: 0 } })
+  const line = (r: Run, last?: Run) =>
+    summarize(r, '주일2부예배', [], last)
+      .split('\n')
+      .filter((l) => l.startsWith('소리'))
+  const loud = { average: -16.44, ms: 75 * 60_000 }
+  expect(line(run({ loud }), before)).toEqual([
+    '소리 평균: -16.4 LUFS (1시간 15분 잼) · 지난번(12/20) -18.3 LUFS',
+  ])
+  expect(line(run({ loud }))).toEqual(['소리 평균: -16.4 LUFS (1시간 15분 잼)'])
+  expect(line(run(), before)).toEqual([])
+})
+
+test('음량은 같은 예배의 바로 앞 회차와 견주고, 비공개 시험과 재지 않은 회차는 건너뛴다', () => {
+  const on = (day: string, average?: number, more: Partial<Run> = {}): Run => ({
+    ...newRun('sunday2', day),
+    ...{ state: 'done', startedAt: Date.parse(`${day}T11:20+09:00`) },
+    ...(average && { loud: { average, ms: 0 } }),
+    ...more,
+  })
+  const runs = [
+    on('2026-12-06', -19),
+    on('2026-12-13', -18),
+    on('2026-12-20', -10, { seen: { privacy: 'private', at: 0 } }),
+    on('2026-12-23', -11, { key: '2026-12-23 wed', service: 'wed' }),
+    on('2026-12-26'),
+    on('2026-12-27', -16),
+  ]
+  const db = openDb(':memory:')
+  const report = createReport({
+    db,
+    broadcast: {
+      prepare: { all: () => runs, serviceOf: () => ({ name: '예배' }) },
+      youtube: { clock: () => at('13:00') },
+    } as unknown as Parameters<typeof createReport>[0]['broadcast'],
+    steady: () => 0,
+    send: () => {},
+    gather: async () => [],
+    journal: () => {},
+  })
+  const line = (key: string) =>
+    report
+      .view(key)
+      ?.text.split('\n')
+      .find((l) => l.startsWith('소리'))
+  expect(line('2026-12-27 sunday2')).toBe('소리 평균: -16.0 LUFS · 지난번(12/13) -18.0 LUFS')
+  expect(line('2026-12-06 sunday2')).toBe('소리 평균: -19.0 LUFS')
   db.close()
 })

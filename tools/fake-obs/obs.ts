@@ -36,6 +36,16 @@ export const SCENARIOS: Scenario[] = [
 
 export type Service = { type: string; settings: Record<string, unknown> }
 
+export type FakeDock = {
+  /** 'loudness-dock' 또는 옛 버전의 'obs-loudness-dock'. 빈 글이면 깔지 않은 것 */
+  name: string
+  /** 받은 요청 */
+  asked: string[]
+  /** 새로 시작한 때와 그때부터의 평균(LUFS). 아직 못 쟀으면 null */
+  since: number
+  average: number | null
+  paused: boolean
+}
 export type FakeObs = {
   port: number
   url: string
@@ -53,6 +63,8 @@ export type FakeObs = {
   doubleStarts: number
   /** 유튜브로 영상이 나가기 시작하거나 그칠 때. 가상 유튜브와 이을 때 쓴다(tools/fake-join.ts) */
   onSend: (key: string, on: boolean) => void
+  /** 음량 플러그인(Loudness Dock) */
+  dock: FakeDock
   readonly streaming: boolean
   readonly scene: string
   /** 설정 → 방송에 들어 있는 것. 스트림 키는 settings.key */
@@ -330,6 +342,27 @@ export async function startFakeObs({ port = 0, password = '' } = {}): Promise<Fa
         return ok({
           imageData: `data:image/${d.imageFormat};base64,${picture(source.name, shots)}`,
         })
+      case 'CallVendorRequest': {
+        const { dock } = fake
+        if (!dock.name || d.vendorName !== dock.name)
+          return no(600, 'No vendor was found by that name.')
+        dock.asked.push(String(d.requestType))
+        const { vendorName, requestType } = d
+        const reply = (responseData: object) => ok({ vendorName, requestType, responseData })
+        if (requestType === 'reset') {
+          Object.assign(dock, { since: Date.now(), average: null })
+          return reply({})
+        }
+        if (requestType !== 'get_loudness') return no(600, 'No request was found by that name.')
+        const seconds = (Date.now() - dock.since) / 1000
+        if (seconds > 1) dock.average ??= -17.4
+        const short = scenario === 'silent' ? null : -17 + (Math.random() - 0.5) * 3
+        return reply({
+          ...{ momentary: short, short, integrated: dock.average, range: 5, peak: -3 },
+          // 옛 버전은 아래 둘을 주지 않는다
+          ...(dock.name === 'loudness-dock' && { paused: dock.paused, duration: seconds }),
+        })
+      }
       case 'GetStreamServiceSettings':
         return ok({ streamServiceType: service.type, streamServiceSettings: service.settings })
       // 아래는 쓰기. 이음길은 obs.ts 의 WRITES 에 적은 것만 보내야 한다(requests 로 확인)
@@ -453,6 +486,7 @@ export async function startFakeObs({ port = 0, password = '' } = {}): Promise<Fa
     stopMs: 800,
     doubleStarts: 0,
     onSend: () => {},
+    dock: { name: 'loudness-dock', asked: [], since: Date.now(), average: null, paused: false },
     get scenario() {
       return scenario
     },

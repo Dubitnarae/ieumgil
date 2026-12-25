@@ -222,7 +222,10 @@ test('연결·읽기·장면 바꾸기·꺼졌다 켜기를 다 거쳐도 OBS에
   await fake.restart()
   await up()
   // 스트림 키가 든 설정은 전용 키를 다룰 때만 읽는다(tests/streamkey.test.ts)
-  expect(new Set([...fake.requests, 'GetStreamServiceSettings'])).toEqual(READS)
+  const asked = fake.requests.filter((r) => r !== 'CallVendorRequest')
+  expect(new Set([...asked, 'GetStreamServiceSettings'])).toEqual(READS)
+  // 이음길의 방송이 아니면 음량 플러그인도 읽기만 한다
+  expect(new Set(fake.dock.asked)).toEqual(new Set(['get_loudness']))
   expect(fake.requests).not.toContain('GetStreamServiceSettings')
   expect([...READS].every((r) => r.startsWith('Get'))).toBe(true)
 })
@@ -350,4 +353,43 @@ test('[OBS 켜기]: 이미 붙었으면 이미 됨, 못 켜면 이유를 알리�
     ['방송실 PC', false],
   ])
   expect(journal[0].text).toBe('OBS 켜기: OBS가 이미 켜져 있습니다.')
+})
+
+test('음량 플러그인: 송출 중에만 최근 3초를 보이고, 옛 이름으로도 찾는다', async () => {
+  fake.dock.name = 'obs-loudness-dock'
+  make()
+  await up()
+  await vi.waitFor(() => expect(broadcast.choices()).toMatchObject({ loudness: true }))
+  expect(metric('lufs-short')).toBeUndefined()
+  // OBS 를 끄는 때와 겹치지 않게, 찾은 뒤에는 송출 중에만 묻는다
+  await new Promise((r) => setTimeout(r, 1200))
+  expect(fake.dock.asked).toEqual(['get_loudness'])
+  fake.startStream()
+  await up('송출 중')
+  await vi.waitFor(() => expect(metric('lufs-short')?.value).toMatch(/^-1[5-9]\.\d LUFS$/), {
+    timeout: 3000,
+  })
+  expect(metric('lufs')).toMatchObject({ value: '–' })
+  // 값이 오지 않으면 옛 값을 두지 않는다
+  fake.scenario = 'silent'
+  await vi.waitFor(() => expect(metric('lufs-short')?.value).toBe('–'), { timeout: 3000 })
+})
+
+test('음량 플러그인이 없으면 한 번만 찾아보고, 음량 칸 없이 그대로 돈다', async () => {
+  fake.dock.name = ''
+  make()
+  await up()
+  fake.startStream()
+  await up('송출 중')
+  await new Promise((r) => setTimeout(r, 1200))
+  expect(broadcast.choices()).toMatchObject({ loudness: false })
+  expect(fake.requests.filter((r) => r === 'CallVendorRequest')).toHaveLength(2)
+  expect(status().metrics.filter((m) => m.id.startsWith('lufs'))).toEqual([])
+  expect(status()).toMatchObject({ level: 'ok', alerts: [] })
+  // 플러그인을 깔고 OBS 를 다시 켜면 찾는다
+  await fake.kill()
+  fake.dock.name = 'loudness-dock'
+  await fake.restart()
+  await up()
+  await vi.waitFor(() => expect(broadcast.choices()).toMatchObject({ loudness: true }))
 })

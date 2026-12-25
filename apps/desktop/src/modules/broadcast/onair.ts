@@ -20,7 +20,7 @@ import type {
 } from '../../../../../packages/shared/module.ts'
 import { scrub, type Log } from '../../log.ts'
 import { holder } from './alerts.ts'
-import { showing, type linkObs, type ObsState } from './obs.ts'
+import { showing, type linkObs, type Loudness, type ObsState } from './obs.ts'
 import { early, find, LEFT, short, stateAt, type Prepare } from './prepare.ts'
 import { dayOf, timeOf, type Run } from './runs.ts'
 import type { StreamKey } from './streamkey.ts'
@@ -102,6 +102,8 @@ type Options = {
   /** OBS 설정을 바꾸면 연결이 새것이 되므로 부를 때마다 지금 것을 준다 */
   obs: () => ObsState
   ask: ReturnType<typeof linkObs>['ask']
+  /** 음량 플러그인의 방송 평균을 새로 시작시킨다 */
+  resetLoudness: () => Promise<void>
   youtube: Youtube
   streamKey: StreamKey
   prepare: Prepare
@@ -227,7 +229,7 @@ export function createOnAir(o: Options) {
     if (ours) failed = undefined
     if (ours && startable(run)) {
       Object.assign(run, { state: 'live', endedAt: 0, peak: 0, mainAt: 0, onMain: false })
-      Object.assign(run, { sermonAt: 0, sermonEnd: 0 })
+      Object.assign(run, { sermonAt: 0, sermonEnd: 0, loud: undefined, loudFrom: 0 })
       run.startedAt = youtube.clock() - (now() - sentAt)
       lookedAt = -Infinity
       log.add('on-air', { run: run.key })
@@ -261,6 +263,32 @@ export function createOnAir(o: Options) {
     run.onMain = main
     if (main && run.mainAt < around(run)) run.mainAt = youtube.clock()
     save(run)
+  }
+  let resetting = false
+  /** 음량 플러그인에서 읽을 때마다. 대기 화면의 음악이 섞이지 않게, 본 화면이 처음 나갈 때 평균을
+   *  새로 시작시키고 본 화면이 나가는 동안의 것만 회차에 적는다 */
+  async function hear({ average, ms }: Loudness) {
+    const run = current()
+    const { mainAt } = run
+    if (run.state !== 'live' || run.endedAt || ending || !ours || !onMain() || !mainAt) return
+    if (run.loudFrom === mainAt) {
+      if (average === undefined) return
+      run.loud = { average, ms }
+      // 1초마다 오므로 1분에 한 번만 저장한다. 이음길이 꺼져도 다시 켜면 이어서 읽는다
+      if (Math.abs(now() - run.at) >= MIN) keep(run)
+      return
+    }
+    if (resetting) return
+    resetting = true
+    try {
+      await o.resetLoudness()
+      Object.assign(run, { loudFrom: mainAt, loud: undefined })
+      keep(run)
+    } catch {
+      // 다음에 읽을 때 다시 해 본다
+    } finally {
+      resetting = false
+    }
   }
   /** 사람이 스튜디오에서 끝낸 방송이고 OBS 도 멈췄으면 마친 것으로 적는다 */
   function settle() {
@@ -1084,6 +1112,8 @@ export function createOnAir(o: Options) {
     working: () => !!starting || ending,
     /** OBS 상태가 바뀔 때 */
     match: () => void matchQuietly(),
+    /** 음량을 읽었을 때 */
+    hear: (v: Loudness) => void hear(v),
     /** 1초마다: 맞추고, 유튜브를 읽고, 점검한다. 저마다 할 때가 된 것만 한다 */
     tick: () => Promise.all([matchQuietly(), look(), precheck()]).then(() => {}),
     checks: view,

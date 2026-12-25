@@ -1332,3 +1332,40 @@ test('예배가 고른 소리 입력의 막대를 보이고, 공통 입력이 �
   shift += MIN + 1000
   await soon(() => expect(alert('silence')).toBeDefined())
 })
+
+test('방송 평균 음량: 본 화면이 나갈 때 한 번만 새로 시작하고, 본 화면의 것만 회차에 남는다', async () => {
+  const resets = () => obs.dock.asked.filter((a) => a === 'reset').length
+  const average = () => broadcast.prepare.current().loud?.average
+  // 대기 화면의 음악
+  obs.dock.average = -30
+  await live()
+  await soon(() => expect(metric('lufs-short')?.value).toContain('LUFS'))
+  expect(metric('lufs')).toMatchObject({ value: '–' })
+  expect(resets()).toBe(0)
+
+  await press('worship')
+  await soon(() => expect(resets()).toBe(1))
+  obs.dock.average = -16.44
+  await soon(() => expect(metric('lufs')).toMatchObject({ value: '-16.4 LUFS' }))
+
+  // 껐다 켜거나 끊겼다 붙어도 다시 지우지 않는다
+  restart()
+  await linked()
+  obs.dock.average = -16.8
+  await soon(() => expect(average()).toBe(-16.8))
+  expect(resets()).toBe(1)
+
+  // 마치기 전에 띄운 대기 화면의 음악은 섞이지 않는다
+  await press('waiting')
+  await soon(() => expect(metric('scene')).toMatchObject({ sub: '대기 화면' }))
+  obs.dock.average = -25
+  const asked = obs.dock.asked.length
+  await soon(() => expect(obs.dock.asked.length).toBeGreaterThan(asked + 1))
+  expect(metric('lufs')).toMatchObject({ value: '-16.8 LUFS' })
+  await goTo('2026-12-27T12:40')
+  await press('end')
+  expect(broadcast.prepare.all()[0]).toMatchObject({ state: 'done', loud: { average: -16.8 } })
+  expect(resets()).toBe(1)
+  expect(obs.dock.asked).not.toContain('pause')
+  // 음량은 실제로 1초마다 읽는다
+}, 20_000)

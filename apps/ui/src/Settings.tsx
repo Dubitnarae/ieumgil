@@ -174,6 +174,11 @@ function Obs() {
                 list={choices.inputs}
                 onChange={(r) => set({ audioInput: r })}
               />
+              <small>
+                {choices.loudness
+                  ? '음량 플러그인(Loudness Dock)을 찾았습니다. 송출 중에 방송 화면에 음량(LUFS)이 보이고, 본 화면이 처음 나갈 때 플러그인의 평균을 새로 시작합니다.'
+                  : 'OBS에 Loudness Dock 플러그인을 깔고 OBS를 다시 켜면 송출 중에 음량(LUFS)도 볼 수 있습니다. 없어도 방송에는 지장이 없습니다.'}
+              </small>
             </>
           ) : (
             <p className="empty">{why || 'OBS와 연결된 뒤에 고를 수 있습니다.'}</p>

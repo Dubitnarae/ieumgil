@@ -14,7 +14,7 @@ import type { Db } from '../db/db.ts'
 import type { BroadcastModule } from '../modules/broadcast/broadcast.ts'
 import { ON_AIR, PRIVATE } from '../modules/broadcast/onair.ts'
 import { short } from '../modules/broadcast/prepare.ts'
-import { kst, type Run } from '../modules/broadcast/runs.ts'
+import { kst, lufs, type Run } from '../modules/broadcast/runs.ts'
 import { GONE, GONE_MS } from '../notify/notify.ts'
 
 const DAYS = ['주일', '월', '화', '수', '목', '금', '토']
@@ -71,8 +71,8 @@ function problems({ startedAt, endedAt }: Run, items: JournalItem[]) {
   })
 }
 
-/** items 는 그 회차의 기록, 오래된 것부터 */
-export function summarize(run: Run, service: string, items: JournalItem[]) {
+/** items 는 그 회차의 기록, 오래된 것부터. before 는 견줄 지난번 회차 */
+export function summarize(run: Run, service: string, items: JournalItem[], before?: Run) {
   const is = (i: JournalItem, label: string) =>
     i.kind === 'action' && i.module === 'broadcast' && i.text.startsWith(`${label}:`)
   // 켜지기 전에 끝내면 같은 회차로 다시 시작한다. 그만둔 시도는 이 방송의 것이 아니다
@@ -94,10 +94,16 @@ export function summarize(run: Run, service: string, items: JournalItem[]) {
   )
   const left = TODO_IDS.filter((id) => !run.did.includes(id)).map((id) => TODOS[id])
   const day = `${short(run.day)}(${DAYS[new Date(`${run.day}T00:00Z`).getUTCDay()]})`
+  const { loud } = run
+  const sound = loud && [
+    `소리 평균: ${lufs(loud.average)}${loud.ms ? ` (${length(loud.ms)} 잼)` : ''}`,
+    ...(before?.loud ? [`지난번(${short(before.day)}) ${lufs(before.loud.average)}`] : []),
+  ]
   return [
     `[이음길] ${day} ${service}${secret(run) ? ' · 비공개 시험' : ''}`,
     `방송 ${hm(run.startedAt)} – ${hm(run.endedAt)} (${length(run.endedAt - run.startedAt)})` +
       (run.peak ? ` · 가장 많을 때 ${run.peak}명` : ''),
+    ...(sound ? [sound.join(' · ')] : []),
     ...(bad.length ? bad : ['문제: 없음']),
     // OBS 에서 직접 시작하고 끝냈으면 누가 했는지 모른다
     ...(buttons.length ? [`버튼: ${buttons.join(', ')}`] : []),
@@ -130,8 +136,13 @@ export function createReport({ db, broadcast, steady, send, gather, journal }: O
       .filter((r) => r.state === 'done' && r.startedAt > youtube.clock() - KEEP_MS)
       .toSorted((a, b) => b.startedAt - a.startedAt)
   const find = (key: unknown) => finished().find((r) => r.key === key)
+  /** 음량을 견줄 지난번: 같은 예배에서 이보다 먼저 한, 비공개 시험이 아닌 것 */
+  const last = (run: Run) =>
+    finished().find(
+      (r) => r.service === run.service && r.startedAt < run.startedAt && r.loud && !secret(r),
+    )
   const textOf = (run: Run) =>
-    summarize(run, prepare.serviceOf(run).name, db.journal(-1, run.key).toReversed())
+    summarize(run, prepare.serviceOf(run).name, db.journal(-1, run.key).toReversed(), last(run))
   const view = (run: Run): ReportView => ({ text: textOf(run), did: run.did })
   const sends = () => db.getSetting(TELEGRAM) === '1'
 

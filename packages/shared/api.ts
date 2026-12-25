@@ -210,7 +210,12 @@ export type SettingsView = {
 /** 텔레그램. 토큰과 채팅 ID 는 넣어 두었는지만 알린다. problem: 마지막에 보내지 못한 이유,
  *  summary: 방송이 끝나면 예배 요약도 보내는지 */
 export type TelegramView = { set: boolean; problem: string; summary: boolean }
-export type ObsChoices = { scenes: ObsRef[]; inputs: (ObsRef & { kind: string })[] }
+/** loudness: OBS 에서 음량 플러그인(Loudness Dock)을 찾았는지 */
+export type ObsChoices = {
+  scenes: ObsRef[]
+  inputs: (ObsRef & { kind: string })[]
+  loudness: boolean
+}
 
 /** picture 는 data URL. 못 받았으면 빈 글 */
 export type YoutubeChannel = { id: string; name: string; picture: string }

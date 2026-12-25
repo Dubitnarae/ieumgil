@@ -1,5 +1,5 @@
 // OBS 와 이어 두기: 인증하고, 끊기면 다시 붙고, 상태를 읽고, 이벤트를 받는다.
-// 모든 요청이 ask() 하나를 지나고, READS 와 WRITES 에 적은 것만 보낸다.
+// 모든 요청이 ask() 하나를 지나고, READS 와 WRITES 에 적은 것만 보낸다. 음량 플러그인에 묻는 것만 askDock() 이다.
 import OBSWebSocket, {
   EventSubscription,
   type OBSRequestTypes,
@@ -28,6 +28,11 @@ export const WRITES = new Set<keyof OBSRequestTypes>([
   'StartStream',
   'StopStream',
 ])
+/** 음량 플러그인(Loudness Dock)의 이름. 뒤의 것은 옛 버전의 이름이다 */
+const DOCKS = ['loudness-dock', 'obs-loudness-dock']
+/** 그 이름의 플러그인이 없음 */
+const NOT_FOUND = 600
+const LOUDNESS_MS = 1000
 // 소리 값(InputVolumeMeters)은 자주 와서 따로 구독해야 온다
 const SUBSCRIBE = EventSubscription.All | EventSubscription.InputVolumeMeters
 const AUTH_FAILED = 4009
@@ -61,10 +66,22 @@ export type ObsState = {
   /** 송출이 멈췄다는(STOPPED) 말을 들은 횟수. 시작에 실패해도 온다 */
   stops: number
 }
+/** 음량(LUFS). 잴 소리가 없으면 undefined */
+export type Loudness = {
+  /** 최근 3초 */
+  short?: number
+  /** 새로 시작한 때부터의 평균 */
+  average?: number
+  /** 평균을 잰 시간. 옛 버전은 알려 주지 않아 0 */
+  ms: number
+  paused: boolean
+}
 export type Hooks = {
   change: () => void
   /** 50 ms 마다 온다 */
   meters: (inputs: Meter[]) => void
+  /** 음량 플러그인이 없으면 undefined */
+  loudness: (v: Loudness | undefined) => void
   /** OBS 가 쌓아 세는 수 */
   frames: (kind: FrameKind, skipped: number, total: number) => void
   /** 지금 본 화면 장면의 작은 그림(data URL) */
@@ -75,6 +92,8 @@ export type Hooks = {
 // OBS 에서 온 값은 모양을 확인하고 길이를 자른 뒤에만 쓴다
 const text = (v: unknown, max = 200) => (typeof v === 'string' ? v.slice(0, max) : '')
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
+// 플러그인은 소리가 없으면 null 을 준다. -70 아래는 음량을 재는 규격(BS.1770)에서도 무음이다
+const lufs = (v: unknown) => (typeof v === 'number' && v > -70 && v < 20 ? v : undefined)
 const list = (v: unknown, max = 500) =>
   (Array.isArray(v) ? v.slice(0, max) : []) as Record<string, unknown>[]
 const ref = (name: unknown, uuid: unknown): ObsRef => ({ name: text(name), uuid: text(uuid, 64) })
@@ -134,6 +153,8 @@ export function linkObs(
   let polls: NodeJS.Timeout[] = []
   let closed = false
   let said = ''
+  /** 찾은 음량 플러그인의 이름. 없으면 빈 글, 아직 안 찾아봤으면 undefined */
+  let dock: string | undefined
   // 같은 상태는 되풀이해 적지 않는다. 꺼진 OBS 에 10초마다 붙어 보는 것까지 적으면 기록이 넘친다
   const note = (state: string, data: Record<string, unknown> = {}) => {
     if (state === said) return
@@ -150,6 +171,34 @@ export function linkObs(
       throw new Error(`OBS에 보내지 않는 요청입니다: ${type}`)
     if (!obs) throw new Error('OBS와 연결되어 있지 않습니다.')
     return limit(obs.call(type, data), askMs)
+  }
+
+  /** 플러그인에 묻는다. 다른 플러그인에도 말할 수 있는 요청이라 ask() 로는 못 보내고, 여기 적은 둘만 보낸다 */
+  async function askDock(vendorName: string, requestType: 'get_loudness' | 'reset') {
+    if (!obs) throw new Error('OBS와 연결되어 있지 않습니다.')
+    const data = { vendorName, requestType, requestData: { verbose: true } }
+    const { responseData } = await limit(obs.call('CallVendorRequest', data), askMs)
+    return (responseData ?? {}) as Record<string, unknown>
+  }
+  /** 찾은 뒤에는 송출 중에만 묻는다. 플러그인은 OBS 의 화면 스레드를 기다려 답하므로,
+   *  사람이 OBS 를 끄는 때와 겹치면 OBS 가 닫히지 않을 수 있다 */
+  async function loudness() {
+    if (dock === '' || (dock && !seen.streaming)) return
+    for (const name of dock ? [dock] : DOCKS)
+      try {
+        const v = await askDock(name, 'get_loudness')
+        dock = name
+        return hooks.loudness({
+          short: lufs(v.short),
+          average: lufs(v.integrated),
+          ms: num(v.duration) * 1000,
+          paused: v.paused === true,
+        })
+      } catch (e) {
+        if ((e as { code?: unknown }).code !== NOT_FOUND) throw e
+      }
+    dock = ''
+    hooks.loudness(undefined)
   }
 
   async function lists() {
@@ -234,6 +283,7 @@ export function linkObs(
     polls = []
     const old = obs
     obs = undefined
+    dock = undefined
     // 끊은 연결에서 늦게 오는 이벤트는 받지 않는다
     old?.removeAllListeners()
     void old?.disconnect().catch(() => {})
@@ -274,6 +324,7 @@ export function linkObs(
         every(STREAM_MS, stream, (e) => lost({ error: why(e) }), false),
         every(STATS_MS, stats, (e) => note('stats-fail', { error: why(e) })),
         every(SHOT_MS, shot, (e) => note('shot-fail', { error: why(e) })),
+        every(LOUDNESS_MS, loudness, (e) => note('loudness-fail', { error: why(e) })),
       ]
     } catch (e) {
       if (obs !== me) return
@@ -292,6 +343,11 @@ export function linkObs(
       if (seen.link !== 'on')
         throw new Error('OBS와 연결되어 있지 않습니다. OBS를 켠 뒤 다시 눌러 주세요.')
       return ask(type, data)
+    },
+    /** 플러그인의 방송 평균을 새로 시작시킨다. OBS 의 독에 보이는 숫자도 함께 지워진다 */
+    async resetLoudness() {
+      if (!dock) throw new Error('음량 플러그인과 이어져 있지 않습니다.')
+      await askDock(dock, 'reset')
     },
     close() {
       closed = true

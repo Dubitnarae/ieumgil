@@ -17,16 +17,18 @@ import { NO_LOG, scrub, type Log } from '../../log.ts'
 import type { Settings } from '../../settings.ts'
 import { holder, toBar, toDb, Watch, type Channel } from './alerts.ts'
 import { createCutout, type Images, type Segment } from './cutout.ts'
-import { linkObs, showing } from './obs.ts'
+import { linkObs, showing, type Loudness } from './obs.ts'
 import { createOnAir } from './onair.ts'
 import { createPrepare } from './prepare.ts'
-import type { Run } from './runs.ts'
+import { lufs, type Run } from './runs.ts'
 import { createShots } from './shots.ts'
 import { createStreamKey } from './streamkey.ts'
 import { createYoutube } from './youtube.ts'
 
 /** 소리 값이 이만큼 오지 않으면 소리가 없는 것으로 본다 */
 const SOUND_STALE_MS = 1000
+/** 음량은 1초마다 읽는다. 이만큼 오지 않으면 모르는 것으로 본다 */
+const LOUDNESS_STALE_MS = 5000
 /** 끊김 5초처럼 시간이 지나야 뜨는 경고를 놓치지 않게, 바뀐 것이 없어도 1초마다 상태판을 새로 보낸다 */
 const TICK_MS = 1000
 // 켜기만 하고 송출은 하지 않으므로 시간표가 자동으로 눌러도 된다
@@ -102,6 +104,8 @@ export function createBroadcast(o: Options) {
   }
   let target = { url: common.url, password: settings.obsPassword() }
   let sound: { at: number; channels: Channel[] } | undefined
+  /** 음량 플러그인에서 읽은 것. 플러그인이 없으면 undefined */
+  let loudness: (Loudness & { at: number }) | undefined
   let shot: string | undefined
   /** 그 그림을 송출 중에 찍었는지. OBS 는 그림을 5초마다 주므로 시작한 뒤에도 시작 전의 것이 남아 있다 */
   let aired = false
@@ -128,6 +132,11 @@ export function createBroadcast(o: Options) {
             .map(([mag, peak]) => ({ mag: toDb(mag), peak: toDb(peak) }))
           sound = { at: t, channels }
           watch.meter(t, channels)
+          tell()
+        },
+        loudness(v) {
+          loudness = v && { ...v, at: now() }
+          if (v) onAir?.hear(v)
           tell()
         },
         frames: (kind, skipped, total) => watch.frames(now(), kind, skipped, total),
@@ -188,6 +197,7 @@ export function createBroadcast(o: Options) {
     conf,
     obs: () => link.seen,
     ask: (type, data) => link.ask(type, data),
+    resetLoudness: () => link.resetLoudness(),
     youtube,
     streamKey,
     prepare,
@@ -273,6 +283,31 @@ export function createBroadcast(o: Options) {
     const all = show('sound', '소리', Math.max(...channels.map((c) => c.peak)), main)
     const names = channels.length > 1 ? ['소리 왼쪽', '소리 오른쪽'] : []
     return [all, ...names.map((n, i) => show(`sound${i}`, n, channels[i].peak, false))]
+  }
+
+  function loudnessMetrics(t: number): Metric[] {
+    if (!loudness) return []
+    const { short, paused } = t - loudness.at <= LOUDNESS_STALE_MS ? loudness : {}
+    const { loud } = prepare.current()
+    return [
+      {
+        id: 'lufs-short',
+        label: '최근 3초 음량',
+        value: short === undefined ? '–' : lufs(short),
+      },
+      {
+        id: 'lufs',
+        label: '방송 평균 음량',
+        value: loud ? lufs(loud.average) : '–',
+        sub: paused
+          ? 'OBS의 Loudness Dock이 멈춰 있음'
+          : !loud
+            ? '본 화면이 나가면 잽니다'
+            : loud.ms
+              ? `${hms(loud.ms)} 동안`
+              : '본 화면부터',
+      },
+    ]
   }
 
   /** OBS 나 유튜브가 아니라 이 PC 쪽의 문제 */
@@ -388,6 +423,7 @@ export function createBroadcast(o: Options) {
           main: live,
         },
         ...soundMetrics(t, live),
+        ...(live ? loudnessMetrics(t) : []),
         ...more,
       ],
     }
@@ -472,7 +508,7 @@ export function createBroadcast(o: Options) {
     /** 설정 화면에서 고를 장면과 입력. 연결 전이면 null(오류가 아니라 상태라서 기록에 남기지 않는다) */
     choices(): ObsChoices | null {
       const s = link.seen
-      return s.link === 'on' ? { scenes: s.scenes, inputs: s.inputs } : null
+      return s.link === 'on' ? { scenes: s.scenes, inputs: s.inputs, loudness: !!loudness } : null
     },
   }
 }

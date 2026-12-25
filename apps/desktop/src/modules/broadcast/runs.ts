@@ -112,6 +112,10 @@ export type Run = {
   endedAt: number
   /** 가장 많을 때 본 사람 수 */
   peak: number
+  /** 본 화면이 나가는 동안의 방송 평균 음량(LUFS)과 그것을 잰 시간. 재지 않았으면 없다 */
+  loud?: { average: number; ms: number }
+  /** 평균을 새로 시작시킨 본 화면의 때. mainAt 과 같으면 이미 했다 */
+  loudFrom: number
   /** 본 화면이 처음 나간 때. 아직이면 0 */
   mainAt: number
   /** 마지막에 본 화면이 나가고 있었는지. 송출이 끊겼다 다시 이을 때 그 화면부터 보낸다 */
@@ -124,6 +128,8 @@ export type Run = {
   /** 마지막으로 저장한 때 */
   at: number
 }
+
+export const lufs = (v: number) => `${v.toFixed(1)} LUFS`
 
 /** 유튜브에 만든 방송이 없을 때의 값 */
 export const noBroadcast = () => ({
@@ -138,6 +144,8 @@ export const noBroadcast = () => ({
   startedAt: 0,
   endedAt: 0,
   peak: 0,
+  loud: undefined,
+  loudFrom: 0,
   mainAt: 0,
   onMain: false,
   sermonAt: 0,
