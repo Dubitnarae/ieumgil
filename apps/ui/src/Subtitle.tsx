@@ -1,6 +1,7 @@
 // 설정의 「자막」 칸: ProPresenter 가 켜진 PC 의 주소. 검사와 저장은 서버(api.saveSubtitle)가 한다.
 import { useEffect, useState } from 'react'
 import type { SubtitleSettings } from '../../../packages/shared/api.ts'
+import { useUnsaved } from './parts.tsx'
 import { api, toast, useStore } from './store.ts'
 
 export function Subtitle() {
@@ -14,6 +15,20 @@ export function Subtitle() {
       (e: Error) => toast(e.message),
     )
   }, [])
+  const send = async () => {
+    const port = draft!.port.trim() && Number(draft!.port)
+    try {
+      setSaved((await api.saveSubtitle({ host: draft!.host, port })).subtitle)
+      setDraft(null)
+      toast('저장했습니다.')
+      return true
+    } catch (e) {
+      toast((e as Error).message)
+      return false
+    }
+  }
+  const drop = () => setDraft(null)
+  useUnsaved('subtitle', draft && { name: '자막', save: send, drop })
   if (!saved || !local) return null
   const value = draft ?? { host: saved.host, port: String(saved.port) }
   return (
@@ -23,15 +38,8 @@ export function Subtitle() {
         className="form"
         onSubmit={(e) => {
           e.preventDefault()
-          const port = value.port.trim() && Number(value.port)
-          api.saveSubtitle({ host: value.host, port }).then(
-            (v) => {
-              setSaved(v.subtitle)
-              setDraft(null)
-              toast('저장했습니다.')
-            },
-            (e: Error) => toast(e.message),
-          )
+          // 고친 것이 없으면 [저장]이 막혀 있어, 엔터를 눌러도 여기로 오지 않는다
+          void send()
         }}
       >
         <p>

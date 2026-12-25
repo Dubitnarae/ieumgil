@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'rea
 import { encode } from 'uqr'
 import type { ActionInfo, Alert, Metric, Params } from '../../../packages/shared/module.ts'
 import { run, toast, useCan, useStore } from './store.ts'
+import { noteEdit, type Edit } from './unsaved.ts'
 
 export const DAYS = ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일']
 /** '2026-12-27' → '12월 27일 (일)' */
@@ -72,6 +73,13 @@ export function usePoll(load: () => void, ms: number) {
       document.removeEventListener('visibilitychange', tick)
     }
   }, [ms])
+}
+
+/** 저장하지 않은 칸이 있는 동안 적어 둔다. 없으면 edit 이 null. stays: 화면에서 사라져도 적던 글이 남는 것 */
+export function useUnsaved(id: string, edit: Edit | null, stays = false) {
+  const key = useStore((s) => `${!!s.board?.demo} ${id}`)
+  useEffect(() => noteEdit(key, edit))
+  useEffect(() => () => (stays ? undefined : noteEdit(key, null)), [key, stays])
 }
 
 export function Qr({ text }: { text: string }) {

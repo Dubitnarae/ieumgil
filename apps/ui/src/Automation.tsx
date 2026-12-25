@@ -13,8 +13,8 @@ import {
   type ServiceSettings,
   type Step,
 } from '../../../packages/shared/api.ts'
-import { Alerts, clock, usePoll } from './parts.tsx'
-import { api, toast, useStore } from './store.ts'
+import { Alerts, clock, usePoll, useUnsaved } from './parts.tsx'
+import { api, leave, toast, useStore } from './store.ts'
 
 const LOAD_MS = 1000
 /** 시간표에서 고친 칸. 그사이 다른 기기에서 바꾼 칸을 옛값으로 되돌리지 않게, 고친 것만 두고 지금 값에 얹는다 */
@@ -90,7 +90,13 @@ function Choose({ first, modules }: { first: string; modules: ModuleView[] }) {
         <div className="form">
           <label>
             <span>예배</span>
-            <select value={id} onChange={(e) => setChosen(e.target.value)}>
+            <select
+              value={id}
+              onChange={async (e) => {
+                const next = e.target.value
+                if (await leave('이동', 'table ')) setChosen(next)
+              }}
+            >
               {list.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
@@ -145,10 +151,14 @@ function Edit(p: {
       saved(await api.saveAutomation(merge(await api.automation(service)), service))
       forget()
       toast('저장했습니다.')
+      return true
     } catch (e) {
       toast((e as Error).message)
+      return false
     }
   }
+  const edit = draft && { name: `「${view.name}」 시간표`, save, drop: forget }
+  useUnsaved(`table ${view.service}`, edit ?? null, true)
   const actionOf = (s: Step) =>
     modules.find((m) => m.info.id === s.module)?.status.actions.find((a) => a.id === s.action)
   return (

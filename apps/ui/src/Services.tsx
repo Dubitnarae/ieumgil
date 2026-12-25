@@ -2,8 +2,9 @@
 // 검사와 저장은 서버(api.saveService, addService)가 한다.
 import { useEffect, useState } from 'react'
 import { PRIVACIES, type Privacy, type ServiceSettings } from '../../../packages/shared/api.ts'
-import { DAYS, onDay } from './parts.tsx'
-import { api, settle, toast, useStore } from './store.ts'
+import { DAYS, onDay, useUnsaved } from './parts.tsx'
+import { api, leave, settle, toast, useStore } from './store.ts'
+import { noteEdit } from './unsaved.ts'
 
 /** 고친 칸만 둔다. 10분 뒤 설정이 다시 잠겨도 적던 글이 남게 화면 밖에 두고, 연습 모드의 것은 따로 둔다 */
 const drafts = new Map<string, Partial<ServiceSettings>>()
@@ -17,18 +18,30 @@ export function forgetService(demo: boolean) {
   opened.delete(demo)
 }
 const fail = (e: unknown) => toast((e as Error).message)
+/** 이미 준비한 방송에는 [다시 준비]를 눌러야 들어가는 칸 */
+const IN_BROADCAST = ['name', 'start', 'playlist', 'privacy'] as const
+/** 이 예배로 준비해 두고 아직 시작하지 않은 방송이 있는지 */
+const prepared = (id: string) =>
+  api.today().then(
+    (r) => r.serviceId === id && !!r.broadcast && r.state !== 'live' && r.state !== 'done',
+    () => false,
+  )
 
-export function Services() {
+export function Services({ again }: { again: () => void }) {
   const admin = useStore((s) => s.me?.role === 'admin')
   return (
     <section className="card">
       <h2>예배 종류</h2>
-      {admin ? <List /> : <p className="empty">예배 종류는 관리자만 보고 바꿀 수 있습니다.</p>}
+      {admin ? (
+        <List again={again} />
+      ) : (
+        <p className="empty">예배 종류는 관리자만 보고 바꿀 수 있습니다.</p>
+      )}
     </section>
   )
 }
 
-function List() {
+function List({ again }: { again: () => void }) {
   const [list, setList] = useState<ServiceSettings[] | null>(null)
   const demo = useStore((s) => !!s.board?.demo)
   const [, redraw] = useState(0)
@@ -44,6 +57,9 @@ function List() {
     opened.set(demo, { id: next, from: copy })
     redraw((n) => n + 1)
   }
+  const move = async (next: string, copy = '') => {
+    if (await leave('이동', 'service ')) open(next, copy)
+  }
   const remove = async () => {
     const ok = await settle(async (confirmed) => {
       if (!confirmed) {
@@ -51,6 +67,8 @@ function List() {
         return { ok: false, need: 'confirm', text }
       }
       await api.removeService(saved.id)
+      drafts.delete(`${demo} ${saved.id}`)
+      noteEdit(`${demo} service ${saved.id}`, null)
       return { ok: true, text: `「${saved.name}」을(를) 지웠습니다.` }
     })
     if (ok) await load()
@@ -60,8 +78,8 @@ function List() {
       <Service
         key={NEW}
         saved={{ ...source, id: NEW, name: '', playlist: '', privacy: 'private' }}
-        from={source}
-        done={(made) => void load().then(() => open(made?.id ?? source.id))}
+        {...{ from: source, again }}
+        done={(made) => load().then(() => open(made?.id ?? source.id))}
       />
     )
   return (
@@ -69,7 +87,7 @@ function List() {
       <div className="form">
         <label>
           <span>예배</span>
-          <select value={saved.id} onChange={(e) => open(e.target.value)}>
+          <select value={saved.id} onChange={(e) => void move(e.target.value)}>
             {list.map((s) => (
               <option key={s.id} value={s.id}>
                 {`${s.name} · ${s.date ? onDay(s.date) : `매주 ${DAYS[s.weekday]}`} ${s.start}`}
@@ -78,7 +96,7 @@ function List() {
           </select>
         </label>
         <div className="actions">
-          <button type="button" onClick={() => open(saved.id, saved.id)}>
+          <button type="button" onClick={() => void move(saved.id, saved.id)}>
             복사해서 새 예배 더하기
           </button>
           {list.length > 1 && (
@@ -89,7 +107,11 @@ function List() {
         </div>
       </div>
       {/* 저장하면 차례가 바뀔 수 있어, 고치던 예배를 고른 것으로 둔다 */}
-      <Service key={saved.id} saved={saved} done={() => void load().then(() => open(saved.id))} />
+      <Service
+        key={saved.id}
+        {...{ saved, again }}
+        done={() => load().then(() => open(saved.id))}
+      />
     </>
   )
 }
@@ -99,12 +121,15 @@ function Service(p: {
   saved: ServiceSettings
   from?: ServiceSettings
   /** 저장했거나, 더하지 않고 그만두었을 때 */
-  done: (saved?: ServiceSettings) => void
+  done: (saved?: ServiceSettings) => Promise<void>
+  again: () => void
 }) {
-  const { saved, from, done } = p
+  const { saved, from, done, again } = p
   const demo = useStore((s) => !!s.board?.demo)
   const [, redraw] = useState(0)
   const [busy, setBusy] = useState(false)
+  /** 저장했지만 준비해 둔 방송에는 아직 들어가지 않음 */
+  const [behind, setBehind] = useState(false)
 
   const key = `${demo} ${saved.id}`
   const draft = drafts.get(key)
@@ -119,6 +144,7 @@ function Service(p: {
     redraw((n) => n + 1)
   }
   const save = async () => {
+    const changed = drafts.get(key)
     try {
       let next
       if (from) next = await api.addService(s, from.id)
@@ -127,13 +153,23 @@ function Service(p: {
         const now = (await api.services()).find((x) => x.id === saved.id) ?? saved
         next = await api.saveService({ ...now, ...draft })
       }
+      const late = IN_BROADCAST.some((k) => changed && k in changed) && (await prepared(saved.id))
       forget()
-      done(next)
-      toast(from ? '더했습니다. 시간표의 시각도 확인해 주세요.' : '저장했습니다.')
+      setBehind((was) => was || late)
+      await done(next)
+      if (late)
+        toast(
+          '저장했습니다. 이미 준비한 방송에는 [다시 준비]를 눌러야 들어갑니다. 아직 옛값입니다.',
+        )
+      else toast(from ? '더했습니다. 시간표의 시각도 확인해 주세요.' : '저장했습니다.')
+      return late ? 'again' : true
     } catch (e) {
       fail(e)
+      return false
     }
   }
+  const name = from ? '새로 더하는 예배' : `예배 종류 「${saved.name}」`
+  useUnsaved(`service ${saved.id}`, draft ? { name, save, drop: forget } : null, true)
   const bring = async () => {
     setBusy(true)
     try {
@@ -327,13 +363,25 @@ function Service(p: {
             type="button"
             onClick={() => {
               forget()
-              if (from) done()
+              if (from) void done()
             }}
           >
             {from ? '그만두기' : '되돌리기'}
           </button>
         )}
       </div>
+      {behind && !draft && (
+        <div className="alert">
+          <p>
+            <b>저장했지만 이미 준비한 방송은 아직 옛값입니다.</b> [다시 준비]를 눌러야 들어갑니다.
+          </p>
+          <div className="actions">
+            <button type="button" onClick={again}>
+              [다시 준비]하러 가기
+            </button>
+          </div>
+        </div>
+      )}
       <small>
         시간표의 시각은 따로 있습니다. 예배 시각을 바꾸면 첫 화면의 「시간표」도 함께 바꿔 주세요.
         이미 준비한 방송에는 방송 화면에서 [다시 준비]를 눌러야 들어갑니다. 카테고리와 설명은 새로

@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import type { SupportItem } from '../../../packages/shared/api.ts'
 import { clock, Modal, Qr } from './parts.tsx'
-import { api, ask, settle, toast, useStore } from './store.ts'
+import { api, ask, ready, settle, toast, useStore } from './store.ts'
 
 const fail = (e: Error) => toast(e.message)
 const SHOWN = 5
@@ -49,7 +49,10 @@ function Card({ item, mine }: { item: SupportItem; mine: boolean }) {
         .find((m) => m.info.id === g.module)
         ?.status.actions.find((a) => a.id === g.action)?.confirm,
   )
-  const answer = (yes: boolean) => void settle((confirmed) => api.answerSupport(id, yes, confirmed))
+  const answer = async (yes: boolean) => {
+    if (yes && g && !(await ready(g.module, g.action))) return
+    await settle((confirmed) => api.answerSupport(id, yes, confirmed))
+  }
   return (
     <li>
       <p>

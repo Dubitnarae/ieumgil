@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import type { BoardAlert, Prompt } from '../../../packages/shared/api.ts'
 import type { Params } from '../../../packages/shared/module.ts'
 import { Fill, when } from './parts.tsx'
-import { api, settle, toast, useStore } from './store.ts'
+import { api, ready, settle, toast, useStore } from './store.ts'
 
 /** 떠오르거나 자리가 바뀐 직후에 누른 것은 다른 곳을 누르려던 것이라 받지 않는다 */
 const CALM_MS = 700
@@ -26,6 +26,7 @@ const useAnswers = () => useStore((s) => !!s.me && s.me.role !== 'viewer' && !s.
 function Question({ p, calm, answers }: { p: Prompt; calm: boolean; answers: boolean }) {
   const [busy, setBusy] = useState(false)
   const answer = async (what: 'run' | 'later' | 'skip', params: Params = {}) => {
+    if (what === 'run' && !(await ready('broadcast', p.button))) return false
     setBusy(true)
     // 화면에 보이는 글을 보고 누른 것이다. 그사이 달라졌으면 새 글로 다시 묻는다
     const ok = await settle((c) => api.answerPrompt(p.id, what, params, c || p.text))

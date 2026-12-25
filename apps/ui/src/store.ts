@@ -11,6 +11,7 @@ import {
   type SupportState,
 } from '../../../packages/shared/api.ts'
 import type { ActionResult, Params } from '../../../packages/shared/module.ts'
+import { settleEdits, type Choice, type Saved } from './unsaved.ts'
 
 const PORT = 8940
 const JOURNAL = 100
@@ -34,6 +35,8 @@ type Store = {
   toast: string
   /** 사람에게 묻는 중인 확인창 */
   ask: { text: string; answer: (yes: boolean) => void } | null
+  /** 저장하지 않은 것이 있어 묻는 중인 창. verb: 하려던 일(이동, 계속) */
+  unsaved: { text: string; verb: string; answer: (choice: Choice) => void } | null
   support: SupportState | null
   /** 지원 쪽: 끝났거나 링크가 맞지 않음 */
   ended: boolean
@@ -42,7 +45,7 @@ type Store = {
 }
 let store: Store = {
   ...{ online: false, me: null, board: null, journal: [], toast: '', ask: null },
-  ...{ support: null, ended: false, why: null, needPin: false },
+  ...{ support: null, ended: false, why: null, needPin: false, unsaved: null },
 }
 const listeners = new Set<() => void>()
 function set(patch: Partial<Store>) {
@@ -115,6 +118,7 @@ function open() {
     // 끊긴 뒤의 [실행]은 갈 곳이 없다. 다시 이어지면 지금 상태를 보고 새로 누르게 한다
     store.ask?.answer(false)
     store.why?.answer('')
+    store.unsaved?.answer('stay')
     if (!store.ended) setTimeout(open, 1000)
   }
   ws.onmessage = (e) => {
@@ -185,6 +189,31 @@ export function ask(text: string): Promise<boolean> {
   )
 }
 
+/** 저장하지 않은 것이 있으면 묻는다. false 면 하려던 일을 하지 않는다. kind 를 주면 그 종류만 본다 */
+export const leave = (verb = '이동', kind = '') =>
+  settleEdits(`${!!store.board?.demo} ${kind}`, (names) => {
+    store.unsaved?.answer('stay')
+    return new Promise((done) =>
+      set({
+        unsaved: {
+          text: `저장하지 않은 것이 있습니다: ${names.join(', ')}`,
+          verb,
+          answer: (choice) => {
+            set({ unsaved: null })
+            done(choice)
+          },
+        },
+      }),
+    )
+  })
+/** 저장하지 않은 예배 종류를 두고 방송을 준비하거나 시작하지 않게, 누르기 전에 묻는다 */
+export async function ready(module: string, action: string) {
+  if (module !== 'broadcast' || !['prepare', 'start'].includes(action)) return true
+  const saved: Saved = await leave('계속', 'service ')
+  // 방금 저장한 것이 준비해 둔 방송에는 아직 없으므로 그대로 시작하지 않는다
+  return action === 'start' ? saved === true : !!saved
+}
+
 /** 지원 쪽에서 누른 버튼은 실행하지 않고 이유를 적어 제안한다 */
 async function suggest(module: string, action: string, params: Params) {
   const actions = store.board?.modules.find((m) => m.info.id === module)?.status.actions
@@ -218,14 +247,15 @@ async function suggest(module: string, action: string, params: Params) {
 }
 
 /** 동작 하나 실행. 예배 버튼이면 그 버튼에 묶어 둔 것까지 함께 한다. 확인이 필요하면 묻고, 결과를 아래쪽에 잠깐 보여 준다 */
-export const run = (module: string, action: string, params: Params = {}) =>
-  store.me?.support
-    ? suggest(module, action, params)
-    : settle((confirmed) =>
-        module === 'broadcast' && Object.hasOwn(BUTTONS, action)
-          ? api.press(action as ButtonId, params, confirmed)
-          : api.run(module, action, params, confirmed),
-      )
+export async function run(module: string, action: string, params: Params = {}) {
+  if (store.me?.support) return suggest(module, action, params)
+  if (!(await ready(module, action))) return false
+  return settle((confirmed) =>
+    module === 'broadcast' && Object.hasOwn(BUTTONS, action)
+      ? api.press(action as ButtonId, params, confirmed)
+      : api.run(module, action, params, confirmed),
+  )
+}
 export async function settle(call: (confirmed: Confirmed) => Promise<ActionResult>) {
   try {
     let r = await call(false)

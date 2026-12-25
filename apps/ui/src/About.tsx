@@ -2,12 +2,14 @@
 import { useState } from 'react'
 import type { UpdateState } from '../../../packages/shared/api.ts'
 import { usePoll } from './parts.tsx'
-import { api, toast, useStore } from './store.ts'
+import { api, leave, toast, useStore } from './store.ts'
 
 const LOAD_MS = 1000
 const fail = (e: Error) => toast(e.message)
 
-export const setDemo = (on: boolean) => api.setDemo(on).then(toast, fail)
+export async function setDemo(on: boolean) {
+  if (await leave()) await api.setDemo(on).then(toast, fail)
+}
 
 export function Demo() {
   const demo = useStore((s) => s.board?.demo)

@@ -1,6 +1,7 @@
 // 설정의 「알림」(텔레그램)과 「PC를 켤 때」 칸. 토큰은 화면으로 오지 않고, 바꿀 때만 새로 적는다.
 import { useEffect, useState } from 'react'
 import type { TelegramView } from '../../../packages/shared/api.ts'
+import { useUnsaved } from './parts.tsx'
 import { api, ask, toast, useStore } from './store.ts'
 
 const fail = (e: Error) => toast(e.message)
@@ -15,14 +16,24 @@ export function Telegram() {
   useEffect(() => {
     api.telegram().then(setView, fail)
   }, [])
-  if (!mine || !view) return null
-  const save = (t: string, c: string, done: string) =>
-    api.saveTelegram(t, c).then((v) => {
-      setView(v)
-      setToken('')
-      setChat('')
+  const drop = () => {
+    setToken('')
+    setChat('')
+  }
+  const save = async (t: string, c: string, done: string) => {
+    try {
+      setView(await api.saveTelegram(t, c))
+      drop()
       toast(done)
-    }, fail)
+      return true
+    } catch (e) {
+      fail(e as Error)
+      return false
+    }
+  }
+  const put = () => save(token, chat, '저장했습니다. [시험 메시지]를 눌러 확인해 주세요.')
+  useUnsaved('telegram', token || chat ? { name: '텔레그램', save: put, drop } : null)
+  if (!mine || !view) return null
   const test = async () => {
     await api.testTelegram().then(toast, fail)
     await api.telegram().then(setView, fail)
@@ -41,7 +52,7 @@ export function Telegram() {
           className="form"
           onSubmit={(e) => {
             e.preventDefault()
-            void save(token, chat, '저장했습니다. [시험 메시지]를 눌러 확인해 주세요.')
+            void put()
           }}
         >
           {view.problem && <p className="wrong">{view.problem}</p>}

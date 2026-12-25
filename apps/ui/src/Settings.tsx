@@ -12,6 +12,7 @@ import {
 import { Demo, Update } from './About.tsx'
 import { Lock, Phones, Unlock } from './Access.tsx'
 import { AutoStart, Telegram } from './Notices.tsx'
+import { useUnsaved } from './parts.tsx'
 import { Services } from './Services.tsx'
 import { api, ask, toast, useStore } from './store.ts'
 import { Subtitle } from './Subtitle.tsx'
@@ -51,7 +52,8 @@ function Pick(p: {
   )
 }
 
-export function Settings() {
+/** again: 「오늘 방송」의 [다시 준비]로 데려간다 */
+export function Settings({ again }: { again: () => void }) {
   const admin = useStore((s) => s.me?.role === 'admin')
   // 방송실 PC 의 설정을 잠가 둠. 도움을 청하고 연습하는 것은 누구나 한다
   if (!admin)
@@ -67,7 +69,7 @@ export function Settings() {
     <>
       <Obs />
       <Youtube />
-      <Services />
+      <Services again={again} />
       <Subtitle />
       <Telegram />
       <AutoStart />
@@ -108,6 +110,26 @@ function Obs() {
     const timer = setInterval(load, CHOICES_MS)
     return () => clearInterval(timer)
   }, [])
+  /** 그사이 다른 기기에서 바꾼 칸을 옛값으로 되돌리지 않게, 지금 값에 고친 칸만 얹는다 */
+  const save = async (patch: Partial<ObsInput>) =>
+    setSaved(await api.saveObs({ ...(await api.settings()).obs, ...patch }))
+  const drop = () => {
+    setDraft(null)
+    setPassword('')
+  }
+  const send = () =>
+    save({ ...draft, ...(password ? { password } : {}) }).then(
+      () => {
+        drop()
+        toast('저장했습니다.')
+        return true
+      },
+      (e: Error) => {
+        toast(e.message)
+        return false
+      },
+    )
+  useUnsaved('obs', draft || password ? { name: 'OBS', save: send, drop } : null)
   if (!saved)
     return (
       <section className="card">
@@ -117,18 +139,6 @@ function Obs() {
 
   const obs = { ...saved.obs, ...draft }
   const set = (patch: Partial<ObsSettings>) => setDraft({ ...draft, ...patch })
-  /** 그사이 다른 기기에서 바꾼 칸을 옛값으로 되돌리지 않게, 지금 값에 고친 칸만 얹는다 */
-  const save = async (patch: Partial<ObsInput>) =>
-    setSaved(await api.saveObs({ ...(await api.settings()).obs, ...patch }))
-  const send = () =>
-    save({ ...draft, ...(password ? { password } : {}) }).then(
-      () => {
-        setDraft(null)
-        setPassword('')
-        toast('저장했습니다.')
-      },
-      (e: Error) => toast(e.message),
-    )
   /** 비밀번호만 지운다. 적던 다른 칸은 저장하지도 버리지도 않는다 */
   const forget = async () => {
     if (!(await ask('넣어 둔 OBS 비밀번호를 지울까요? 다시 넣을 때까지 OBS와 이어지지 않습니다.')))
