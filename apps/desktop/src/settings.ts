@@ -58,7 +58,7 @@ function exe(raw: unknown) {
   return text
 }
 
-function ref(raw: unknown): ObsRef | null {
+export function ref(raw: unknown): ObsRef | null {
   if (raw === null || raw === undefined) return null
   const { name, uuid } = raw as Partial<ObsRef>
   if (typeof name !== 'string' || !name || name.length > 200)

@@ -10,7 +10,7 @@ import { createBroadcast } from '../apps/desktop/src/modules/broadcast/broadcast
 import { fakeGoogle } from '../apps/desktop/src/modules/broadcast/youtube.ts'
 import { startServer } from '../apps/desktop/src/server/server.ts'
 import { OBS_DEFAULT, openSettings, type Settings } from '../apps/desktop/src/settings.ts'
-import type { Automation, ButtonId, Me, Rule } from '../packages/shared/api.ts'
+import type { Automation, ButtonId, Me, Rule, ServiceSettings } from '../packages/shared/api.ts'
 import type { Module } from '../packages/shared/module.ts'
 import { joinFakes } from '../tools/fake-join.ts'
 import { startFakeObs, type FakeObs } from '../tools/fake-obs/obs.ts'
@@ -1259,4 +1259,147 @@ test('지난주에 스튜디오에서 끝낸 방송을 이번 주에 켜서 정�
     { timeout: 3000, interval: 50 },
   )
   expect(cur()).toMatchObject({ day: DAY, state: 'planned' })
+})
+
+// ── 1부·수요예배와 자동 실행(Phase 13-5, 13-6) ─────────────
+const scene = (name: string) => ({ name, uuid: '' })
+/** 2부예배를 베껴 다른 예배를 더하고, 그 시간표에서 [OBS 켜기]만 자동으로 한다 */
+async function addWith(patch: Partial<ServiceSettings>) {
+  const made = await server.api.addService(
+    PC,
+    { ...broadcast.prepare.serviceOf({ service: 'sunday2' }), playlist: '', ...patch },
+    'sunday2',
+  )
+  const t = await table(made.id)
+  const rules = t.rules.map((r) =>
+    r.button === 'obs.launch' ? { ...r, mode: 'auto' as const } : r,
+  )
+  await server.api.saveAutomation(PC, { ...t, rules }, made.id)
+  return made
+}
+
+test('[OBS 켜기]만 자동으로 두고 주일(1부 → 2부)과 수요일을 보낸다. 수요예배는 제 장면으로 나간다', async () => {
+  const ask = { mode: 'ask' } as const
+  await set({
+    ...{ 'obs.launch': { mode: 'auto' }, prepare: ask, start: ask, worship: ask, end: ask },
+  })
+  await goTo('07:00')
+  await addWith({ name: '가상 1부', start: '09:00', end: '10:10' })
+  await addWith({
+    ...{ name: '가상 수요', weekday: 3, start: '19:30', end: '20:30', privacy: 'unlisted' },
+    ...{ waitingScene: scene('수요 대기'), mainScene: scene('수요 예배') },
+  })
+  /** 하루의 예배 하나. 앞의 시각은 [OBS 켜기]부터 방송 종료까지 */
+  async function service(
+    day: string,
+    [launch, prepare, start, worship, end]: string[],
+    [name, open, waiting, main]: string[],
+  ) {
+    const yes = async (hm: string, button: ButtonId, params = {}) => {
+      await goTo(hm, day)
+      const list = await prompts()
+      expect(list, `${hm} ${button}`).toMatchObject([{ button, mode: 'ask', at: hm }])
+      expect(await answer(PHONE, list[0].id, 'run', params)).toMatchObject({ ok: true })
+    }
+    await obs.kill()
+    await soon(() => expect(broadcast.choices()).toBeNull())
+    const before = launched
+    // 30초 전의 예고에 어느 예배인지와 공개 범위가 있다
+    shift = at(launch, day) - 25_000 - Date.now()
+    server.tick()
+    expect(await prompts()).toMatchObject([
+      { button: 'obs.launch', mode: 'auto', text: `${name} · 공개 범위: ${open}` },
+    ])
+    expect(launched).toBe(before)
+    await goTo(`${launch}:06`, day)
+    await soon(() => expect(launched).toBe(before + 1))
+    await soon(() => expect(broadcast.choices()).not.toBeNull())
+    await soon(async () => expect(await result('obs.launch')).toBe('done'))
+    await yes(prepare, 'prepare', { sermon: '가상 설교' })
+    await yes(start, 'start')
+    await soon(() => expect(broadcast.prepare.current().state).toBe('live'))
+    expect(obs.scene).toBe(waiting)
+    await yes(worship, 'worship')
+    expect(obs.scene).toBe(main)
+    await soon(() => expect(broadcast.prepare.current().onMain).toBe(true))
+    await yes(end, 'end')
+    expect(obs.streaming).toBe(false)
+  }
+  const usual = ['대기 화면', '본 화면']
+  await service(DAY, ['08:10', '08:20', '08:50', '09:00', '10:10'], ['가상 1부', '공개', ...usual])
+  await service(
+    DAY,
+    ['10:40', '10:50', '11:20', '11:30', '13:00'],
+    ['주일2부예배', '공개', ...usual],
+  )
+  await service(
+    '2026-12-30',
+    ['18:40', '18:50', '19:20', '19:30', '20:30'],
+    ['가상 수요', '일부 공개', '수요 대기', '수요 예배'],
+  )
+  const list = await server.api.runs(PC)
+  expect(list.map((r) => `${r.day} ${r.service}`)).toEqual([
+    '2026-12-30 가상 수요',
+    '2026-12-27 주일2부예배',
+    '2026-12-27 가상 1부',
+  ])
+})
+
+test('설정과 유튜브의 공개 범위가 다르면 저절로 시작하지 않고 묻는다. 알리는 사이에 달라져도 그렇다', async () => {
+  await set({ start: { mode: 'auto' } })
+  expect(await prepare()).toMatchObject({ ok: true })
+  await goTo('11:19:35')
+  const [p] = await prompts()
+  expect(p).toMatchObject({ button: 'start', mode: 'auto' })
+  expect(p.text).toContain('주일2부예배\n공개 범위: 공개')
+  const save = (privacy: 'unlisted' | 'public') =>
+    broadcast.prepare.saveService({ ...broadcast.prepare.service(), privacy })
+  save('unlisted')
+  await goTo('11:19:50')
+  expect(await prompts()).toEqual([])
+  await goTo('11:20:10')
+  await goTo('11:20:12')
+  const [q] = await prompts()
+  expect(q).toMatchObject({ button: 'start', mode: 'ask' })
+  expect(q.text).toContain('설정은 일부 공개, 유튜브는 공개입니다')
+  await wait(100)
+  expect(count('StartStream')).toBe(0)
+  // 사람은 보고 시작할 수 있다
+  expect(await answer(PC, q.id)).toMatchObject({ ok: true })
+  await soon(() => expect(obs.streaming).toBe(true))
+})
+
+test('새 예배에 남은 할 일은 하나씩 됨으로 바뀌고, 비공개가 아닌 방송을 마치면 사라진다', async () => {
+  const one = await addWith({ name: '가상 수요', weekday: 3, start: '19:30', end: '20:30' })
+  const left = async (id = one.id) =>
+    (await server.api.serviceTodos(PC, id)).filter((t) => !t.done).map((t) => t.name)
+  const save = (patch: Partial<ServiceSettings>) =>
+    server.api.saveService(PC, { ...broadcast.prepare.serviceOf({ service: one.id }), ...patch })
+  await save({ privacy: 'private' })
+  expect(await left()).toEqual(['재생목록', '비공개 시험', '공개 범위'])
+  expect(() => server.api.serviceTodos(PHONE, one.id)).toThrow('관리자만')
+  // 예배 시각만 옮기면 시간표가 맞지 않는다
+  await save({ start: '18:00', end: '21:00', playlist: '2부주일예배' })
+  expect(await left()).toEqual(['시간표 시각', '비공개 시험', '공개 범위'])
+  await save({ start: '19:30', end: '20:30' })
+
+  const day = '2026-12-30'
+  async function hold(from: string, to: string) {
+    await goTo(from, day)
+    expect(await prepare()).toMatchObject({ ok: true })
+    expect(await press('start')).toMatchObject({ ok: true })
+    await soon(() => expect(broadcast.prepare.current().state).toBe('live'))
+    await soon(() =>
+      expect([...yt.broadcasts.values()].at(-1)?.status.lifeCycleStatus).toBe('live'),
+    )
+    await goTo(to, day)
+    expect(await press('end')).toMatchObject({ ok: true })
+  }
+  await hold('19:00', '19:10')
+  expect(await left()).toEqual(['공개 범위'])
+  await save({ privacy: 'public' })
+  expect(await left()).toEqual([])
+  expect(await server.api.serviceTodos(PC, one.id)).toHaveLength(4)
+  await hold('19:20', '20:30')
+  expect(await server.api.serviceTodos(PC, one.id)).toEqual([])
 })

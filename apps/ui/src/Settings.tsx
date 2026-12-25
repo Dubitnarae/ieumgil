@@ -1,56 +1,16 @@
 // 설정 화면. 검사와 저장은 서버(api.saveObs)가 하고, 여기서는 값을 모아 보내기만 한다.
 // 비밀번호는 화면으로 오지 않는다. 넣어 두었는지만 알고, 바꿀 때만 새로 적는다.
 import { useEffect, useState } from 'react'
-import {
-  findRef,
-  type ObsChoices,
-  type ObsInput,
-  type ObsRef,
-  type ObsSettings,
-  type SettingsView,
-} from '../../../packages/shared/api.ts'
+import { type ObsInput, type ObsSettings, type SettingsView } from '../../../packages/shared/api.ts'
 import { Demo, Update } from './About.tsx'
 import { Lock, Phones, Unlock } from './Access.tsx'
 import { AutoStart, Telegram } from './Notices.tsx'
-import { useUnsaved } from './parts.tsx'
+import { Pick, useObsChoices, useUnsaved } from './parts.tsx'
 import { Services } from './Services.tsx'
 import { api, ask, toast, useStore } from './store.ts'
 import { Subtitle } from './Subtitle.tsx'
 import { Support } from './Support.tsx'
 import { Youtube } from './Youtube.tsx'
-
-const CHOICES_MS = 5000
-const key = (r: ObsRef) => r.uuid || r.name
-
-/** OBS 목록에서 고르기. 저장한 것이 목록에 없으면(지웠거나 다른 OBS) 그대로 보여 준다 */
-function Pick(p: {
-  label: string
-  hint: string
-  value: ObsRef | null
-  list: ObsRef[]
-  onChange: (r: ObsRef | null) => void
-}) {
-  const found = findRef(p.list, p.value)
-  const all = p.value && !found ? [...p.list, p.value] : p.list
-  const shown = found ?? p.value
-  return (
-    <label>
-      <span>{p.label}</span>
-      <select
-        value={shown ? key(shown) : ''}
-        onChange={(e) => p.onChange(all.find((r) => key(r) === e.target.value) ?? null)}
-      >
-        <option value="">고르지 않음</option>
-        {all.map((r) => (
-          <option key={key(r)} value={key(r)}>
-            {`${r.name}${r === p.value && !found ? ' (OBS에 없음)' : ''}`}
-          </option>
-        ))}
-      </select>
-      <small>{p.hint}</small>
-    </label>
-  )
-}
 
 /** again: 「오늘 방송」의 [다시 준비]로 데려간다 */
 export function Settings({ again }: { again: () => void }) {
@@ -86,29 +46,11 @@ function Obs() {
   const [saved, setSaved] = useState<SettingsView | null>(null)
   const [draft, setDraft] = useState<Partial<ObsSettings> | null>(null)
   const [password, setPassword] = useState('')
-  const [choices, setChoices] = useState<ObsChoices | null>(null)
-  const [why, setWhy] = useState('')
+  const { choices, why } = useObsChoices()
   // 휴대폰은 암호화되지 않은 Wi-Fi 로 붙는다. 서버가 거절하기 전에 비밀번호가 나가지 않게 칸을 두지 않는다
   const local = useStore((s) => s.me?.local === true)
   useEffect(() => {
     api.settings().then(setSaved, (e: Error) => toast(e.message))
-  }, [])
-  // OBS 와 붙거나 장면을 더하면 목록이 바뀌므로, 이 화면이 열려 있는 동안 다시 읽는다
-  useEffect(() => {
-    const load = () =>
-      api.obsChoices().then(
-        (c) => {
-          setChoices(c)
-          setWhy('')
-        },
-        (e: Error) => {
-          setChoices(null)
-          setWhy(e.message)
-        },
-      )
-    void load()
-    const timer = setInterval(load, CHOICES_MS)
-    return () => clearInterval(timer)
   }, [])
   /** 그사이 다른 기기에서 바꾼 칸을 옛값으로 되돌리지 않게, 지금 값에 고친 칸만 얹는다 */
   const save = async (patch: Partial<ObsInput>) =>

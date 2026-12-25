@@ -85,6 +85,16 @@ test('예배 종류의 처음 값은 비공개이고, 바꾸면 무엇이 바뀌
   expect(open(db).runs.of('sunday2')).toEqual({ ...next, name: '가상 예배' })
 })
 
+test('예배마다 장면과 소리 입력을 따로 고르고, 같은 것을 다시 저장하면 바뀐 것이 없다', () => {
+  const { db, runs } = open()
+  const mainScene = { name: '가상 장면', uuid: 'a' }
+  expect(runs.saveService({ ...SUNDAY2, mainScene })).toEqual(['본 화면'])
+  const again = open(db).runs
+  expect(again.of('sunday2')).toEqual({ ...SUNDAY2, mainScene })
+  expect(again.saveService({ ...SUNDAY2, mainScene: { ...mainScene } })).toEqual([])
+  expect(again.saveService(SUNDAY2)).toEqual(['본 화면'])
+})
+
 test('예배 종류는 하나라도 틀리면 쉬운 말로 거절하고 아무것도 저장하지 않는다', () => {
   const { runs } = open()
   const bad: [Partial<Record<keyof ServiceSettings, unknown>>, string][] = [
@@ -107,6 +117,8 @@ test('예배 종류는 하나라도 틀리면 쉬운 말로 거절하고 아무�
     [{ description: '<b>' }, '설명은 5,000자까지'],
     [{ preacher: '가'.repeat(41) }, '설교자는 40자까지'],
     [{ preacher: 7 }, '설교자는 40자까지'],
+    [{ mainScene: '본 화면' }, '장면과 소리 입력을 다시'],
+    [{ audioInput: { name: '', uuid: '' } }, '장면과 소리 입력을 다시'],
   ]
   for (const [patch, why] of bad)
     expect(() => runs.saveService({ ...SUNDAY2, preacher: '김가상 목사', ...patch }), why).toThrow(

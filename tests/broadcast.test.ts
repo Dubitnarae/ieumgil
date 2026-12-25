@@ -104,7 +104,9 @@ test('OBS가 갑자기 꺼지면 꺼짐으로 보이고, 다시 켜면 저절로
   await fake.restart()
   await up()
   expect(broadcast.choices()).toMatchObject({
-    scenes: [{ name: '대기 화면' }, { name: '본 화면' }],
+    scenes: expect.arrayContaining(
+      ['대기 화면', '본 화면'].map((name) => expect.objectContaining({ name })),
+    ),
     inputs: expect.arrayContaining([
       { name: '송출 소리', uuid: expect.any(String), kind: 'wasapi_input_capture' },
     ]),

@@ -121,7 +121,10 @@ const no = (code: number, comment: string): Reply => ({ ok: false, code, comment
 
 /** port 0 이면 빈 포트를 쓴다(테스트용). password 가 빈 글이면 인증 없이 받는다 */
 export async function startFakeObs({ port = 0, password = '' } = {}): Promise<FakeObs> {
-  const scenes = ['대기 화면', '본 화면'].map((name) => ({ name, uuid: randomUUID() }))
+  const scenes = ['대기 화면', '본 화면', '수요 대기', '수요 예배'].map((name) => ({
+    name,
+    uuid: randomUUID(),
+  }))
   const inputs = [
     { name: '송출 소리', uuid: randomUUID(), kind: 'wasapi_input_capture', audio: true },
     { name: '데스크톱 소리', uuid: randomUUID(), kind: 'wasapi_output_capture', audio: true },

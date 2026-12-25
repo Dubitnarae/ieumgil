@@ -4,6 +4,7 @@
 import {
   BUTTONS,
   MODES,
+  privacyName,
   type Automation,
   type AutomationView,
   type ButtonId,
@@ -14,6 +15,7 @@ import {
   type Rule,
   type RuleResult,
   type ServiceSettings,
+  type ServiceTodo,
   type Step,
 } from '../../../../packages/shared/api.ts'
 import type {
@@ -188,6 +190,8 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     return result
   }
 
+  /** 설정과 유튜브의 공개 범위가 다르면 저절로 시작하지 않는다 */
+  const doubtful = (r: Rule) => r.button === 'start' && !!prepare.differs(prepare.current())
   const over = (r: Rule, day: string, c: number) =>
     r.button !== 'end' && c >= timeOf(day, prepare.service().end)
   function step(r: Rule, day: string) {
@@ -223,6 +227,7 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
         r.mode === 'auto' &&
         row?.result !== 'again' &&
         !early.has(r.button) &&
+        !doubtful(r) &&
         // 끝낼 시각이 지나서 켠 방송이다. 막 켠 것을 저절로 끝내지 않고 묻는다
         !(r.button === 'end' && prepare.current().startedAt > timeOf(day, r.at)) &&
         c < due + wait &&
@@ -243,7 +248,8 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     }
     if (a.mode === 'auto') {
       // 알리는 사이에 PC 가 잠들었다 깼다. 늦었으니 다시 정한다
-      if (c >= a.runAt + wait) asking.delete(r.button)
+      // 공개 범위가 그사이 달라졌으면 묻는 것으로 다시 정한다
+      if (c >= a.runAt + wait || doubtful(r)) asking.delete(r.button)
       else if (c >= a.runAt)
         void execute(r, a, SELF, {}).catch((e) =>
           log.add('rule-fail', { rule: r.button, error: scrub((e as Error).message) }),
@@ -284,6 +290,15 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     for (const r of conf().rules) step(r, day)
   }
 
+  /** 저절로 하기 전에 알릴 글. 방송 시작의 확인 글에는 예배와 공개 범위가 이미 있다 */
+  function notice(button: ButtonId) {
+    const text = buttons.confirm(button)
+    if (button === 'start' && text) return text
+    const { service, broadcast: made, privacy } = prepare.today()
+    const head = `${service} · 공개 범위: ${privacyName(made?.privacy || privacy)}`
+    return [head, text].filter(Boolean).join('\n')
+  }
+
   function prompts(): Prompt[] {
     return conf().rules.flatMap((r) => {
       const a = asking.get(r.button)
@@ -297,7 +312,7 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
         mode: a.mode,
         running: a.running,
         left: a.mode === 'auto' ? Math.max(0, Math.ceil((a.runAt - clock()) / 1000)) : 0,
-        text: buttons.confirm(r.button),
+        text: a.mode === 'auto' ? notice(r.button) : buttons.confirm(r.button),
         blocked: buttons.blocked(r.button),
         problem: a.problem,
         later: a.mode === 'ask' ? LATER_MIN : r.button === 'end' ? LATER_END_MIN : 0,
@@ -448,6 +463,40 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     }
   }
 
+  /** 새 예배를 더한 뒤 남은 할 일. 비공개가 아닌 방송을 한 번 마쳤으면 다 해 본 예배라 없다 */
+  function todos(id: string): ServiceTodo[] {
+    const s = prepare.serviceOf({ service: id })
+    const seen = prepare
+      .all()
+      .filter((r) => r.service === id && r.state === 'done' && r.seen)
+      .map((r) => r.seen!.privacy)
+    if (seen.some((p) => p !== 'private')) return []
+    const on = tableOf(id).rules.filter((r) => r.mode !== 'off')
+    const at = (b: ButtonId) => on.find((r) => r.button === b)?.at
+    return [
+      {
+        name: '재생목록',
+        done: !!s.playlist,
+        text: '아래에 유튜브의 재생목록 이름을 적어 주세요. 넣지 않을 예배면 그대로 두어도 됩니다.',
+      },
+      {
+        name: '시간표 시각',
+        done: (at('start') ?? '') < s.start && (at('end') ?? s.end) >= s.end,
+        text: `첫 화면의 「시간표」에서 방송 시작은 ${s.start}보다 앞, 방송 종료는 ${s.end}이거나 그 뒤로 맞춰 주세요.`,
+      },
+      {
+        name: '비공개 시험',
+        done: seen.length > 0,
+        text: '공개 범위를 비공개로 두고 준비부터 종료까지 한 번 해 보세요.',
+      },
+      {
+        name: '공개 범위',
+        done: s.privacy !== 'private',
+        text: '시험이 잘 되면 공개나 일부 공개로 바꿔 주세요. 비공개로 두면 아무도 볼 수 없습니다.',
+      },
+    ]
+  }
+
   // ── 이음 규격으로 내주기 ─────────────────────────────────
   function alerts(): Alert[] {
     if (!today()) return []
@@ -548,6 +597,7 @@ export function createAutomation({ hub, db, broadcast, log, journal, tell }: Opt
     answer,
     save,
     copyFor,
+    todos,
     view(service: string): AutomationView {
       const current = service === prepare.current().service
       const results = current && today() ? [...rows.values()] : []

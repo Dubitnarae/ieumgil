@@ -1,8 +1,9 @@
 // 모듈 화면들이 함께 쓰는 부품: 경고, 숫자 칸, 막대, 동작 버튼, 되풀이해 읽기
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import { encode } from 'uqr'
+import { findRef, type ObsChoices, type ObsRef } from '../../../packages/shared/api.ts'
 import type { ActionInfo, Alert, Metric, Params } from '../../../packages/shared/module.ts'
-import { run, toast, useCan, useStore } from './store.ts'
+import { api, run, toast, useCan, useStore } from './store.ts'
 import { noteEdit, type Edit } from './unsaved.ts'
 
 export const DAYS = ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일']
@@ -73,6 +74,57 @@ export function usePoll(load: () => void, ms: number) {
       document.removeEventListener('visibilitychange', tick)
     }
   }, [ms])
+}
+
+const CHOICES_MS = 5000
+/** 고를 장면과 입력. OBS 와 붙거나 장면을 더하면 바뀌므로, 화면이 열려 있는 동안 다시 읽는다. 아직 못 읽었으면 choices 가 null */
+export function useObsChoices() {
+  const [read, setRead] = useState<{ choices: ObsChoices | null; why: string }>({
+    choices: null,
+    why: '',
+  })
+  usePoll(
+    () =>
+      void api.obsChoices().then(
+        (choices) => setRead({ choices, why: '' }),
+        (e: Error) => setRead({ choices: null, why: e.message }),
+      ),
+    CHOICES_MS,
+  )
+  return read
+}
+const keyOf = (r: ObsRef) => r.uuid || r.name
+
+/** OBS 목록에서 고르기. 저장한 것이 목록에 없으면(지웠거나 다른 OBS) 그대로 보여 준다 */
+export function Pick(p: {
+  label: string
+  hint: string
+  /** 고르지 않은 것의 이름 */
+  none?: string
+  value: ObsRef | null
+  list: ObsRef[]
+  onChange: (r: ObsRef | null) => void
+}) {
+  const found = findRef(p.list, p.value)
+  const all = p.value && !found ? [...p.list, p.value] : p.list
+  const shown = found ?? p.value
+  return (
+    <label>
+      <span>{p.label}</span>
+      <select
+        value={shown ? keyOf(shown) : ''}
+        onChange={(e) => p.onChange(all.find((r) => keyOf(r) === e.target.value) ?? null)}
+      >
+        <option value="">{p.none ?? '고르지 않음'}</option>
+        {all.map((r) => (
+          <option key={keyOf(r)} value={keyOf(r)}>
+            {`${r.name}${r === p.value && !found ? ' (OBS에 없음)' : ''}`}
+          </option>
+        ))}
+      </select>
+      <small>{p.hint}</small>
+    </label>
+  )
 }
 
 /** 저장하지 않은 칸이 있는 동안 적어 둔다. 없으면 edit 이 null. stays: 화면에서 사라져도 적던 글이 남는 것 */

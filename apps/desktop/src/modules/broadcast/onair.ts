@@ -294,6 +294,13 @@ export function createOnAir(o: Options) {
   const matchQuietly = () =>
     match().catch((e) => log.add('match-fail', { error: scrub((e as Error).message) }))
 
+  /** 그 장면을 고른 곳. 예배에서 따로 고른 것이면 거기서 고쳐야 한다 */
+  function placeOf(r: ObsRef | null) {
+    const { name, waitingScene, mainScene } = prepare.service()
+    return r && (r === waitingScene || r === mainScene)
+      ? `설정 → 예배 종류의 「${name}」`
+      : '설정 → OBS'
+  }
   /** 본 화면을 정하지 않았으면 대기 화면이 아닌 장면을 본 화면으로 본다 */
   function onMain() {
     const s = obs()
@@ -425,9 +432,9 @@ export function createOnAir(o: Options) {
     )
     if (on) {
       if (!findRef(s.scenes, waitingScene))
-        add('scene', 'bad', '대기 화면으로 쓸 장면을 설정 → OBS에서 골라 주세요.')
+        add('scene', 'bad', `대기 화면으로 쓸 장면을 ${placeOf(waitingScene)}에서 골라 주세요.`)
       else if (!findRef(s.scenes, mainScene))
-        add('scene', 'warn', '본 화면으로 쓸 장면을 설정 → OBS에서 골라 주세요.')
+        add('scene', 'warn', `본 화면으로 쓸 장면을 ${placeOf(mainScene)}에서 골라 주세요.`)
       else add('scene', 'ok', `${waitingScene!.name}, ${mainScene!.name}`)
     }
     if (!streamKey.streamId())
@@ -523,7 +530,7 @@ export function createOnAir(o: Options) {
   /** 장면을 바꾸고 OBS 에 다시 물어 정말 바뀌었는지 본다 */
   async function show(want: ObsRef | null): Promise<boolean> {
     const r = findRef(obs().scenes, want)
-    if (!r) throw new Error('고른 장면이 OBS에 없습니다. 설정 → OBS에서 다시 골라 주세요.')
+    if (!r) throw new Error(`고른 장면이 OBS에 없습니다. ${placeOf(want)}에서 다시 골라 주세요.`)
     await ask('SetCurrentProgramScene', r.uuid ? { sceneUuid: r.uuid } : { sceneName: r.name })
     const end = performance.now() + Math.min(SCENE_MS, waitMs)
     for (;;) {
@@ -771,13 +778,15 @@ export function createOnAir(o: Options) {
         if (obs().streaming) return undefined
         const run = current()
         const { name, start } = prepare.serviceOf(run)
-        const lines = [`「${run.title}」`]
+        const lines = [
+          `「${run.title}」`,
+          `${short(run.day)} ${start} ${name}`,
+          `공개 범위: ${privacyName(run.seen?.privacy)}`,
+        ]
         if (resuming()) {
           const first = run.onMain && conf().mainScene ? '본 화면' : '대기 화면'
           lines.push(`끊긴 방송을 같은 유튜브 방송으로 다시 보냅니다. ${first}부터 나갑니다.`)
         } else {
-          lines.push(`${short(run.day)} ${start} ${name}`)
-          lines.push(`공개 범위: ${privacyName(run.seen?.privacy)}`)
           if (prepare.differs(run)) lines.push(prepare.differs(run))
           if (!isDay(run)) lines.push('오늘 예배가 아닙니다. 시험으로만 해 주세요.')
           lines.push('OBS를 대기 화면으로 바꾸고 송출을 시작합니다.')

@@ -249,7 +249,13 @@ export type ServiceSettings = {
   role: string
   church: string
   cardName: string
+  /** 이 예배만 다르게 쓰는 장면과 소리 입력. null 이면 설정 → OBS 의 것을 쓴다 */
+  waitingScene: ObsRef | null
+  mainScene: ObsRef | null
+  audioInput: ObsRef | null
 }
+/** 새 예배를 더한 뒤 남은 할 일. text 는 하는 법 */
+export type ServiceTodo = { name: string; done: boolean; text: string }
 /** 가장 최근에 방송한 영상에서 읽은 것 */
 export type LastBroadcast = { title: string; category: string; description: string }
 
@@ -477,6 +483,8 @@ export type Api = {
   saveService: (input: ServiceSettings) => ServiceSettings
   /** 새 예배를 더한다. 시간표와 버튼 묶음은 from 의 것을 새 시각에 맞춰 베낀다 */
   addService: (input: ServiceSettings, from: string) => ServiceSettings
+  /** 그 예배에 남은 할 일. 비공개가 아닌 방송을 한 번 마쳤으면 빈 목록 */
+  serviceTodos: (id: string) => ServiceTodo[]
   /** 지난 회차와 기록은 남는다 */
   removeService: (id: string) => void
   /** 다룰 예배를 고른다. 화면에 띄울 글을 돌려준다. 보기 역할은 못 한다 */

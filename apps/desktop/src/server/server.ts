@@ -628,6 +628,10 @@ export async function startServer(o: Options) {
       noteSetting(me, `예배 종류 「${made.name}」을(를) 더했습니다`)
       return made
     },
+    serviceTodos(me, id) {
+      adminOnly(me)
+      return timetable().todos(serviceId(id))
+    },
     removeService(me, id) {
       adminOnly(me)
       noteSetting(me, `예배 종류 「${onAir().prepare.removeService(id)}」을(를) 지웠습니다`)

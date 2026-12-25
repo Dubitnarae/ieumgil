@@ -10,6 +10,7 @@ import {
   type TodoId,
 } from '../../../../../packages/shared/api.ts'
 import type { Db } from '../../db/db.ts'
+import { ref } from '../../settings.ts'
 import { rec } from './youtube-api.ts'
 
 const DAY = 86_400_000
@@ -36,6 +37,9 @@ export const SUNDAY2: ServiceSettings = {
   role: '',
   church: '',
   cardName: '주일예배',
+  waitingScene: null,
+  mainScene: null,
+  audioInput: null,
 }
 
 /** 그날 그 시각(한국) */
@@ -170,6 +174,9 @@ const NAMES: Record<Exclude<keyof ServiceSettings, 'id'>, string> = {
   role: '직분',
   church: '교회 이름',
   cardName: '썸네일 예배 이름',
+  waitingScene: '대기 화면',
+  mainScene: '본 화면',
+  audioInput: '소리 입력',
 }
 
 const overlaps = (a: ServiceSettings, b: ServiceSettings) => a.start < b.end && b.start < a.end
@@ -216,6 +223,9 @@ function check(raw: unknown, id: string): ServiceSettings {
     role: line(i.role, 0, 20, '직분은 20자까지이고 < 와 > 는 쓸 수 없습니다.'),
     church: line(i.church, 0, 30, '교회 이름은 30자까지이고 < 와 > 는 쓸 수 없습니다.'),
     cardName: line(i.cardName, 0, 30, '썸네일 예배 이름은 30자까지이고 < 와 > 는 쓸 수 없습니다.'),
+    waitingScene: ref(i.waitingScene),
+    mainScene: ref(i.mainScene),
+    audioInput: ref(i.audioInput),
   }
   if (next.end <= next.start) throw new Error('끝 시각은 시작 시각보다 뒤여야 합니다.')
   return next
@@ -310,7 +320,7 @@ export function openRuns(db: Db, now: () => number) {
       const { settings: was } = open(String(rec(raw).id))
       const next = check(raw, was.id)
       const keys = Object.keys(NAMES) as (keyof typeof NAMES)[]
-      const changed = keys.filter((k) => next[k] !== was[k])
+      const changed = keys.filter((k) => JSON.stringify(next[k]) !== JSON.stringify(was[k]))
       if (!changed.length) return []
       checkWith(next, was)
       keep(was.id, { settings: next })

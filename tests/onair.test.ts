@@ -414,6 +414,11 @@ test('점검에서 하나라도 걸리면 시작하지 않고, 주의는 막지 
   settings.saveObs({ ...rest, waitingScene: { name: '없는 장면', uuid: '' } })
   await refused('대기 화면으로 쓸 장면')
   settings.saveObs({ ...rest, waitingScene })
+  // 예배에서 따로 고른 장면이면 고칠 곳도 예배 종류다
+  const own = { name: '없는 장면', uuid: '' }
+  broadcast.prepare.saveService({ ...broadcast.prepare.service(), waitingScene: own })
+  await refused('설정 → 예배 종류의 「주일2부예배」')
+  broadcast.prepare.saveService({ ...broadcast.prepare.service(), waitingScene: null })
   // 주의: 본 화면을 안 고름, 자동 종료, 방송실 PC 경고
   settings.saveObs({ ...rest, waitingScene, mainScene: null })
   yt.studio.details(id, { enableAutoStop: true })

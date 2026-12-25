@@ -1,8 +1,13 @@
 // 설정의 「예배 종류」 칸: 예배마다 방송을 만들 때 쓰는 이름·시각·재생목록·공개 범위. 더하고 지우는 것도 여기서 한다.
 // 검사와 저장은 서버(api.saveService, addService)가 한다.
 import { useEffect, useState } from 'react'
-import { PRIVACIES, type Privacy, type ServiceSettings } from '../../../packages/shared/api.ts'
-import { DAYS, onDay, useUnsaved } from './parts.tsx'
+import {
+  PRIVACIES,
+  type Privacy,
+  type ServiceSettings,
+  type ServiceTodo,
+} from '../../../packages/shared/api.ts'
+import { DAYS, onDay, Pick, useObsChoices, useUnsaved } from './parts.tsx'
 import { api, leave, settle, toast, useStore } from './store.ts'
 import { noteEdit } from './unsaved.ts'
 
@@ -12,6 +17,7 @@ const drafts = new Map<string, Partial<ServiceSettings>>()
 const opened = new Map<boolean, { id: string; from: string }>()
 /** 아직 더하지 않은 예배의 id */
 const NEW = ''
+const SAME = 'OBS 설정과 같게'
 /** 연습이 끝났거나 휴대폰에서 나갔을 때 */
 export function forgetService(demo: boolean) {
   for (const key of drafts.keys()) if (key.startsWith(`${demo} `)) drafts.delete(key)
@@ -106,12 +112,39 @@ function List({ again }: { again: () => void }) {
           )}
         </div>
       </div>
+      <Todos id={saved.id} list={list} />
       {/* 저장하면 차례가 바뀔 수 있어, 고치던 예배를 고른 것으로 둔다 */}
       <Service
         key={saved.id}
         {...{ saved, again }}
         done={() => load().then(() => open(saved.id))}
       />
+    </>
+  )
+}
+
+/** 새 예배를 더한 뒤 남은 할 일. list 는 저장할 때마다 새것이라 그때 다시 읽는다 */
+function Todos({ id, list }: { id: string; list: ServiceSettings[] }) {
+  const [read, setRead] = useState<{ id: string; todos: ServiceTodo[] }>()
+  useEffect(() => {
+    let gone = false
+    api.serviceTodos(id).then((todos) => gone || setRead({ id, todos }), fail)
+    return () => void (gone = true)
+  }, [id, list])
+  if (read?.id !== id || !read.todos.length) return null
+  return (
+    <>
+      <h3>이 예배에 남은 할 일</h3>
+      <ul className="steps">
+        {read.todos.map((t) => (
+          <li key={t.name} className={`r-${t.done ? 'done' : 'missed'}`}>
+            <span>{t.name}</span>
+            <b>{t.done ? '됨' : '남음'}</b>
+            {!t.done && <small className="notes">{t.text}</small>}
+          </li>
+        ))}
+      </ul>
+      <small>공개나 일부 공개로 방송을 한 번 마치면 이 목록은 사라집니다.</small>
     </>
   )
 }
@@ -128,6 +161,7 @@ function Service(p: {
   const demo = useStore((s) => !!s.board?.demo)
   const [, redraw] = useState(0)
   const [busy, setBusy] = useState(false)
+  const { choices, why } = useObsChoices()
   /** 저장했지만 준비해 둔 방송에는 아직 들어가지 않음 */
   const [behind, setBehind] = useState(false)
 
@@ -319,6 +353,39 @@ function Service(p: {
           교회 이름은 길면 글자가 작아지니 짧게 적어 주세요(일곱 글자까지는 그대로). 이름표에는
           직분을 작게, 위에 적은 설교자를 크게 씁니다. 같은 말을 두 번 적지 마세요.
         </small>
+      </fieldset>
+      <fieldset>
+        <legend>이 예배의 장면과 소리</legend>
+        {choices ? (
+          <>
+            <Pick
+              label="대기 화면"
+              hint="예배 전에 띄우는 장면"
+              none={SAME}
+              value={s.waitingScene}
+              list={choices.scenes}
+              onChange={(r) => set({ waitingScene: r })}
+            />
+            <Pick
+              label="본 화면"
+              hint="예배 중에 나가는 장면"
+              none={SAME}
+              value={s.mainScene}
+              list={choices.scenes}
+              onChange={(r) => set({ mainScene: r })}
+            />
+            <Pick
+              label="소리 입력"
+              hint="유튜브로 나가는 소리가 들어오는 입력"
+              none={SAME}
+              value={s.audioInput}
+              list={choices.inputs}
+              onChange={(r) => set({ audioInput: r })}
+            />
+          </>
+        ) : (
+          <p className="empty">{why || 'OBS와 연결된 뒤에 고를 수 있습니다.'}</p>
+        )}
       </fieldset>
       <fieldset>
         <legend>지난 방송과 같게 하는 것</legend>

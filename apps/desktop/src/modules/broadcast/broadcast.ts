@@ -1,7 +1,7 @@
 // 방송 모듈: OBS 와 유튜브를 이음 규격의 상태로 내준다. 하는 일은 저마다 파일이 있고, 여기서는 모으기만 한다.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, win32 } from 'node:path'
-import { findRef, type ObsChoices } from '../../../../../packages/shared/api.ts'
+import { findRef, type ObsChoices, type ObsSettings } from '../../../../../packages/shared/api.ts'
 import type {
   ActionInfo,
   ActionResult,
@@ -89,8 +89,18 @@ export function createBroadcast(o: Options) {
   const hold = holder()
   let moment: (what: 'on' | 'off', run: Run) => void = () => {}
   const watch = new Watch()
-  let conf = settings.obs()
-  let target = { url: conf.url, password: settings.obsPassword() }
+  let common = settings.obs()
+  /** OBS 설정에, 지금 다루는 예배가 따로 고른 장면과 소리 입력을 얹은 것 */
+  function conf(): ObsSettings {
+    const { waitingScene, mainScene, audioInput } = prepare.service()
+    return {
+      ...common,
+      waitingScene: waitingScene ?? common.waitingScene,
+      mainScene: mainScene ?? common.mainScene,
+      audioInput: audioInput ?? common.audioInput,
+    }
+  }
+  let target = { url: common.url, password: settings.obsPassword() }
   let sound: { at: number; channels: Channel[] } | undefined
   let shot: string | undefined
   let tell = () => {}
@@ -108,7 +118,7 @@ export function createBroadcast(o: Options) {
           tell()
         },
         meters(inputs) {
-          const input = findRef(inputs, conf.audioInput)
+          const input = findRef(inputs, conf().audioInput)
           if (!input) return
           const t = now()
           const channels = input.levels
@@ -130,8 +140,8 @@ export function createBroadcast(o: Options) {
   let link = connect()
   settings.onObs(() => {
     if (closed) return
-    conf = settings.obs()
-    const next = { url: conf.url, password: settings.obsPassword() }
+    common = settings.obs()
+    const next = { url: common.url, password: settings.obsPassword() }
     // 비밀번호가 틀려 멈춘 것은 값이 같아도 한 번 더 붙어 본다(OBS 쪽을 고쳤을 수 있다)
     const stuck = link.seen.link === 'password'
     if (next.url !== target.url || next.password !== target.password || stuck) {
@@ -172,7 +182,7 @@ export function createBroadcast(o: Options) {
     replyMs: o.replyMs,
   })
   const air = createOnAir({
-    conf: () => conf,
+    conf,
     obs: () => link.seen,
     ask: (type, data) => link.ask(type, data),
     youtube,
@@ -233,7 +243,7 @@ export function createBroadcast(o: Options) {
   }, o.tickMs ?? TICK_MS)
 
   function soundMetrics(t: number, main: boolean): Metric[] {
-    const input = conf.audioInput
+    const input = conf().audioInput
     if (!input)
       return [{ id: 'sound', label: '소리', value: '–', sub: '설정에서 소리 입력을 고르세요' }]
     const channels = sound && t - sound.at <= SOUND_STALE_MS ? sound.channels : []
@@ -288,7 +298,7 @@ export function createBroadcast(o: Options) {
     const t = now()
     const s = link.seen
     const connected = s.link === 'on'
-    const waiting = showing(s, conf.waitingScene)
+    const waiting = showing(s, conf().waitingScene)
     const main = air.onMain()
     const today = prepare.status()
     const flow = air.status()
@@ -298,7 +308,7 @@ export function createBroadcast(o: Options) {
       streaming: s.streaming,
       reconnecting: s.reconnecting,
       onMain: main,
-      hasAudio: !!conf.audioInput,
+      hasAudio: !!conf().audioInput,
     })
     const alerts = [...seen, ...flow.alerts, ...today.alerts, ...shots.alerts(), ...pcAlerts(t)]
     const more = [...shots.metrics(), ...today.metrics, youtube.metric()]
@@ -386,7 +396,7 @@ export function createBroadcast(o: Options) {
     // OBS 는 다 뜬 뒤에야 연결을 받는다. 기다리다 또 누른 사람에게 엉뚱한 곳을 보라고 하지 않는다
     if (now() - launchedAt < LAUNCH_WAIT_MS)
       return { ok: true, already: true, text: 'OBS를 켜는 중입니다. 잠시 기다려 주세요.' }
-    const { exe } = conf
+    const { exe } = common
     if (!exists(exe)) return no('OBS를 찾지 못했습니다. 설정에서 OBS 위치를 확인해 주세요.')
     // OBS 는 비정상으로 꺼진 다음 켤 때 안전 모드로 켤지 묻는 창에서 멈춘다. 안전 모드는 WebSocket 을 끈다
     if (await running(win32.basename(exe)))
