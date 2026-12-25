@@ -149,7 +149,7 @@ test('준비부터 종료까지: 차례대로 눌러 유튜브 방송이 켜지�
   expect(action('start')).toMatchObject({
     label: '방송 시작',
     confirm:
-      '「가상 설교｜2026.12.27 주일2부예배」\n12/27 11:30 주일2부예배 · 공개\nOBS를 대기 화면으로 바꾸고 송출을 시작합니다.',
+      '「가상 설교｜2026.12.27 주일2부예배」\n12/27 11:30 주일2부예배\n공개 범위: 공개\nOBS를 대기 화면으로 바꾸고 송출을 시작합니다.',
   })
   obs.setScene('본 화면')
   expect(await press('start')).toEqual({
@@ -835,10 +835,52 @@ test('비공개로 알고 눌렀는데 공개로 바뀌어 있으면 시작하�
   yt.studio.share(made()[0].id, 'public')
   expect(await press('start')).toMatchObject({
     ok: false,
-    text: expect.stringContaining('비공개에서 바뀌어'),
+    text: expect.stringContaining('비공개에서 공개(으)로 바뀌어'),
   })
   expect(count('StartStream')).toBe(0)
   expect(await press('start')).toMatchObject({ ok: true })
+})
+
+test('준비하기 전에는 설정의, 준비한 뒤에는 유튜브의 공개 범위를 보이고, 둘이 다르면 고치는 법과 함께 알린다', async () => {
+  set({ privacy: 'public' })
+  expect(metric('privacy')).toMatchObject({ value: '공개', sub: '설정' })
+  expect(today().privacy).toBe('public')
+  await ready()
+  await broadcast.air.recheck()
+  const check = () => broadcast.air.checks().list.find((c) => c.id === 'privacy')
+  expect(check()).toMatchObject({ state: 'ok', text: '공개' })
+  expect(alert('privacy')).toBeUndefined()
+
+  // 설정만 바꾸고 다시 준비하지 않은 채로는 옛 공개 범위로 나간다. 저절로 다시 점검한다
+  set({ privacy: 'unlisted' })
+  await broadcast.air.tick()
+  const wrong = '설정은 일부 공개, 유튜브는 공개입니다. [다시 준비]를 누르면 설정대로 바뀝니다.'
+  expect(metric('privacy')).toMatchObject({ value: '공개', sub: '유튜브' })
+  expect(check()).toMatchObject({ state: 'warn', text: wrong })
+  expect(alert('privacy')).toMatchObject({ level: 'warn', text: `공개 범위: ${wrong}` })
+  expect(action('start').confirm).toContain(`공개 범위: 공개\n${wrong}`)
+  await ready({})
+  await broadcast.air.tick()
+  expect(metric('privacy')).toMatchObject({ value: '일부 공개', sub: '유튜브' })
+  expect(check()).toMatchObject({ state: 'ok' })
+  expect(alert('privacy')).toBeUndefined()
+
+  // 스튜디오에서 바꾼 것은 [다시 준비]가 되돌리지 않으므로 그렇게 말하지 않는다
+  yt.studio.share(made()[0].id, 'public')
+  await broadcast.air.recheck()
+  expect(check()?.text).toBe(
+    '설정은 일부 공개, 유튜브는 공개입니다. 맞지 않으면 스튜디오에서 바꿔 주세요.',
+  )
+})
+
+test('일부 공개로 알고 눌렀는데 공개로 바뀌어 있어도 시작하지 않는다', async () => {
+  await ready({ privacy: 'unlisted' })
+  yt.studio.share(made()[0].id, 'public')
+  expect(await press('start')).toMatchObject({
+    ok: false,
+    text: expect.stringContaining('일부 공개에서 공개(으)로 바뀌어'),
+  })
+  expect(count('StartStream')).toBe(0)
 })
 
 test('저장하지 못해도 방송은 끝까지 끝낸다', async () => {

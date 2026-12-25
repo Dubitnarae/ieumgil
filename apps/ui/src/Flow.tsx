@@ -1,5 +1,6 @@
 // 예배 버튼 줄: 예배 때 누르는 버튼을 누르는 차례대로 늘어놓는다. 자리와 크기가 바뀌지 않아 두 번 눌러도 옆 버튼이 눌리지 않는다.
 import type { ModuleView } from '../../../packages/shared/api.ts'
+import { Openness } from './parts.tsx'
 import { run, useCan } from './store.ts'
 
 /** 이 줄에 놓는 방송 모듈의 동작, 누르는 차례대로 */
@@ -12,7 +13,8 @@ export function Flow({ modules, fill }: { modules: ModuleView[]; fill: () => voi
   const list = FLOW.flatMap((id) => broadcast?.status.actions.find((a) => a.id === id) ?? [])
   if (!list.length || !can) return null
   const turn = list.find((a) => a.next)
-  const today = broadcast?.status.metrics.find((x) => x.id === 'today')
+  const metric = (id: string) => broadcast?.status.metrics.find((x) => x.id === id)
+  const [today, privacy] = [metric('today'), metric('privacy')]
   return (
     <section className="flow" aria-label="예배 버튼">
       <div className="flow-row">
@@ -32,7 +34,7 @@ export function Flow({ modules, fill }: { modules: ModuleView[]; fill: () => voi
       {/* 예배가 여럿이면 지금 누르는 버튼이 어느 예배의 것인지 알아야 한다 */}
       {today?.sub && (
         <p>
-          <b>{today.sub}</b>
+          <b>{today.sub}</b> {privacy && <Openness name={privacy.value} />}
         </p>
       )}
       {turn?.blocked && <p>{turn.blocked}</p>}

@@ -156,6 +156,7 @@ test('방송 준비: 비공개 방송을 만들어 전용 키에 걸고, 재생�
     serviceId: 'sunday2',
     turns: [{ id: 'sunday2', name: '주일2부예배', day: '2026-12-27', start: '11:30' }],
     picked: false,
+    privacy: 'private',
     state: 'ready',
     sermon: '가상 설교',
     passage: '가상복음 1:1',

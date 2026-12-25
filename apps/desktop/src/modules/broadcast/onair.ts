@@ -6,12 +6,11 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import {
   CHECKS,
   findRef,
-  PRIVACIES,
+  privacyName,
   type Check,
   type ChecksView,
   type ObsRef,
   type ObsSettings,
-  type Privacy,
 } from '../../../../../packages/shared/api.ts'
 import type {
   ActionInfo,
@@ -451,12 +450,8 @@ export function createOnAir(o: Options) {
     add('login', trouble ? 'bad' : 'ok', trouble || `「${youtube.view().channel?.name ?? ''}」`)
     list.push(...remote)
     if (usable(run) && run.seen) {
-      const { privacy } = run.seen
-      add(
-        'privacy',
-        priv(run) ? 'warn' : 'ok',
-        priv(run) ? TEXT.private : PRIVACIES[privacy as Privacy],
-      )
+      const wrong = [prepare.differs(run), priv(run) ? TEXT.private : ''].filter(Boolean).join(' ')
+      add('privacy', wrong ? 'warn' : 'ok', wrong || privacyName(run.seen.privacy))
     }
     return list
   }
@@ -477,6 +472,7 @@ export function createOnAir(o: Options) {
     const next = JSON.stringify([
       ...[obs().link, youtube.view().state, streamKey.streamId(), waitingScene, mainScene],
       ...[run.key, run.state, run.broadcastId, isDay(run)],
+      ...[prepare.serviceOf(run).privacy, run.seen?.privacy],
     ])
     if (!force && next === mark && !worked && Math.abs(now() - checks.at) < CHECK_MS) return
     mark = next
@@ -543,7 +539,7 @@ export function createOnAir(o: Options) {
       await match()
       return ours === false ? no('다른 스트림 키로 이미 송출 중입니다.') : ALREADY
     }
-    const secret = priv(current())
+    const asked = current().seen?.privacy
     // 미리 점검한 결과는 믿지 않고 새로 본다
     const list = await inspect(false)
     keepChecks(list)
@@ -553,9 +549,10 @@ export function createOnAir(o: Options) {
     halt()
     const run = current()
     // 확인창은 앞서 읽은 공개 범위로 물었다
-    if (secret && !priv(run))
+    const found = run.seen?.privacy
+    if (asked && asked !== found)
       return no(
-        '공개 범위가 비공개에서 바뀌어 있어 시작하지 않았습니다. 확인하고 다시 눌러 주세요.',
+        `공개 범위가 ${privacyName(asked)}에서 ${privacyName(found)}(으)로 바뀌어 있어 시작하지 않았습니다. 확인하고 다시 눌러 주세요.`,
       )
     const { waitingScene, mainScene } = conf()
     const first = run.state === 'live' && run.onMain && mainScene ? mainScene : waitingScene
@@ -767,8 +764,9 @@ export function createOnAir(o: Options) {
           const first = run.onMain && conf().mainScene ? '본 화면' : '대기 화면'
           lines.push(`끊긴 방송을 같은 유튜브 방송으로 다시 보냅니다. ${first}부터 나갑니다.`)
         } else {
-          const privacy = PRIVACIES[run.seen?.privacy as Privacy] ?? '공개 범위 모름'
-          lines.push(`${short(run.day)} ${start} ${name} · ${privacy}`)
+          lines.push(`${short(run.day)} ${start} ${name}`)
+          lines.push(`공개 범위: ${privacyName(run.seen?.privacy)}`)
+          if (prepare.differs(run)) lines.push(prepare.differs(run))
           if (!isDay(run)) lines.push('오늘 예배가 아닙니다. 시험으로만 해 주세요.')
           lines.push('OBS를 대기 화면으로 바꾸고 송출을 시작합니다.')
         }
@@ -978,6 +976,8 @@ export function createOnAir(o: Options) {
     const login = youtube.view().state
     after('yt-login', login === 'expired' || login === 'other', 0, 'bad', youtube.trouble())
     after('private', priv(run) && (live || (startable(run) && isDay(run))), 0, 'warn', TEXT.private)
+    const differs = startable(run) && isDay(run) ? prepare.differs(run) : ''
+    after('privacy', !!differs, 0, 'warn', `공개 범위: ${differs}`)
     if (failed && failed.run === run.key && t - failed.at < FAILED_MS)
       list.push({ id: 'start-failed', level: 'bad', text: failed.text, at: failed.at, once: true })
     // 점검에서 걸린 것은 오늘 회차가 준비된 날에만 알린다. 예배가 없는 날 OBS 가 꺼진 것은 문제가 아니다

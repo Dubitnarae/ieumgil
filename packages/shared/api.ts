@@ -223,6 +223,7 @@ export const PRIVACIES: Record<Privacy, string> = {
   unlisted: '일부 공개',
   public: '공개',
 }
+export const privacyName = (p: string | undefined) => PRIVACIES[p as Privacy] ?? '모름'
 /** 예배 종류. 방송을 만들 때 쓰는 값이다 */
 export type ServiceSettings = {
   id: string
@@ -285,6 +286,8 @@ export type RunView = {
   turns: { id: string; name: string; day: string; start: string }[]
   /** 때에 맞는 예배가 아니라 사람이 고른 것인지 */
   picked: boolean
+  /** 설정에 정해 둔 공개 범위. 준비한 방송의 것은 broadcast 에 있다 */
+  privacy: Privacy
   state: keyof typeof RUN_STATES
   sermon: string
   passage: string

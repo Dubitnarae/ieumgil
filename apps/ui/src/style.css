@@ -403,6 +403,18 @@ small {
 .run-stopped {
   color: var(--warn);
 }
+.open {
+  padding: 1px 8px;
+  border: 1px solid currentcolor;
+  border-radius: 6px;
+  color: #b9a5ff;
+}
+.open[data-name='공개'] {
+  color: #4fd163;
+}
+.open[data-name='일부 공개'] {
+  color: var(--warn);
+}
 .preview {
   padding: 10px 12px;
   background: var(--surface2);

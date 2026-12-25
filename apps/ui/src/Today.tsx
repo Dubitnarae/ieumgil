@@ -4,19 +4,18 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   CHECKS,
-  PRIVACIES,
+  privacyName,
   RUN_STATES,
   STEPS,
   type Check,
   type ChecksView,
-  type Privacy,
   type RunView,
 } from '../../../packages/shared/api.ts'
 import type { ActionInfo } from '../../../packages/shared/module.ts'
 import { makeTitle, TITLE_MAX, titleProblem } from '../../../packages/shared/title.ts'
 import { HEIGHT, sheet, toJpg, WIDTH } from './draw.ts'
 import { forgetWorks, Maker, useWork } from './Maker.tsx'
-import { Actions, clock, copy, onDay, usePoll } from './parts.tsx'
+import { Actions, clock, copy, onDay, Openness, usePoll } from './parts.tsx'
 import { Report } from './Report.tsx'
 import { api, run as start, toast, useCan, useStore } from './store.ts'
 
@@ -118,7 +117,11 @@ function Run(p: Props & { run: RunView; load: () => Promise<void> }) {
         <b>
           {onDay(run.day)} {run.start}
         </b>{' '}
-        {run.service} · <b className={`run-${run.state}`}>{RUN_STATES[run.state]}</b>
+        {run.service} · <b className={`run-${run.state}`}>{RUN_STATES[run.state]}</b> ·{' '}
+        <Openness name={privacyName(run.broadcast?.privacy || run.privacy)} />{' '}
+        <small>
+          {run.broadcast ? '유튜브에 있는 방송의 공개 범위' : '설정 → 예배 종류에서 정한 공개 범위'}
+        </small>
       </p>
       {can && run.turns.length > 1 && run.state !== 'live' && <Turns run={run} load={load} />}
       {run.state === 'done' ? <After run={run} /> : run.state !== 'live' && <Checks />}
@@ -318,8 +321,7 @@ function Watch({ title, url, privacy, readAt }: NonNullable<RunView['broadcast']
         {/* 위의 미리보기는 아직 누르지 않은 글일 수 있다 */}
         <small>지금 유튜브에 있는 제목: {title}</small>
         <small>
-          공개 범위: {PRIVACIES[privacy as Privacy] ?? '모름'} ({readTime(readAt)}에 유튜브에서
-          읽음)
+          공개 범위: {privacyName(privacy)} ({readTime(readAt)}에 유튜브에서 읽음)
         </small>
       </label>
       <div className="actions">

@@ -4,6 +4,7 @@
 // 이어서 하고, 방송은 하나만 생긴다.
 import {
   PRIVACIES,
+  privacyName,
   RUN_STATES,
   STEPS,
   type LastBroadcast,
@@ -742,6 +743,21 @@ export function createPrepare(o: Options) {
     )
   }
 
+  /** 유튜브에서 읽은 공개 범위. 준비한 방송이 없거나 아직 읽지 못했으면 undefined */
+  const real = (run: Run) => (run.broadcastId && !foreign(run) ? run.seen?.privacy : undefined)
+  /** 설정과 유튜브의 공개 범위가 다르면 그 글과 고치는 법. 같으면 빈 글 */
+  function differs(run: Run) {
+    const { privacy } = serviceOf(run)
+    const has = real(run)
+    if (!has || has === privacy) return ''
+    // [다시 준비]는 설정을 바꿨을 때만 고치고, 스튜디오에서 사람이 바꾼 것은 그대로 둔다
+    const how =
+      run.state !== 'live' && privacy !== run.privacy
+        ? '[다시 준비]를 누르면 설정대로 바뀝니다.'
+        : '맞지 않으면 스튜디오에서 바꿔 주세요.'
+    return `설정은 ${privacyName(privacy)}, 유튜브는 ${privacyName(has)}입니다. ${how}`
+  }
+
   function stateOf(run: Run): RunView['state'] {
     if (doing?.run === run.key) return 'preparing'
     if (foreign(run) || run.state === 'removed') return 'planned'
@@ -760,10 +776,10 @@ export function createPrepare(o: Options) {
 
   return {
     /** 방송 모듈의 상태에 더할 것. 1초에 10번까지 불리므로 DB 와 파일을 읽지 않는다 */
-    status(): { alerts: Alert[]; actions: ActionInfo[]; metric: Metric } {
+    status(): { alerts: Alert[]; actions: ActionInfo[]; metrics: Metric[] } {
       const r = current()
       const state = stateOf(r)
-      const { name, start } = serviceOf(r)
+      const { name, start, privacy } = serviceOf(r)
       const alerts: Alert[] = []
       if (state === 'stopped') {
         const step = stepsOf(r).find((s) => s.state === 'failed' || s.state === 'left')
@@ -786,12 +802,20 @@ export function createPrepare(o: Options) {
             ...(blocked ? { blocked } : { confirm: a.confirm?.() }),
           }
         }),
-        metric: {
-          id: 'today',
-          label: '오늘 방송',
-          value: RUN_STATES[state],
-          sub: `${short(r.day)} ${start} ${name}`,
-        },
+        metrics: [
+          {
+            id: 'today',
+            label: '오늘 방송',
+            value: RUN_STATES[state],
+            sub: `${short(r.day)} ${start} ${name}`,
+          },
+          {
+            id: 'privacy',
+            label: '공개 범위',
+            value: privacyName(real(r) ?? privacy),
+            sub: real(r) ? '유튜브' : '설정',
+          },
+        ],
       }
     },
     run,
@@ -813,6 +837,7 @@ export function createPrepare(o: Options) {
       if (t - run.startedAt <= LEFT_MS) closedAt.set(run.key, t)
     },
     stale,
+    differs,
     others,
     look,
     /** 방송 준비를 하는 중인지 */
@@ -841,7 +866,7 @@ export function createPrepare(o: Options) {
     today(): RunView {
       const saved = current()
       const r = foreign(saved) ? { ...saved, ...noBroadcast(), steps: {} } : saved
-      const { id, name, start, church, cardName, role, preacher } = serviceOf(r)
+      const { id, name, start, privacy, church, cardName, role, preacher } = serviceOf(r)
       return {
         key: r.key,
         day: r.day,
@@ -852,6 +877,7 @@ export function createPrepare(o: Options) {
           ...{ id: x.service.id, name: x.service.name, day: x.day, start: x.service.start },
         })),
         picked: chosen(),
+        privacy,
         state: stateOf(saved),
         sermon: r.sermon,
         passage: r.passage,

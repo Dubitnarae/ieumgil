@@ -82,6 +82,13 @@ export function useUnsaved(id: string, edit: Edit | null, stays = false) {
   useEffect(() => () => (stays ? undefined : noteEdit(key, null)), [key, stays])
 }
 
+/** 공개 범위의 이름을 저마다 다른 색으로. 글을 읽지 않고 지나쳐도 다른 때와 다른 것이 보이게 */
+export const Openness = ({ name }: { name: string }) => (
+  <b className="open" data-name={name}>
+    {name}
+  </b>
+)
+
 export function Qr({ text }: { text: string }) {
   const { data, size } = encode(text, { border: 2 })
   const path = data

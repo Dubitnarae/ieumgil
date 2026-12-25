@@ -294,7 +294,7 @@ export function createBroadcast(o: Options) {
       hasAudio: !!conf.audioInput,
     })
     const alerts = [...seen, ...flow.alerts, ...today.alerts, ...shots.alerts(), ...pcAlerts(t)]
-    const more = [...shots.metrics(), today.metric, youtube.metric()]
+    const more = [...shots.metrics(), ...today.metrics, youtube.metric()]
     const worst: Level = alerts.some((a) => a.level === 'bad')
       ? 'bad'
       : alerts.length
