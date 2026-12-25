@@ -451,7 +451,11 @@ export function createSupport(o: Options) {
       now
         ? {
             stage: now.tunnel ? 'on' : now.failed ? 'retrying' : 'starting',
-            url: me.local && now.tunnel ? `${now.tunnel.url}/#${now.key.text}` : '',
+            // 요청할 수 있는 사람에게만 링크를 준다. 지원 쪽도 여기로 상태를 받는다
+            url:
+              now.tunnel && !me.support && (me.local || me.role === 'admin')
+                ? `${now.tunnel.url}/#${now.key.text}`
+                : '',
             until: now.until,
             watching: o.watching(),
             problem: now.problem,

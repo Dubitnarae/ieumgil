@@ -257,7 +257,9 @@ export function App() {
         {board?.demo && (
           <p className="demo" role="status">
             <b>연습 모드 — 실제 방송이 아닙니다.</b> OBS와 유튜브로 아무것도 나가지 않습니다.
-            {me?.local && <button onClick={() => void setDemo(false)}>연습 끝내기</button>}
+            {(me?.local || me?.role === 'admin') && !me.support && (
+              <button onClick={() => void setDemo(false)}>연습 끝내기</button>
+            )}
           </p>
         )}
         <SupportBar />

@@ -8,6 +8,7 @@ import type {
   ModuleStatus,
   Param,
   Params,
+  PhoneScreen,
   Role,
 } from './module.ts'
 import type { Card } from './thumb.ts'
@@ -436,18 +437,20 @@ export type Api = {
   /** 마친 회차의 요약. 없으면 null */
   report: (run: string) => ReportView | null
   setTodo: (run: string, id: TodoId, on: boolean) => ReportView
-  /** 개발자에게 줄 기록(JSON). 사람·교회·채널 이름과 제목은 가린다. 방송실 PC 의 관리자만 */
+  /** 개발자에게 줄 기록(JSON). 사람·교회·채널 이름과 제목은 가린다. 관리자만 */
   exportJournal: () => string
   /** 화면에서 난 오류를 기록에 남긴다 */
   logError: (text: string) => void
   settings: () => SettingsView
   /** 검사해서 저장하고 새 설정을 돌려준다. OBS 주소·비밀번호·위치는 방송실 PC 에서만 바꾼다 */
   saveObs: (input: ObsInput) => SettingsView
-  /** 자막(ProPresenter)의 주소. 방송실 PC 의 관리자만 */
+  /** 자막(ProPresenter)의 주소. 관리자만 */
   saveSubtitle: (input: SubtitleInput) => SettingsView
   /** 이어진 프로그램의 화면을 이음길 창 안의 그 자리에 연다. box 가 null 이면 닫고, shown 이 false 면 잠시 치운다.
    *  방송실 PC 의 이음길 창에서만 */
   showProgram: (module: string, box: Box | null, shown: boolean) => void
+  /** 휴대폰에서 새 탭으로 열 이어진 프로그램의 화면. 보기 역할은 못 연다 */
+  phoneScreen: (module: string) => PhoneScreen
   /** OBS 에서 읽은 장면과 입력. 연결 전이면 null */
   obsChoices: () => ObsChoices | null
   /** 모듈의 작은 화면 미리보기. 없으면 null */
@@ -466,6 +469,7 @@ export type Api = {
   youtubeDisconnect: () => string
   /** again 이 true 면 이미 있어도 새로 만들어 바꾼다 */
   makeStreamKey: (again: boolean) => string
+  /** 아래 둘은 휴대폰의 관리자도 한다 */
   putStreamKey: () => string
   restoreStreamKey: () => string
   /** 예배 종류를 읽고 바꾸는 것은 관리자만. 저장하면 새 값을 돌려준다 */
@@ -490,11 +494,11 @@ export type Api = {
   shotImage: (id: number, small: boolean) => string
   /** 지금 회차에 넣어 둔 썸네일 그림(data URL). 없으면 null */
   thumbnail: () => string | null
-  /** 연습 모드를 켜고 끈다. 방송실 PC 에서만. 바뀌면 연결이 끊겼다가 다시 이어진다 */
+  /** 연습 모드를 켜고 끈다. 휴대폰에서는 관리자만. 바뀌면 연결이 끊겼다가 다시 이어진다 */
   setDemo: (on: boolean) => string
   /** 새 버전. 없으면 null */
   update: () => UpdateState | null
-  /** 아래 둘은 방송실 PC 의 관리자만. 새 버전이 있으면 true */
+  /** 아래 둘은 관리자만. 새 버전이 있으면 true */
   checkUpdate: () => boolean
   /** 다 받으면 답한다. 방송 중에는 받지 않는다 */
   downloadUpdate: () => void
@@ -529,7 +533,7 @@ export type Api = {
   login: (name: string, pin: string) => string
   resume: (token: string) => boolean
   logout: () => void
-  /** 원격 지원을 연다. 방송실 PC 에서만. 열리거나 실패할 때까지 기다린다.
+  /** 원격 지원을 연다. 휴대폰에서는 관리자만. 열리거나 실패할 때까지 기다린다.
    *  names 가 true 면 사람·채널 이름과 화면 그림도 보낸다 */
   startSupport: (problem: string, names: boolean) => void
   /** 보기 역할만 빼고 누구나 끝낼 수 있다 */

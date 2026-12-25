@@ -1,15 +1,20 @@
 // 이어진 프로그램의 화면을 이음길 창 안에 연다. 화면은 본체가 이 자리 위에 얹고, 여기서는 자리만 알려 준다.
+// 휴대폰에는 얹을 수 없어, 그 프로그램이 다른 기기에 내주는 화면을 새 탭으로 연다.
 import { useEffect, useRef, useState } from 'react'
+import type { PhoneScreen } from '../../../packages/shared/module.ts'
+import { usePoll } from './parts.tsx'
 import { api, toast, useStore } from './store.ts'
 
 const LOOK_MS = 100
+const PHONE_MS = 5000
 /** 이보다 조금 보이면 치운다 */
 const LEAST = 80
 
 export function Program({ id, name }: { id: string; name: string }) {
   const [open, setOpen] = useState(false)
-  const local = useStore((s) => !!s.me?.local)
-  if (!local) return null
+  const me = useStore((s) => s.me)
+  if (!me || me.support || (!me.local && me.role === 'viewer')) return null
+  if (!me.local) return <Tab id={id} />
   return (
     <>
       <div className="actions">
@@ -19,6 +24,29 @@ export function Program({ id, name }: { id: string; name: string }) {
       </div>
       {open && <Place id={id} name={name} />}
     </>
+  )
+}
+
+function Tab({ id }: { id: string }) {
+  const [screen, setScreen] = useState<PhoneScreen | null>(null)
+  // 누른 뒤에 물으면 휴대폰이 새 탭을 막으므로 미리 물어 둔다
+  usePoll(() => void api.phoneScreen(id).then(setScreen, () => {}), PHONE_MS)
+  if (!screen) return null
+  const { url, note } = screen
+  return (
+    <div className="action">
+      {url && (
+        <a
+          className="button"
+          href={url.startsWith(':') ? `http://${location.hostname}${url}` : url}
+          target="_blank"
+          rel="noreferrer"
+        >
+          화면 열기(새 탭)
+        </a>
+      )}
+      <small>{note}</small>
+    </div>
   )
 }
 

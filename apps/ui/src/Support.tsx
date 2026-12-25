@@ -1,7 +1,7 @@
 // 원격 지원: 설정의 요청 칸, 지원 중 띠, 지원 쪽이 보낸 글과 제안 카드, 지원 쪽이 쓰는 칸
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { SupportItem } from '../../../packages/shared/api.ts'
-import { clock, Modal, Qr } from './parts.tsx'
+import { clock, copy, Modal, Qr } from './parts.tsx'
 import { api, ask, ready, settle, toast, useStore } from './store.ts'
 
 const fail = (e: Error) => toast(e.message)
@@ -181,19 +181,12 @@ function Reason({ why }: { why: { label: string; answer: (reason: string) => voi
 
 /** 설정의 「원격 지원」 칸. 교회에서 개발자를 부를 때 쓴다 */
 export function Support() {
-  const local = useStore((s) => s.me?.local)
+  const mine = useStore((s) => s.me?.local || s.me?.role === 'admin')
   const support = useStore((s) => s.support)
   const [problem, setProblem] = useState('')
   const [names, setNames] = useState(false)
-  if (!local) return null
-  const copy = async (url: string) => {
-    try {
-      await navigator.clipboard.writeText(url)
-      toast('링크를 복사했습니다. 카카오톡에 붙여 넣어 보내 주세요.')
-    } catch (e) {
-      fail(e as Error)
-    }
-  }
+  const link = useRef<HTMLInputElement>(null)
+  if (!mine) return null
   return (
     <section className="card">
       <h2>원격 지원</h2>
@@ -244,8 +237,19 @@ export function Support() {
           <p>
             아래 링크를 <b>개발자에게만</b> 보내 주세요. 링크가 있으면 누구나 볼 수 있습니다.
           </p>
+          <div className="form">
+            <label>
+              <span>링크</span>
+              <input ref={link} readOnly value={support.url} />
+            </label>
+          </div>
           <div className="actions">
-            <button className="primary" onClick={() => void copy(support.url)}>
+            <button
+              className="primary"
+              onClick={() =>
+                void copy(link.current, '링크를 복사했습니다. 카카오톡에 붙여 넣어 보내 주세요.')
+              }
+            >
               링크 복사
             </button>
           </div>

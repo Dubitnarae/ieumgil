@@ -123,7 +123,7 @@ export function Journal({ recent, names }: { recent: JournalItem[]; names: Map<s
           </li>
         ))}
       </ul>
-      {me?.local && me.role === 'admin' && (
+      {me?.role === 'admin' && !support && (
         <div className="action">
           <button onClick={() => void save()}>개발자에게 줄 기록 저장</button>
           <small>문제가 생겼을 때 보낼 파일입니다. 사람·교회 이름과 제목은 가립니다.</small>

@@ -259,14 +259,18 @@ export async function startServer(o: Options) {
     if (!o.broadcast) throw new Error('방송 모듈이 없습니다.')
     return o.broadcast
   }
-  /** 유튜브 연결과 스트림 키는 방송실 PC 의 관리자만 바꾼다. 휴대폰은 암호화되지 않은 Wi-Fi 로 붙고(Phase 6),
-   *  로그인 창도 이 PC 의 브라우저에 뜬다 */
-  async function setUp(me: Me, job: (b: BroadcastModule) => Done | Promise<Done>) {
+  async function keyJob(me: Me, job: (b: BroadcastModule) => Done | Promise<Done>) {
     adminOnly(me)
-    if (!me.local) throw new Error('유튜브와 스트림 키는 방송실 PC에서만 바꿀 수 있습니다.')
     const { text, note } = await job(onAir())
     if (note) noteSetting(me, note)
     return text
+  }
+  /** 유튜브 연결과 새 스트림 키는 방송실 PC 의 관리자만 바꾼다. 휴대폰은 암호화되지 않은 Wi-Fi 로 붙고(Phase 6),
+   *  로그인 창도 이 PC 의 브라우저에 뜬다 */
+  async function setUp(me: Me, job: (b: BroadcastModule) => Done | Promise<Done>) {
+    adminOnly(me)
+    if (!me.local) throw new Error('유튜브 연결과 새 키는 방송실 PC에서만 바꿀 수 있습니다.')
+    return keyJob(me, job)
   }
 
   /** 방송을 마감하려면 로그인이 있어야 한다. 쓸 수 있는 로그인이 없으면 막지 않는다(새로 시작하는 길) */
@@ -277,7 +281,6 @@ export async function startServer(o: Options) {
 
   function updates(me: Me) {
     adminOnly(me)
-    if (!me.local) throw new Error('업데이트는 방송실 PC에서만 할 수 있습니다.')
     if (!updater) throw new Error('설치한 이음길에서만 새 버전을 받을 수 있습니다.')
     return updater
   }
@@ -535,7 +538,6 @@ export async function startServer(o: Options) {
     },
     exportJournal(me) {
       adminOnly(me)
-      if (!me.local) throw new Error('기록은 방송실 PC에서만 내보낼 수 있습니다.')
       // 이름을 가리는 동안 1초쯤 다른 일을 못 한다
       if (o.broadcast?.air.onAir())
         throw new Error('방송이 끝난 뒤에 내보내 주세요. 방송 중에는 원격 지원을 써 주세요.')
@@ -561,7 +563,6 @@ export async function startServer(o: Options) {
     },
     saveSubtitle(me, input) {
       adminOnly(me)
-      if (!me.local) throw new Error('자막 주소는 방송실 PC에서만 바꿀 수 있습니다.')
       // 연습하다가 진짜 자막 PC 에 붙지 않게
       if (demo) throw new Error('연습 모드에서는 자막 주소를 바꿀 수 없습니다.')
       const names = settings.saveSubtitle(input)
@@ -576,6 +577,13 @@ export async function startServer(o: Options) {
       const box = right ? { x: sides[0], y: sides[1], width: sides[2], height: sides[3] } : null
       const ui = o.modules.find((m) => m.info.id === String(id))?.info.ui ?? ''
       o.showProgram?.(String(id), ui, box, shown === true, demo)
+    },
+    async phoneScreen(me, id) {
+      if (me.role === 'viewer') throw new Error(VIEW_ONLY)
+      // 연습하다가 진짜 믹서와 조명을 만지지 않게
+      if (demo) return { url: '', note: '연습 모드에서는 실제 프로그램의 화면을 열지 않습니다.' }
+      const found = o.modules.find((m) => m.info.id === String(id))
+      return (await found?.phone?.()) ?? { url: '', note: '휴대폰에서 열 화면이 없습니다.' }
     },
     obsChoices: () => o.broadcast?.choices() ?? null,
     preview: (me, id) =>
@@ -598,8 +606,8 @@ export async function startServer(o: Options) {
         return b.youtube.disconnect()
       }),
     makeStreamKey: (me, again) => setUp(me, (b) => b.streamKey.make(again === true)),
-    putStreamKey: (me) => setUp(me, (b) => b.streamKey.put()),
-    restoreStreamKey: (me) => setUp(me, (b) => b.streamKey.restore()),
+    putStreamKey: (me) => keyJob(me, (b) => b.streamKey.put()),
+    restoreStreamKey: (me) => keyJob(me, (b) => b.streamKey.restore()),
     services(me) {
       adminOnly(me)
       return onAir().prepare.services()
@@ -641,8 +649,8 @@ export async function startServer(o: Options) {
       return onAir().air.recheck()
     },
     setDemo(me, on) {
-      if (!me.local || me.role === 'viewer')
-        throw new Error('연습 모드는 방송실 PC에서만 켜고 끌 수 있습니다.')
+      if (me.role !== 'admin' && !(me.local && me.role === 'volunteer'))
+        throw new Error('휴대폰에서는 관리자만 연습 모드를 켜고 끌 수 있습니다.')
       if (!o.setDemo) throw new Error('연습 모드가 없습니다.')
       return o.setDemo(on === true)
     },
@@ -731,8 +739,8 @@ export async function startServer(o: Options) {
     // 휴대폰은 answer 에서 내보낸다. 방송실 PC 는 나갈 것이 없다
     logout: () => {},
     startSupport(me, problem, names) {
-      if (!me.local || me.role === 'viewer')
-        throw new Error('원격 지원은 방송실 PC에서만 요청할 수 있습니다.')
+      if (me.role !== 'admin' && !(me.local && me.role === 'volunteer'))
+        throw new Error('휴대폰에서는 관리자만 원격 지원을 요청할 수 있습니다.')
       return support.start(String(problem ?? ''), names === true, me.name)
     },
     stopSupport(me) {

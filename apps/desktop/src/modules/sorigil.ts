@@ -55,6 +55,10 @@ export function createSorigil({ db, now = Date.now }: Options): Module {
         ...{ metrics: [], alerts: [], actions: [] },
       }
     },
+    phone: async () => ({
+      url: UI,
+      note: '휴대폰에서 한 체크는 이음길의 예배 요약에 들어가지 않습니다.',
+    }),
     onChange: (f) => void (tell = f),
     run: async () => ({ ok: false, need: 'no', text: '소리길에는 누를 동작이 없습니다.' }),
     report(raw) {

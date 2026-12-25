@@ -138,7 +138,7 @@ test('휴대폰처럼 이 PC 가 아니면 OBS 주소·비밀번호·위치를 �
   expect(() => saveObs({ ...phone, local: true, role: 'viewer' }, OBS_DEFAULT)).toThrow('관리자만')
 })
 
-test('자막 주소는 방송실 PC 의 관리자만 바꾸고, 기록에는 주소를 적지 않는다', async () => {
+test('자막 주소는 관리자만 바꾸고, 기록에는 주소를 적지 않는다', async () => {
   const { seen, call } = await join1()
   const input = { host: '192.168.0.50', port: 50002 }
   expect((await call('saveSubtitle', input)).value.subtitle).toEqual(input)
@@ -146,7 +146,7 @@ test('자막 주소는 방송실 PC 의 관리자만 바꾸고, 기록에는 주
     expect(seen.journal.at(-1)?.text).toBe('설정: 자막 주소, 포트을(를) 바꿨습니다'),
   )
   const phone: Me = { name: '휴대폰', role: 'admin', local: false }
-  expect(() => server.api.saveSubtitle(phone, input)).toThrow('방송실 PC에서만')
+  expect(server.api.saveSubtitle(phone, input)).toMatchObject({ subtitle: input })
   expect(() =>
     server.api.saveSubtitle({ ...phone, local: true, role: 'volunteer' }, input),
   ).toThrow('관리자만')

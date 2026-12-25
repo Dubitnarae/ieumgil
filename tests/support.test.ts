@@ -347,7 +347,7 @@ test('끝내거나 한 시간이 지나거나 터널이 끊기거나 이음길�
   expect((await pc.call('startSupport', 'x', false)).error).toContain('이미')
   const viewer: Me = { ...VOLUNTEER, role: 'viewer' }
   expect(() => server.api.stopSupport(viewer)).toThrow('보기만')
-  expect(() => server.api.startSupport(VOLUNTEER, 'x', false)).toThrow('방송실 PC에서만')
+  expect(() => server.api.startSupport(VOLUNTEER, 'x', false)).toThrow('관리자만')
   const dev = await enter(one.url, one.key)
   const gone = once(dev.ws, 'close')
   // 봉사자도 휴대폰에서 끝낼 수 있다

@@ -90,6 +90,10 @@ export type ActionResult =
   | { ok: true; text: string; already?: boolean }
   | { ok: false; need: 'confirm' | 'no'; text: string }
 
+/** url 이 ":8130/app/" 처럼 포트로 시작하면 이음길이 켜진 PC 의 것이고, 빈 글이면 지금은 열 수 없다.
+ *  note: 여는 데 필요한 것이나, 열 수 없을 때 켜는 방법 */
+export type PhoneScreen = { url: string; note: string }
+
 export type Module = {
   info: ModuleInfo
   status: () => ModuleStatus
@@ -104,4 +108,6 @@ export type Module = {
   /** 안에 든 모듈만: 이음길 창에 연 그 모듈의 화면이 알려 온 기록을 읽는다. 모양이 어긋나면 던진다.
    *  sum 이 있으면 예배 요약에 넣는다. 같은 sum 은 마지막 것만 */
   report?: (raw: unknown) => { who: string; text: string; sum?: string }
+  /** 휴대폰에서 새 탭으로 열 화면 */
+  phone?: () => Promise<PhoneScreen>
 }

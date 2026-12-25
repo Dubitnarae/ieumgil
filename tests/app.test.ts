@@ -202,7 +202,7 @@ test('npm run demo 로 켜면 연습 모드만 되고 실제 장비에는 붙지
   expect([obs.joins, yt.requests.length]).toEqual([0, 0])
 })
 
-test('새 버전은 방송실 PC 의 관리자만 확인하고, 설치하지 않은 앱에서는 받지 않는다', async () => {
+test('새 버전은 관리자만 확인하고, 설치하지 않은 앱에서는 받지 않는다', async () => {
   const app = await start()
   const { call } = await connect(app.url)
   expect((await call('checkUpdate')).error).toContain('설치한 이음길에서만')
@@ -234,7 +234,7 @@ test('갑자기 꺼져 남은 연습 폴더는 다음 연습 때 지우고, 요�
 test('연습 모드로 바꾸고 돌아와도 들어온 휴대폰은 PIN 을 다시 넣지 않고, 연습에서는 PIN 과 문을 못 바꾼다', async () => {
   const app = await start({ phone: { host: '127.0.0.1', port: 0 } })
   const real = await connect(app.url)
-  await real.call('savePin', 'volunteer', '24681357')
+  await real.call('savePin', 'admin', '24681357')
   const door = async (screen: typeof real) => {
     const { value } = await vi.waitFor(async () => {
       const r = await screen.call('access')
@@ -244,15 +244,19 @@ test('연습 모드로 바꾸고 돌아와도 들어온 휴대폰은 PIN 을 다
     return joinServer(value.urls[0])
   }
   expect((await real.call('setDoor', true)).error).toBeUndefined()
-  const token = (await (await door(real)).call('login', '김가상', '24681357')).value
-  await real.call('setDemo', true)
+  const first = await door(real)
+  const token = (await first.call('login', '김가상', '24681357')).value
+  // 켜고 끄는 것도 휴대폰의 관리자가 한다
+  expect((await first.call('setDemo', true)).value).toContain('켜는 중')
   const demo = await switched(app.url, true)
   const phone = await door(demo)
   expect((await phone.call('resume', token)).value).toBe(true)
   await vi.waitFor(() => expect(phone.seen.board?.demo).toBe(true))
-  expect((await demo.call('savePin', 'volunteer', '')).error).toContain('연습 모드')
+  // 진짜 믹서와 조명의 화면으로 가지 않는다
+  expect((await phone.call('phoneScreen', 'sorijigi')).value).toMatchObject({ url: '' })
+  expect((await demo.call('savePin', 'admin', '')).error).toContain('연습 모드')
   expect((await demo.call('setDoor', false)).error).toContain('연습 모드')
-  await demo.call('setDemo', false)
+  expect((await phone.call('setDemo', false)).value).toContain('끝내는 중')
   const back = await door(await switched(app.url, false))
   expect((await back.call('resume', token)).value).toBe(true)
 }, 30_000)

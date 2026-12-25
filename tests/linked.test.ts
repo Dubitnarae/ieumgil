@@ -1,5 +1,8 @@
 // 바깥 프로그램 잇기: 가짜 프로그램을 껐다 켜고, 갑자기 끄고, 규격을 어기게 해도 그 타일만 바뀐다.
+import { once } from 'node:events'
 import { mkdtempSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -271,4 +274,20 @@ test('규격 검사는 가짜 프로그램을 통과시키고, 어긴 것을 찾
   expect(bad.filter((r) => r.error).map((r) => r.what)).toEqual(['상태를 1초 안에 규격대로 답한다'])
   await fake!.close()
   await expect(checkProgram(folder, 'sorijigi')).rejects.toThrow('꺼져 있습니다')
+})
+
+test('휴대폰에서 열 화면은 그 프로그램에서 원격을 켜 두었을 때만 주소가 나온다', async () => {
+  let status = 200
+  const remote = createServer((_, res) => res.writeHead(status).end('화면'))
+  remote.listen(0, '127.0.0.1')
+  await once(remote, 'listening')
+  closers.push(() => void remote.close())
+  const url = `:${(remote.address() as AddressInfo).port}/app/`
+  const m = link({ program: { ...BITGIL, phone: { url, need: '코드', how: '켜는 법' } } })
+  expect(await m.phone!()).toEqual({ url, note: '코드' })
+  status = 404
+  expect(await m.phone!()).toEqual({ url: '', note: '켜는 법' })
+  remote.close()
+  remote.closeAllConnections()
+  expect(await m.phone!()).toEqual({ url: '', note: '켜는 법' })
 })

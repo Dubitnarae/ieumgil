@@ -467,7 +467,7 @@ test('설정 화면의 서버 기능: 방송실 PC 에서 처음부터 끝까지
   for (const secret of secrets) expect(everything, secret).not.toContain(secret)
 })
 
-test('휴대폰과 관리자가 아닌 사람은 상태만 보고, 바꾸는 기능은 하나도 부르지 못한다', async () => {
+test('휴대폰은 새로 만들거나 연결을 바꾸지 못하고, 관리자가 아닌 사람은 하나도 바꾸지 못한다', async () => {
   const { api } = await serve()
   const streamKey = await ready()
   await streamKey.make(false)
@@ -486,7 +486,9 @@ test('휴대폰과 관리자가 아닌 사람은 상태만 보고, 바꾸는 기
     ['restoreStreamKey', (me) => api.restoreStreamKey(me)],
   ]
   for (const [name, job] of jobs) {
-    await expect(job(phone), name).rejects.toThrow('방송실 PC에서만 바꿀 수 있습니다')
+    // OBS 에 넣고 되돌리는 것은 휴대폰의 관리자도 한다(access.test.ts)
+    if (!/^(put|restore)/.test(name))
+      await expect(job(phone), name).rejects.toThrow('방송실 PC에서만 바꿀 수 있습니다')
     await expect(job(volunteer), name).rejects.toThrow('관리자만 바꿀 수 있습니다')
   }
   expect(yt.requests).toHaveLength(before[0])

@@ -13,6 +13,7 @@ import { createBroadcast } from '../apps/desktop/src/modules/broadcast/broadcast
 import { fakeGoogle } from '../apps/desktop/src/modules/broadcast/youtube.ts'
 import { createAccess, isLan } from '../apps/desktop/src/server/access.ts'
 import { startServer, VIEWER_CAN } from '../apps/desktop/src/server/server.ts'
+import { localTunnel } from '../apps/desktop/src/server/support.ts'
 import { OBS_DEFAULT, openSettings } from '../apps/desktop/src/settings.ts'
 import type { AccessView } from '../packages/shared/api.ts'
 import { joinFakes } from '../tools/fake-join.ts'
@@ -37,6 +38,11 @@ let broadcast: ReturnType<typeof createBroadcast>
 let server: Awaited<ReturnType<typeof startServer>>
 let pc: Awaited<ReturnType<typeof joinServer>>
 let shift = 0
+const setDemo = vi.fn(() => '연습 모드를 켜는 중입니다.')
+const updater = {
+  ...{ state: () => null, onChange: () => () => undefined },
+  ...{ check: vi.fn(async () => true), download: vi.fn(async () => {}) },
+}
 
 async function boot() {
   const settings = openSettings(db, FAKE_SECRET)
@@ -55,6 +61,7 @@ async function boot() {
     modules: [broadcast, a.module],
     access: createAccess(db, () => performance.now() + shift),
     phone: { host: '127.0.0.1', port: 0 },
+    ...{ setDemo, updater, openTunnel: localTunnel },
     // 닿지 않는 주소라 아무것도 보내지 못한다
     telegramUrl: 'http://127.0.0.1:1',
   })
@@ -212,6 +219,14 @@ test('봉사자는 버튼을 누르고, 확인도 한 번 더 묻고, 설정은 
     ['removeService', 'sunday2'],
     ['saveAutomation', {}],
     ['savePin', 'viewer', ''],
+    ['saveSubtitle', { host: '', port: 1 }],
+    ['putStreamKey'],
+    ['restoreStreamKey'],
+    ['exportJournal'],
+    ['checkUpdate'],
+    ['downloadUpdate'],
+    ['setDemo', true],
+    ['startSupport', 'x', true],
   ] as [string, ...unknown[]][])
     expect((await p.call(name, ...args)).error, name).toContain('관리자만')
   expect((await p.call('run', 'broadcast', 'cleanup', {}, true)).value).toMatchObject({ ok: false })
@@ -227,7 +242,6 @@ test('휴대폰의 관리자도 비밀값과 PIN, 문, 잠금은 바꿀 수 없�
     ['unlock', ADMIN],
     ['lockNow'],
     ['saveObs', { ...OBS_DEFAULT, url: obs.url, password: 'x' }],
-    ['saveSubtitle', { host: '', port: 1 }],
     ['saveTelegram', '', ''],
     ['testTelegram'],
     ['setAutoStart', true],
@@ -237,12 +251,6 @@ test('휴대폰의 관리자도 비밀값과 PIN, 문, 잠금은 바꿀 수 없�
     ['youtubeConfirm', 'x'],
     ['youtubeDisconnect'],
     ['makeStreamKey', true],
-    ['putStreamKey'],
-    ['restoreStreamKey'],
-    ['setDemo', true],
-    ['checkUpdate'],
-    ['downloadUpdate'],
-    ['startSupport', 'x', true],
   ] as [string, ...unknown[]][]
   for (const [name, ...args] of sayPc)
     expect((await p.call(name, ...args)).error, name).toContain('방송실 PC에서만')
@@ -263,9 +271,33 @@ test('비밀값은 휴대폰으로 나가지 않는다', async () => {
   const reads = ['access', 'settings', 'obsChoices', 'telegram', 'youtube', 'streamKey', 'services']
   const more = ['automation', 'today', 'checks', 'journal', 'shots', 'cutState', 'update']
   for (const name of [...reads, ...more]) expect((await p.call(name)).error, name).toBeUndefined()
+  // 휴대폰의 관리자에게 연 기능(13-4). 하나씩 해 보고, 그 답과 뒤따라 온 상태에도 비밀값이 없는지 본다
+  const old = String(obs.service.settings.key)
+  const allowed: [string, ...unknown[]][] = [
+    ['saveSubtitle', { host: '192.168.0.50', port: 50001 }],
+    ['restoreStreamKey'],
+    ['putStreamKey'],
+    ['setDemo', true],
+    ['checkUpdate'],
+    ['downloadUpdate'],
+    ['startSupport', '화면이 안 나와요', false],
+    ['exportJournal'],
+    ['phoneScreen', 'a'],
+  ]
+  for (const [name, ...args] of allowed)
+    expect((await p.call(name, ...args)).error, name).toBeUndefined()
+  expect(setDemo).toHaveBeenCalledWith(true)
+  expect(updater.download).toHaveBeenCalled()
+  expect(obs.service.settings.key).toBe(old)
+  // 원격 지원 링크는 요청할 수 있는 관리자에게만 간다
+  await vi.waitFor(() => expect(p.seen.support?.url).toContain('/#'))
+  await vi.waitFor(() => expect(other.seen.support).toMatchObject({ stage: 'on', url: '' }))
+  const [, key] = p.seen.support!.url.split('/#')
+  expect([...other.seen.raw, ...log.read()].join('\n')).not.toContain(key)
   const { client_id, client_secret } = JSON.parse(KEY).installed
   const secrets = [
     ...[PW, FAKE_TOKEN, FAKE_CHAT, ADMIN, HELPER, VIEWER, other.token, client_id, client_secret],
+    'fake-old-key-0000',
     ...yt.secrets,
     ...[...yt.streams.values()].map((s) => s.cdn.ingestionInfo.streamName),
   ]

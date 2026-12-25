@@ -342,11 +342,10 @@ test('1년이 지난 기록은 유튜브의 시각을 안 뒤에 지우고, 그 
   expect(journal().map((j) => j.text)).toContain('남길 것')
 })
 
-test('내보낸 기록에는 이름과 제목이 없고, 방송실 PC 의 관리자만 받는다', async () => {
+test('내보낸 기록에는 이름과 제목이 없고, 관리자만 받는다', async () => {
   await prepare()
   expect(() => server.api.exportJournal(PHONE)).toThrow('관리자')
-  expect(() => server.api.exportJournal({ ...PHONE, role: 'admin' })).toThrow('방송실 PC')
-  const file = await server.api.exportJournal(PC)
+  const file = await server.api.exportJournal({ ...PHONE, role: 'admin' })
   expect(JSON.parse(file).journal.length).toBeGreaterThan(0)
   for (const secret of ['가상 설교', FAKE_TOKEN, PW, KEY.match(/"client_secret":\s*"([^"]+)/)![1]])
     expect(file).not.toContain(secret)

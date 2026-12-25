@@ -7,7 +7,6 @@ import { api, toast, useStore } from './store.ts'
 export function Subtitle() {
   const [saved, setSaved] = useState<SubtitleSettings | null>(null)
   const [draft, setDraft] = useState<{ host: string; port: string } | null>(null)
-  const local = useStore((s) => s.me?.local === true)
   const now = useStore((s) => s.board?.modules.find((m) => m.info.id === 'subtitle')?.status)
   useEffect(() => {
     api.settings().then(
@@ -29,7 +28,7 @@ export function Subtitle() {
   }
   const drop = () => setDraft(null)
   useUnsaved('subtitle', draft && { name: '자막', save: send, drop })
-  if (!saved || !local) return null
+  if (!saved) return null
   const value = draft ?? { host: saved.host, port: String(saved.port) }
   return (
     <section className="card">

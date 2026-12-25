@@ -11,6 +11,7 @@ import {
   type ModuleInfo,
   type ModuleStatus,
   type Params,
+  type PhoneScreen,
 } from '../../../../packages/shared/module.ts'
 import { isFile, isRunning, launchExe } from '../launch.ts'
 import { NO_LOG, scrub, type Log } from '../log.ts'
@@ -35,14 +36,26 @@ export type Program = {
   exe: string
   /** 이음 창구가 들어간 첫 버전 */
   since: string
+  /** 다른 기기에서 여는 화면(그 프로그램에서 켜 두어야 열린다), 그때 넣을 것, 켜는 곳 */
+  phone: { url: string; need: string; how: string }
 }
 export const SORIJIGI: Program = {
   ...{ id: 'sorijigi', name: '음향 · 소리지기', program: '소리지기' },
   ...{ exe: '소리지기.exe', since: '0.11.0' },
+  phone: {
+    url: ':8933/',
+    need: '처음 열 때 소리지기의 PIN을 넣습니다.',
+    how: '방송실 PC의 소리지기 설정에서 [원격 모드 켜기]를 누르면 여기서 열 수 있습니다.',
+  },
 }
 export const BITGIL: Program = {
   ...{ id: 'bitgil', name: '조명 · 빛길', program: '빛길' },
   ...{ exe: '빛길.exe', since: '0.1.71' },
+  phone: {
+    url: ':8130/app/',
+    need: '처음 열 때 빛길의 접속 코드 6자리를 넣습니다. 코드는 방송실 PC의 빛길 설정에 있습니다.',
+    how: '방송실 PC의 빛길 설정에서 「폰 원격」을 켜면 여기서 열 수 있습니다.',
+  },
 }
 
 export type Card = { version: string; url: string; token: string; ui: string; exe: string }
@@ -356,9 +369,22 @@ export function createLinked(o: Options): Module {
       return (seen && card?.ui) || undefined
     },
   }
+  /** 그 프로그램에서 원격을 켜 두었는지는 화면이 열리는지로 안다. 카드의 화면 주소에는 접속 코드가 있어 쓰지 않는다 */
+  async function phone(): Promise<PhoneScreen> {
+    const { url, need, how } = p.phone
+    try {
+      const res = await fetch(`http://127.0.0.1${url}`, { signal: AbortSignal.timeout(askMs) })
+      await res.body?.cancel()
+      if (res.ok) return { url, note: need }
+    } catch {
+      // 꺼져 있다
+    }
+    return { url: '', note: how }
+  }
   void poll()
   return {
     info,
+    phone,
     status,
     onChange: (f) => void (tell = f),
     run,

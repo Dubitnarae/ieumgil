@@ -13,8 +13,8 @@ export async function setDemo(on: boolean) {
 
 export function Demo() {
   const demo = useStore((s) => s.board?.demo)
-  const local = useStore((s) => s.me?.local)
-  if (!local || demo) return null
+  const mine = useStore((s) => s.me?.local || s.me?.role === 'admin')
+  if (!mine || demo) return null
   return (
     <section className="card">
       <h2>연습 모드</h2>
@@ -32,7 +32,7 @@ export function Demo() {
 
 export function Update() {
   const version = useStore((s) => s.board?.version)
-  const mine = useStore((s) => s.me?.local && s.me.role === 'admin')
+  const mine = useStore((s) => s.me?.role === 'admin')
   const [state, setState] = useState<UpdateState | null>(null)
   usePoll(() => void api.update().then(setState, () => {}), LOAD_MS)
   if (!mine) return null
@@ -51,8 +51,8 @@ export function Update() {
       {state?.stage === 'loading' && <p role="status">받는 중 {state.percent}%</p>}
       {state?.stage === 'ready' && (
         <p role="status">
-          다 받았습니다. 이음길을 끄면 화면 없이 설치됩니다. 끈 뒤 1분쯤 기다렸다가 다시 켜거나 PC를
-          꺼 주세요.
+          다 받았습니다. 방송실 PC의 이음길을 끄면 화면 없이 설치됩니다. 끈 뒤 1분쯤 기다렸다가 다시
+          켜거나 PC를 꺼 주세요.
         </p>
       )}
       <div className="actions">

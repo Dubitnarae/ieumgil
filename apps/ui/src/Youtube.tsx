@@ -112,7 +112,9 @@ export function Youtube() {
             ),
         )}
         {!local && (
-          <p className="empty">유튜브 로그인과 스트림 키는 방송실 PC에서만 바꿀 수 있습니다.</p>
+          <p className="empty">
+            유튜브 로그인과 새 스트림 키 만들기는 방송실 PC에서만 할 수 있습니다.
+          </p>
         )}
         {local && (
           <label>
@@ -199,9 +201,9 @@ export function Youtube() {
               },
             ]}
           />
-          {local && next && <p>{next}</p>}
-          {local && (
-            <div className="actions">
+          {next && <p>{next}</p>}
+          <div className="actions">
+            {local && (
               <button
                 disabled={busy || mustLogin}
                 onClick={() =>
@@ -215,30 +217,30 @@ export function Youtube() {
               >
                 {usable ? '새 전용 키로 바꾸기' : '전용 스트림 키 만들기'}
               </button>
-              <button
-                disabled={busy || !usable || key.obs !== 'other'}
-                onClick={() =>
-                  void sure(
-                    'OBS의 스트림 키를 이음길 전용 키로 바꿀까요? 지금 들어 있는 설정은 이음길이 잠가서 보관합니다.',
-                    api.putStreamKey,
-                  )
-                }
-              >
-                OBS에 넣기
-              </button>
-              <button
-                disabled={busy || !key.original || key.obs === 'off'}
-                onClick={() =>
-                  void sure(
-                    'OBS를 전용 키를 넣기 전의 설정으로 되돌릴까요? 되돌리면 이음길이 준비한 방송은 나가지 않습니다.',
-                    api.restoreStreamKey,
-                  )
-                }
-              >
-                원래 키로 되돌리기
-              </button>
-            </div>
-          )}
+            )}
+            <button
+              disabled={busy || !usable || key.obs !== 'other'}
+              onClick={() =>
+                void sure(
+                  'OBS의 스트림 키를 이음길 전용 키로 바꿀까요? 지금 들어 있는 설정은 이음길이 잠가서 보관합니다.',
+                  api.putStreamKey,
+                )
+              }
+            >
+              OBS에 넣기
+            </button>
+            <button
+              disabled={busy || !key.original || key.obs === 'off'}
+              onClick={() =>
+                void sure(
+                  'OBS를 전용 키를 넣기 전의 설정으로 되돌릴까요? 되돌리면 이음길이 준비한 방송은 나가지 않습니다.',
+                  api.restoreStreamKey,
+                )
+              }
+            >
+              원래 키로 되돌리기
+            </button>
+          </div>
         </fieldset>
       </div>
     </section>
