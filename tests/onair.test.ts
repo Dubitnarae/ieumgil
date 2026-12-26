@@ -634,8 +634,9 @@ test('사람이 다른 키로 하는 송출은 이음길의 방송으로 보지 
   const { type, settings: old } = obs.service
   obs.setService(type, { ...old, key: 'fake-other-key-0000' })
   obs.startStream()
-  await soon(() => expect(action('end').blocked).toContain('이음길로 시작한 송출이 아닙니다'))
-  expect(action('start').blocked).toContain('다른 스트림 키로')
+  // OBS 의 키를 읽은 뒤에야 나오는 글이라 이것을 기다린다
+  await soon(() => expect(action('start').blocked).toContain('다른 스트림 키로'))
+  expect(action('end').blocked).toContain('이음길로 시작한 송출이 아닙니다')
   expect(action('worship').blocked).toBe('송출 중이 아닙니다.')
   await pass(5000)
   expect(today().state).toBe('ready')
