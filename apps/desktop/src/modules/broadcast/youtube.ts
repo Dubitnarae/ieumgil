@@ -13,17 +13,20 @@ import type { Settings } from '../../settings.ts'
 import { EXPIRED, NO_CHANNEL, rec, text, word, youtubeApi, YoutubeError } from './youtube-api.ts'
 
 /** 이음길이 두드리는 구글과 유튜브의 주소 */
-export type Endpoints = { auth: string; token: string; api: string }
+/** web: 채팅 화면이 있는 곳 */
+export type Endpoints = { auth: string; token: string; api: string; web: string }
 export const GOOGLE: Endpoints = {
   auth: 'https://accounts.google.com/o/oauth2/v2/auth',
   token: 'https://oauth2.googleapis.com/token',
   api: 'https://youtube.googleapis.com',
+  web: 'https://www.youtube.com',
 }
 /** 모두 가상 유튜브(tools/fake-youtube)로 바꾼다 */
 export const fakeGoogle = (url: string): Endpoints => ({
   auth: `${url}/o/oauth2/v2/auth`,
   token: `${url}/token`,
   api: url,
+  web: url,
 })
 
 /** 한 일. text 는 화면에 띄울 글, note 는 기록에 남길 글(바뀐 것이 없으면 없음) */
@@ -416,6 +419,9 @@ export function createYoutube(o: Options) {
       return { text: '유튜브 연결을 끊었습니다.', note: '유튜브 연결을 끊었습니다' }
     },
 
+    /** 그 방송의 채팅만 있는 화면. OBS 의 채팅 독이 여는 것과 같고, 로그인하지 않아도 보인다 */
+    chat: (id: string) =>
+      `${endpoints.web}/live_chat?is_popout=1&dark_theme=1&v=${encodeURIComponent(id)}`,
     /** 유튜브를 쓸 수 없는 이유. 쓸 수 있으면 빈 글 */
     trouble: () => TROUBLES[state] ?? '',
     /** 확인한 채널로 유튜브를 부르는 도우미. 쓸 수 없으면 이유를 던진다.

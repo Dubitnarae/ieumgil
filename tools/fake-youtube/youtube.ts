@@ -165,6 +165,13 @@ const PICTURE = Buffer.from(
   'base64',
 )
 
+/** 채팅만 있는 화면. 글은 지어낸 것이고, 실제처럼 아래에 로그인 단추가 있다 */
+const CHAT = `<!doctype html><html lang="ko"><meta charset="utf-8"><title>가상 채팅</title>
+<body style="font:14px 'Malgun Gothic',sans-serif;background:#0f0f0f;color:#fff;padding:12px">
+<p>가상 채팅입니다. 실제 유튜브가 아닙니다.</p>
+<p><b>가상 성도 1</b> 안녕하세요</p><p><b>가상 성도 2</b> 소리 잘 들립니다</p>
+<p><a style="color:#6cb0f5" href="/picture">채팅하려면 로그인</a></p>`
+
 const random = () => randomBytes(12).toString('hex')
 /** 유튜브처럼 UTC 'Z', 초까지 */
 const utc = (ms: number) => `${new Date(ms).toISOString().slice(0, 19)}Z`
@@ -787,6 +794,8 @@ export async function startFakeYoutube({ port = 0, now = Date.now } = {}) {
     const raw = Buffer.concat(chunks)
     if (url.pathname === '/picture')
       return void res.writeHead(200, { 'content-type': 'image/png' }).end(PICTURE)
+    if (url.pathname === '/live_chat')
+      return void res.writeHead(200, { 'content-type': 'text/html' }).end(CHAT)
     if (url.pathname === '/o/oauth2/v2/auth')
       try {
         return void res.writeHead(302, { location: consent(url.searchParams) }).end()

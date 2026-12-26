@@ -144,15 +144,19 @@ function programView(main: () => BrowserWindow | undefined) {
     })
     const { webContents: page } = view
     const { origin } = new URL(ui)
+    /** 채팅은 보기만 한다. 누가 올렸는지 모르는 링크나 [채팅하려면 로그인]을 눌러도 아무 데로도 가지 않고,
+     *  OBS 가 PC 의 소리를 방송에 넣고 있을 수 있어 소리도 내지 않는다 */
+    const chat = id === 'broadcast'
+    page.setAudioMuted(chat)
     // 소리지기와 빛길의 원격 지원 칸이 링크를 복사한다
     page.session.setPermissionRequestHandler((_w, what, answer) =>
       answer(what === 'clipboard-sanitized-write'),
     )
     page.on('will-navigate', (e) => {
-      if (URL.parse(e.url)?.origin !== origin) e.preventDefault()
+      if (chat || URL.parse(e.url)?.origin !== origin) e.preventDefault()
     })
     page.setWindowOpenHandler(({ url }) => {
-      if (url.startsWith('https://') || URL.parse(url)?.origin === origin)
+      if (!chat && (url.startsWith('https://') || URL.parse(url)?.origin === origin))
         void shell.openExternal(url)
       return { action: 'deny' }
     })

@@ -90,7 +90,8 @@ async function switched(url: string, demo: boolean) {
 
 test('연습 모드에서 처음부터 끝까지 해도 실제 OBS·유튜브·기록은 그대로이고, 끝내면 실제로 돌아온다', async () => {
   const pictures = fakePictures()
-  const app = await start(pictures)
+  const showProgram = vi.fn()
+  const app = await start({ ...pictures, showProgram })
   const real = await connect(app.url)
   expect(real.seen.board!.demo).toBe(false)
   const program = await startFakeProgram({ folder: join(folder, 'links') })
@@ -112,6 +113,12 @@ test('연습 모드에서 처음부터 끝까지 해도 실제 OBS·유튜브·�
     expect(demo.broadcast().actions.find((a) => a.next)).toMatchObject({ id: 'prepare' }),
   )
   expect(await demo.press('prepare', { sermon: '가상 설교' })).toMatchObject({ ok: true })
+  // 채팅도 가상 유튜브의 것을 연다
+  await demo.call('showProgram', 'broadcast', { x: 0, y: 0, width: 380, height: 500 }, true)
+  const [, chat, , , practice] = showProgram.mock.lastCall!
+  expect(chat).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/live_chat\?/)
+  expect(chat).not.toContain(yt.url)
+  expect(practice).toBe(true)
   expect(await demo.press('start')).toMatchObject({ ok: true })
   // 다른 프로그램도 가짜라, 연습하다가 진짜 소리지기의 예배 모드나 빛길의 조명을 바꾸지 않는다
   const levels = () =>

@@ -1,4 +1,4 @@
-// 이어진 프로그램의 화면을 이음길 창 안에 연다. 화면은 본체가 이 자리 위에 얹고, 여기서는 자리만 알려 준다.
+// 이어진 프로그램의 화면(방송은 유튜브 채팅)을 이음길 창 안에 연다. 화면은 본체가 이 자리 위에 얹고, 여기서는 자리만 알려 준다.
 // 휴대폰에는 얹을 수 없어, 그 프로그램이 다른 기기에 내주는 화면을 새 탭으로 연다.
 import { useEffect, useRef, useState } from 'react'
 import type { PhoneScreen } from '../../../packages/shared/module.ts'
@@ -64,7 +64,7 @@ function Place({ id, name }: { id: string; name: string }) {
   }, [covered])
   useEffect(() => {
     let sent = ''
-    place.current?.scrollIntoView({ block: 'end' })
+    place.current?.scrollIntoView({ block: 'nearest' })
     const look = () => {
       const r = place.current?.getBoundingClientRect()
       if (!r) return

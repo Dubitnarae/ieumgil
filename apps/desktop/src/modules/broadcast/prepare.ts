@@ -978,6 +978,12 @@ export function createPrepare(o: Options) {
       }
     },
 
+    /** 지금 회차의 채팅 화면. 준비한 방송이 없으면 undefined */
+    chat() {
+      const r = current()
+      return r.broadcastId && !foreign(r) ? youtube.chat(r.broadcastId) : undefined
+    },
+
     picture(): string | null {
       const { thumbnail: kept } = current()
       if (!kept) return null

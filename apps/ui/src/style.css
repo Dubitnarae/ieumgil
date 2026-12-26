@@ -348,7 +348,26 @@ small {
   background: linear-gradient(90deg, var(--good) 66.7%, var(--warn) 66.7% 85%, var(--bad) 85%);
 }
 
-/* 방송 전용 화면 */
+/* 방송 전용 화면. 넓으면 채팅이 오른쪽에 붙어 내려도 따라온다 */
+.onair,
+.onair > div:first-child {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+@media (min-width: 1100px) {
+  .onair:has(.chat) {
+    grid-template-columns: minmax(0, 1fr) 380px;
+    align-items: start;
+  }
+  .chat {
+    position: sticky;
+    top: 64px;
+  }
+  .chat .program {
+    height: calc(100vh - 300px);
+  }
+}
 .live {
   display: flex;
   flex-wrap: wrap;

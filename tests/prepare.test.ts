@@ -10,7 +10,7 @@ import { overall } from '../apps/desktop/src/hub/overall.ts'
 import { openLog, type Log } from '../apps/desktop/src/log.ts'
 import { createBroadcast } from '../apps/desktop/src/modules/broadcast/broadcast.ts'
 import { SUNDAY2 } from '../apps/desktop/src/modules/broadcast/runs.ts'
-import { fakeGoogle } from '../apps/desktop/src/modules/broadcast/youtube.ts'
+import { fakeGoogle, GOOGLE } from '../apps/desktop/src/modules/broadcast/youtube.ts'
 import { startServer } from '../apps/desktop/src/server/server.ts'
 import { OBS_DEFAULT, openSettings, type Settings } from '../apps/desktop/src/settings.ts'
 import type { Me, ServiceSettings } from '../packages/shared/api.ts'
@@ -122,6 +122,7 @@ function one() {
 test('방송 준비: 비공개 방송을 만들어 전용 키에 걸고, 재생목록에 넣고, 썸네일을 올리고, 시청 주소를 보인다', async () => {
   await ready()
   expect(today()).toMatchObject({ state: 'planned', sermon: '', broadcast: null, picture: '' })
+  expect(broadcast.info.ui).toBeUndefined()
   set({ category: '29', description: '가상 설명', preacher: '김가상 목사' })
   broadcast.prepare.putPicture(jpg(1))
   expect(await press(' 가상 설교 ', ' 가상복음 1:1 ')).toEqual({
@@ -147,6 +148,11 @@ test('방송 준비: 비공개 방송을 만들어 전용 키에 걸고, 재생�
       monitorStream: { enableMonitorStream: false },
     },
   })
+  // 이음길 창 안에 얹는 것은 이 방송의 채팅이다
+  expect(GOOGLE.web).toBe('https://www.youtube.com')
+  const chat = `${yt.url}/live_chat?is_popout=1&dark_theme=1&v=${b.id}`
+  expect(broadcast.info.ui).toBe(chat)
+  expect((await fetch(chat)).status).toBe(200)
   expect(yt.thumbnails.get(b.id)).toBe(4)
   expect(today()).toEqual({
     key: '2026-12-27 sunday2',

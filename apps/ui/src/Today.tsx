@@ -337,6 +337,19 @@ function Checks() {
   )
 }
 
+/** 평소 쓰는 브라우저로 스튜디오의 이 방송을 연다. 연습의 방송은 지어낸 것이라 실제 스튜디오에 없다 */
+export function Studio({ href, children }: { href: string; children: string }) {
+  const demo = useStore((s) => s.board?.demo)
+  if (demo) return <small>연습 모드에서는 스튜디오를 열지 않습니다.</small>
+  return (
+    <div>
+      <a className="button" href={href} target="_blank" rel="noreferrer">
+        {children}
+      </a>
+    </div>
+  )
+}
+
 /** 예배 후 할 일 */
 function After({ run }: { run: RunView }) {
   return (
@@ -349,9 +362,7 @@ function After({ run }: { run: RunView }) {
         <>
           <p>잘못 끝냈으면 아래 [방송 준비]를 눌러 새 방송으로 이어 갈 수 있습니다.</p>
           <p>부제와 설명은 스튜디오에서 넣습니다.</p>
-          <a href={run.broadcast.edit} target="_blank" rel="noreferrer">
-            스튜디오에서 이 영상 열기
-          </a>
+          <Studio href={run.broadcast.edit}>스튜디오에서 이 영상 열기</Studio>
         </>
       )}
     </div>

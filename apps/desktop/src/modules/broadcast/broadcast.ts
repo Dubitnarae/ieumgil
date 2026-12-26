@@ -456,7 +456,14 @@ export function createBroadcast(o: Options) {
   }
 
   const module: Module = {
-    info: { id: 'broadcast', name: '방송' },
+    info: {
+      id: 'broadcast',
+      name: '방송',
+      // 이음길 창 안에 얹는 것은 채팅이다
+      get ui() {
+        return prepare.chat()
+      },
+    },
     status,
     onChange: (f) => void (tell = f),
     run(action, params, by) {
