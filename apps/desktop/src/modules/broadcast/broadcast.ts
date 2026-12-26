@@ -285,16 +285,20 @@ export function createBroadcast(o: Options) {
     return [all, ...names.map((n, i) => show(`sound${i}`, n, channels[i].peak, false))]
   }
 
-  function loudnessMetrics(t: number): Metric[] {
+  /** stopped: 이음길의 방송은 멈췄고, OBS 는 다른 키로 보내고 있을 수 있다 */
+  function loudnessMetrics(t: number, stopped: boolean): Metric[] {
     if (!loudness) return []
     const { short, paused } = t - loudness.at <= LOUDNESS_STALE_MS ? loudness : {}
-    const { loud } = prepare.current()
+    const { state, loud } = prepare.current()
+    const recent: Metric = {
+      id: 'lufs-short',
+      label: '최근 3초 음량',
+      value: short === undefined ? '–' : lufs(short),
+    }
+    // 원래 키로 따로 내보내는 방송은 평균을 재지 않는다. 앞 예배의 것이 지금 것처럼 보이지 않게 한다
+    if (stopped || state !== 'live') return [recent]
     return [
-      {
-        id: 'lufs-short',
-        label: '최근 3초 음량',
-        value: short === undefined ? '–' : lufs(short),
-      },
+      recent,
       {
         id: 'lufs',
         label: '방송 평균 음량',
@@ -423,7 +427,7 @@ export function createBroadcast(o: Options) {
           main: live,
         },
         ...soundMetrics(t, live),
-        ...(live ? loudnessMetrics(t) : []),
+        ...(live ? loudnessMetrics(t, flow.stopped) : []),
         ...more,
       ],
     }

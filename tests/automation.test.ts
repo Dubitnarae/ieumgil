@@ -1041,6 +1041,7 @@ test('주일 하루에 두 예배: 1부의 시간표가 돌고, 끝나면 2부�
   await goTo('10:20')
   expect(await prompts()).toMatchObject([{ button: 'end', at: '10:20' }])
   await goTo('10:26')
+  facts.mockResolvedValue([{ at: 1, text: '준비 18/18', ok: true }])
   await yes('end')
   expect(broadcast.prepare.current().service).toBe(one.id)
   // 마친 뒤 1분이 지나면 2부로 넘어간다
@@ -1048,7 +1049,17 @@ test('주일 하루에 두 예배: 1부의 시간표가 돌고, 끝나면 2부�
   expect(broadcast.prepare.current().service).toBe('sunday2')
   expect(await prompts()).toEqual([])
   await goTo('10:50')
+  await soon(() => expect(facts).toHaveBeenCalled())
+  // 준비하기 바로 전에 적은 글까지는 1부의 것이다. 한 번 더 묻고 그친다
+  facts.mockClear().mockResolvedValue([{ at: 1, text: '준비 18/18 「건전지」', ok: true }])
   await yes('prepare', { sermon: '둘째 설교' })
+  await soon(() => {
+    server.tick()
+    expect(facts).toHaveBeenCalled()
+  })
+  // 2부를 준비하며 체크를 다시 하는 것은 1부의 요약에 들어가지 않는다
+  facts.mockResolvedValue([{ at: 1, text: '준비 9/18', ok: true }])
+  await goTo('10:55')
   await goTo('11:20')
   await yes('start')
   await live()
@@ -1069,6 +1080,14 @@ test('주일 하루에 두 예배: 1부의 시간표가 돌고, 끝나면 2부�
   const text = async (n: number) => (await server.api.report(PC, list[n].key))!.text
   expect(await text(1)).toContain('[이음길] 12/27(주일) 가상 1부\n방송 08:50 – 10:26')
   expect(await text(1)).toContain('방송 종료 – 김가상')
+  expect(await text(1)).toContain('준비 18/18 「건전지」')
+  // 마친 뒤 앞 예배를 다시 골라 봐도(썸네일) 2부의 글은 이어서 받는다
+  await server.api.pickService(PHONE, one.id)
+  await goTo('13:03')
+  facts.mockResolvedValue([{ at: 1, text: '정리 끝', ok: true }])
+  await goTo('13:05')
+  await soon(async () => expect(await text(0)).toContain('정리 끝'))
+  await server.api.pickService(PHONE, 'sunday2')
   expect(await text(0)).toContain('[이음길] 12/27(주일) 주일2부예배\n방송 11:20 – 13:00')
   const kept = await server.api.journal(PC, 200, list[1].key)
   expect(kept.some((i) => i.text.includes('둘째 설교'))).toBe(false)

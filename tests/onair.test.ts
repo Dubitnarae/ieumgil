@@ -1364,9 +1364,20 @@ test('방송 평균 음량: 본 화면이 나갈 때 한 번만 새로 시작하
   await soon(() => expect(obs.dock.asked.length).toBeGreaterThan(asked + 1))
   expect(metric('lufs')).toMatchObject({ value: '-16.8 LUFS' })
   await goTo('2026-12-27T12:40')
+  // 끝내지 않은 채 멈추고 원래 키로 다른 방송을 내보내면, 앞 예배의 평균을 지금 것처럼 보이지 않는다
+  obs.stopStream()
+  await soon(() => expect(status().headline).toBe('송출이 멈춤'))
+  await broadcast.streamKey.restore()
+  obs.startStream()
+  await soon(() => expect(metric('lufs-short')?.value).toContain('LUFS'))
+  expect(metric('lufs')).toBeUndefined()
   await press('end')
   expect(broadcast.prepare.all()[0]).toMatchObject({ state: 'done', loud: { average: -16.8 } })
   expect(resets()).toBe(1)
   expect(obs.dock.asked).not.toContain('pause')
+  // 마친 뒤에도 같다
+  expect(obs.streaming).toBe(true)
+  expect(metric('lufs-short')).toBeDefined()
+  expect(metric('lufs')).toBeUndefined()
   // 음량은 실제로 1초마다 읽는다
 }, 20_000)

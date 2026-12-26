@@ -369,7 +369,8 @@ test('음량 플러그인: 송출 중에만 최근 3초를 보이고, 옛 이름
   await vi.waitFor(() => expect(metric('lufs-short')?.value).toMatch(/^-1[5-9]\.\d LUFS$/), {
     timeout: 3000,
   })
-  expect(metric('lufs')).toMatchObject({ value: '–' })
+  // 이음길의 방송이 아니면 평균은 재지 않는다
+  expect(metric('lufs')).toBeUndefined()
   // 값이 오지 않으면 옛 값을 두지 않는다
   fake.scenario = 'silent'
   await vi.waitFor(() => expect(metric('lufs-short')?.value).toBe('–'), { timeout: 3000 })

@@ -11,7 +11,8 @@ const RETRY_MS = 10_000
 /** 이보다 오래된 알림은 뒤늦게 보내지 않는다 */
 const KEEP_MS = 5 * 60_000
 const QUEUE_MAX = 20
-const TEXT_MAX = 1000
+/** 텔레그램이 받는 가장 긴 글. 예배 요약은 「남은 일」이 맨 끝이라 자르면 그것부터 빠진다 */
+const TEXT_MAX = 4096
 const OFFLINE = '텔레그램에 닿지 않습니다. 인터넷을 확인해 주세요.'
 /** 다시 보내도 되지 않는 답과 고치는 법 */
 const REFUSED: Record<number, string> = {

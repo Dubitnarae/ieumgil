@@ -135,18 +135,20 @@ function programView(main: () => BrowserWindow | undefined) {
     old.view.webContents.close()
   }
   function open(win: BrowserWindow, id: string, ui: string, demo: boolean) {
+    /** 채팅은 보기만 한다. 누가 올렸는지 모르는 링크나 [채팅하려면 로그인]을 눌러도 아무 데로도 가지 않고,
+     *  OBS 가 PC 의 소리를 방송에 넣고 있을 수 있어 소리도 내지 않는다 */
+    const chat = id === 'broadcast'
     const view = new WebContentsView({
       webPreferences: {
         ...{ sandbox: true, spellcheck: false },
+        // 채팅 옆에는 설교 제목 칸이 있다. 치는 사이에 채팅이 떠도 글자를 가져가지 않게 한다
+        focusOnNavigation: !chat,
         // 프로그램마다 저장하는 곳을 나눠 서로의 것을 읽지 못하게 한다. 연습에서 남긴 것은 이음길을 끄면 사라진다
         partition: demo ? `demo-program-${id}` : `persist:program-${id}`,
       },
     })
     const { webContents: page } = view
     const { origin } = new URL(ui)
-    /** 채팅은 보기만 한다. 누가 올렸는지 모르는 링크나 [채팅하려면 로그인]을 눌러도 아무 데로도 가지 않고,
-     *  OBS 가 PC 의 소리를 방송에 넣고 있을 수 있어 소리도 내지 않는다 */
-    const chat = id === 'broadcast'
     page.setAudioMuted(chat)
     // 소리지기와 빛길의 원격 지원 칸이 링크를 복사한다
     page.session.setPermissionRequestHandler((_w, what, answer) =>

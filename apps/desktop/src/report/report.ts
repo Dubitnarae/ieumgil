@@ -130,7 +130,7 @@ export function createReport({ db, broadcast, steady, send, gather, journal }: O
   const { prepare, youtube, air } = broadcast
   let cleaned = false
   // shortcut: 기억만 한다. 마치고 15초 안에 이음길을 끄면 보내지 않는다. 그래서 놓치는 일이 잦으면 DB 에 적는다
-  // 다시 묻는 것(until)도 이음길을 끄면 그친다
+  // 다시 묻는 것(until)도 이음길을 끄거나 연습 모드를 켜면 그친다
   let due: { key: string; at: number; until?: number } | undefined
 
   /** 마친 회차, 새것부터. 기록을 지운 회차는 문제가 없었던 것처럼 보이므로 뺀다 */
@@ -145,6 +145,11 @@ export function createReport({ db, broadcast, steady, send, gather, journal }: O
     finished().find(
       (r) => r.service === run.service && r.startedAt < run.startedAt && r.loud && !secret(r),
     )
+  /** 그 회차와 같은 날에 다른 방송을 준비해 두었는지. 이미 마친 것(아침의 시험, 다시 고른 앞 예배)은 아니다 */
+  const preparedAfter = (key: string) => {
+    const { key: next, day, broadcastId, state } = prepare.current()
+    return next !== key && day === find(key)?.day && !!broadcastId && state !== 'done'
+  }
   const textOf = (run: Run) =>
     summarize(run, prepare.serviceOf(run).name, db.journal(-1, run.key).toReversed(), last(run))
   const view = (run: Run): ReportView => ({ text: textOf(run), did: run.did })
@@ -193,14 +198,15 @@ export function createReport({ db, broadcast, steady, send, gather, journal }: O
     tick() {
       // 다음 방송이 나가면 그만 묻는다. 그 예배의 글이 앞 예배에 들어가지 않게
       if (due?.until && (steady() > due.until || air.onAir())) due = undefined
-      if (due && steady() >= due.at) {
+      // 소리지기의 체크는 하루에 하나라, 다음 예배를 준비하며 고친 것이 앞 예배의 것을 덮지 않게
+      // 같은 날의 다음 방송을 준비하면 바로 한 번만 더 묻고 그친다
+      const over = !!due?.until && preparedAfter(due.key)
+      if (due && (over || steady() >= due.at)) {
         const { key, until } = due
         const run = find(key)
-        due = run && {
-          key,
-          at: steady() + AGAIN_MS,
-          until: until ?? steady() + AGAIN_FOR_MS,
-        }
+        due = undefined
+        if (run && !over)
+          due = { key, at: steady() + AGAIN_MS, until: until ?? steady() + AGAIN_FOR_MS }
         // 받는 사이에 이음길을 끄면 DB 가 닫혀 적지 못한다
         if (run) void finish(run, !!until).catch(() => {})
       }

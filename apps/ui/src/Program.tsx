@@ -68,8 +68,9 @@ function Place({ id, name }: { id: string; name: string }) {
     const look = () => {
       const r = place.current?.getBoundingClientRect()
       if (!r) return
-      // 맨 위의 줄은 화면을 내려도 그 자리에 있다
-      const head = document.querySelector('header')?.getBoundingClientRect().bottom ?? 0
+      // 맨 위의 줄은 화면을 내려도 그 자리에 있다. 연습 모드와 원격 지원 중에는 그 대신 띠(.bars)가 남는다
+      const tops = [...document.querySelectorAll('header, .bars')]
+      const head = Math.max(...tops.map((e) => e.getBoundingClientRect().bottom))
       const y = Math.max(r.top, head, 0)
       const height = Math.max(0, Math.min(r.bottom, innerHeight) - y)
       const shown = !hidden.current && height >= LEAST

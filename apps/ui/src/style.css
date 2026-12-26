@@ -366,6 +366,8 @@ small {
   }
   .chat .program {
     height: calc(100vh - 300px);
+    /* 낮은 창에서 아래의 [스튜디오 열기]가 화면 밖으로 밀리지 않게 */
+    min-height: 200px;
   }
 }
 .live {
