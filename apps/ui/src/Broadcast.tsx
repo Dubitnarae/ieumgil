@@ -67,7 +67,7 @@ function Chat({ module }: { module: string }) {
         채팅 <small>보기만 됩니다</small>
       </h2>
       {/* 다른 방송으로 넘어가면 앞 방송의 채팅을 닫는다 */}
-      <Program key={url} id={module} name="채팅" />
+      <Program key={url} id={module} name="채팅" auto />
       {privacy === 'private' && (
         <small>비공개 방송의 채팅은 로그인해야 보여서 여기에는 나오지 않을 수 있습니다.</small>
       )}

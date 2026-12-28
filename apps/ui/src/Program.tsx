@@ -10,19 +10,26 @@ const PHONE_MS = 5000
 /** 이보다 조금 보이면 치운다 */
 const LEAST = 80
 
-export function Program({ id, name }: { id: string; name: string }) {
-  const [open, setOpen] = useState(false)
+export function Program({ id, name, auto }: { id: string; name: string; auto?: boolean }) {
+  const [open, setOpen] = useState(!!auto)
+  const [pressed, setPressed] = useState(false)
   const me = useStore((s) => s.me)
   if (!me || me.support || (!me.local && me.role === 'viewer')) return null
   if (!me.local) return <Tab id={id} />
   return (
     <>
       <div className="actions">
-        <button aria-expanded={open} onClick={() => setOpen(!open)}>
+        <button
+          aria-expanded={open}
+          onClick={() => {
+            setPressed(true)
+            setOpen(!open)
+          }}
+        >
           {open ? '화면 닫기' : '화면 열기'}
         </button>
       </div>
-      {open && <Place id={id} name={name} />}
+      {open && <Place id={id} name={name} scroll={pressed} />}
     </>
   )
 }
@@ -50,7 +57,7 @@ function Tab({ id }: { id: string }) {
   )
 }
 
-function Place({ id, name }: { id: string; name: string }) {
+function Place({ id, name, scroll }: { id: string; name: string; scroll: boolean }) {
   const place = useRef<HTMLDivElement>(null)
   // 얹은 화면은 이음길 화면보다 늘 위에 있어, 물음과 위험, 결과 글이 떠 있는 동안은 치운다
   const covered = useStore(
@@ -64,7 +71,8 @@ function Place({ id, name }: { id: string; name: string }) {
   }, [covered])
   useEffect(() => {
     let sent = ''
-    place.current?.scrollIntoView({ block: 'nearest' })
+    // 저절로 열릴 때 내려가면, 좁은 창에서는 탭에 올 때마다 화면이 맨 아래로 간다
+    if (scroll) place.current?.scrollIntoView({ block: 'nearest' })
     const look = () => {
       const r = place.current?.getBoundingClientRect()
       if (!r) return
@@ -87,7 +95,7 @@ function Place({ id, name }: { id: string; name: string }) {
       // 연습 모드가 바뀌어 끊긴 때에는 본체가 스스로 닫는다
       void api.showProgram(id, null, false).catch(() => {})
     }
-  }, [id])
+  }, [id, scroll])
   return (
     <div className="program" ref={place}>
       {covered
