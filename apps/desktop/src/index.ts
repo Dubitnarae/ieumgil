@@ -377,6 +377,8 @@ else {
           }, RELOAD_MS)
       })
       win.on('unresponsive', () => log.add('window-stuck'))
+      // 켜 둔 채 Windows 를 끄면 quit 가 오지 않는다
+      win.on('session-end', () => record.close())
       askBeforeClose(win, server.onAir)
       win.webContents.setWindowOpenHandler(({ url }) => {
         if (url.startsWith('https://')) void shell.openExternal(url)
