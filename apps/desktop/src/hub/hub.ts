@@ -2,6 +2,7 @@
 // 버튼, 시간표, 휴대폰이 모두 같은 길을 지나므로 막을 것과 남길 것이 빠지지 않는다.
 import type { Confirmed, ModuleView, NewJournal } from '../../../../packages/shared/api.ts'
 import type { ActionResult, By, Module, Params } from '../../../../packages/shared/module.ts'
+import type { Recorder } from '../record.ts'
 
 export const RUN_MS = 20_000
 
@@ -11,6 +12,7 @@ type Deps = {
   /** 지금 진행 중인 예배. 없으면 빈 글 */
   service?: () => string
   runMs?: number
+  record?: Recorder
 }
 
 const no = (text: string): ActionResult => ({ ok: false, need: 'no', text })
@@ -52,11 +54,24 @@ export class Hub {
       .actions.find((a) => a.id === action)
 
   async run(
+    module: string,
+    action: string,
+    params: Params,
+    by: By,
+    confirmed: Confirmed = false,
+  ): Promise<ActionResult> {
+    const from = performance.now()
+    const result = await this.#run(module, action, params, by, confirmed)
+    const ms = Math.round(performance.now() - from)
+    this.#d.record?.add('run', { module, action, params, by, confirmed, result, ms })
+    return result
+  }
+  async #run(
     id: string,
     actionId: string,
     params: Params,
     by: By,
-    confirmed: Confirmed = false,
+    confirmed: Confirmed,
   ): Promise<ActionResult> {
     const module = this.#modules.get(id)
     const action = this.action(id, actionId)

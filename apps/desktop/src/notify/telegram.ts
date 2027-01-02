@@ -1,7 +1,9 @@
 // 텔레그램으로 알림 보내기. 보내기만 하고 봇에게 명령을 받지 않는다.
 // 토큰이 주소에 들어가므로 주소와 오류 글을 그대로 화면·기록·로그에 내지 않는다.
 import type { TelegramView } from '../../../../packages/shared/api.ts'
+import { noLinks } from '../detail.ts'
 import type { Log } from '../log.ts'
+import { NO_RECORD, type Recorder } from '../record.ts'
 import type { SecretName, Settings } from '../settings.ts'
 
 const SECRET: SecretName = 'secret.telegram'
@@ -26,6 +28,7 @@ type Account = { token: string; chat: string }
 type Options = {
   settings: Settings
   log: Log
+  record?: Recorder
   now: () => number
   /** 가상 텔레그램의 주소 */
   url?: string
@@ -33,7 +36,8 @@ type Options = {
   failed: (problem: string) => void
 }
 
-export function createTelegram({ settings, log, now, url = URL_BASE, failed }: Options) {
+export function createTelegram(o: Options) {
+  const { settings, log, now, url = URL_BASE, failed, record = NO_RECORD } = o
   let queue: { text: string; until: number; lost?: () => void }[] = []
   let nextAt = 0
   let sending = false
@@ -51,7 +55,12 @@ export function createTelegram({ settings, log, now, url = URL_BASE, failed }: O
     problem = text
   }
   /** wait 가 있으면 잠시 뒤에 다시 보내면 될 수 있다 */
-  async function post(to: Account, text: string): Promise<{ problem: string; wait?: number }> {
+  async function post(to: Account, text: string) {
+    const r = await deliver(to, text)
+    record.add('telegram', { text: noLinks(text), ...r })
+    return r
+  }
+  async function deliver(to: Account, text: string): Promise<{ problem: string; wait?: number }> {
     try {
       const res = await fetch(`${url}/bot${to.token}/sendMessage`, {
         method: 'POST',

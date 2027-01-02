@@ -2,7 +2,9 @@
 // 기록에는 요청 이름과 상태, 이유 이름만 남긴다. 주소·머리글·본문에는 토큰과 스트림 키가 들어 있다.
 // 고치고 지우는 도우미는 받은 ID 를 그대로 믿는다. 이음길이 만든 것(DB 에 ID 가 있는 것)인지는 부르는 쪽이 먼저 확인한다.
 import type { Privacy } from '../../../../../packages/shared/api.ts'
+import { bare } from '../../detail.ts'
 import type { Log } from '../../log.ts'
+import { NO_RECORD, type Recorder } from '../../record.ts'
 
 export const EXPIRED = '유튜브 로그인이 풀렸습니다. 설정에서 다시 로그인해 주세요.'
 export const NO_CHANNEL = '이 구글 계정에는 유튜브 채널이 없습니다. 채널이 있는 계정을 골라 주세요.'
@@ -191,6 +193,7 @@ type Options = {
   token: (stale?: string) => Promise<string>
   askMs: number
   log: Log
+  record?: Recorder
   /** 답에 적힌 유튜브의 시각 */
   date: (at: number) => void
   /** 로그인이 풀린 것을 알게 됨 */
@@ -198,7 +201,11 @@ type Options = {
 }
 export type YoutubeApi = ReturnType<typeof youtubeApi>
 
-export function youtubeApi({ base, token, askMs, log, date, lost }: Options) {
+/** 기록에 적을 보낸 내용. 그림은 크기만 */
+const sentOf = ({ type, data }: Body) =>
+  typeof data === 'string' ? bare(JSON.parse(data), false) : { type, bytes: data.length }
+
+export function youtubeApi({ base, token, askMs, log, date, lost, record = NO_RECORD }: Options) {
   async function send(ask: string, query: Query, bearer: string, body?: Body) {
     const [what, verb] = ask.split('.')
     const path =
@@ -239,15 +246,29 @@ export function youtubeApi({ base, token, askMs, log, date, lost }: Options) {
 
   /** 모든 요청이 여기를 지난다. 토큰을 받지 않으면(401) 새로 받아 한 번만 다시 한다 */
   async function ask(name: string, query: Query, body?: Body): Promise<Json> {
+    const from = performance.now()
+    const note = (more: object) =>
+      record.add('youtube.ask', {
+        ...{ ask: name, query, ...(body && { sent: sentOf(body) }) },
+        ...{ ms: Math.round(performance.now() - from), ...more },
+      })
     try {
       const bearer = await token()
       let r = await send(name, query, bearer, body)
       if (r.status === 401 && r.reason !== 'youtubeSignupRequired')
         r = await send(name, query, await token(bearer), body)
       if (r.status >= 300) throw new YoutubeError(name, r.status, r.reason)
+      // 되풀이해 읽는 답은 거의 같으므로 달라진 때만 적히게 상태로 둔다
+      const answer = bare(r.answer, false)
+      if (METHODS[name.split('.')[1]] === 'GET') {
+        const { part: _, maxResults: __, ...which } = query
+        record.set({ [`youtube/${name}/${Object.values(which).join('/')}`]: answer })
+        note({ status: r.status })
+      } else note({ status: r.status, answer })
       return r.answer
     } catch (e) {
       const { status, reason } = e as YoutubeError
+      note({ status, reason })
       log.add('youtube-fail', { ask: name, status, reason })
       if (status === 401 && reason !== 'youtubeSignupRequired') lost()
       throw e

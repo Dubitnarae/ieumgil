@@ -14,6 +14,7 @@ import type {
 import type { Db } from '../../db/db.ts'
 import { isFile, isRunning, launchExe } from '../../launch.ts'
 import { NO_LOG, scrub, type Log } from '../../log.ts'
+import type { Recorder } from '../../record.ts'
 import type { Settings } from '../../settings.ts'
 import { holder, toBar, toDb, Watch, type Channel } from './alerts.ts'
 import { createCutout, type Images, type Segment } from './cutout.ts'
@@ -54,6 +55,7 @@ type Options = {
   /** 지금 자막이 떠 있는지. 모르면 undefined */
   subtitle?: () => Promise<boolean | undefined>
   log?: Log
+  record?: Recorder
   now?: () => number
   /** 시험용: 흐른 시간을 재는 시계 */
   steady?: () => number
@@ -85,7 +87,7 @@ const hms = (ms: number) => {
 export type BroadcastModule = ReturnType<typeof createBroadcast>
 
 export function createBroadcast(o: Options) {
-  const { db, settings, folder, log = NO_LOG, now = Date.now } = o
+  const { db, settings, folder, log = NO_LOG, now = Date.now, record } = o
   const { exists = isFile, running = isRunning, launch = launchExe } = o
   let launchedAt = -Infinity
   const hold = holder()
@@ -147,7 +149,7 @@ export function createBroadcast(o: Options) {
           watch.shot(now(), shot)
         },
       },
-      { log, now, retry: o.retry, askMs: o.askMs },
+      { log, record, now, retry: o.retry, askMs: o.askMs },
     )
   let link = connect()
   settings.onObs(() => {
@@ -169,6 +171,7 @@ export function createBroadcast(o: Options) {
   const youtube = createYoutube({
     settings,
     log,
+    record,
     now: o.now,
     steady: o.steady,
     change: () => tell(),
@@ -493,6 +496,18 @@ export function createBroadcast(o: Options) {
     air,
     shots,
     cutout,
+    /** 상세 기록에 적을 안쪽 값. 1초에 10번까지 불린다 */
+    detail() {
+      // 장면과 입력 목록은 OBS 가 준 그대로 따로 적는다
+      const { scenes: _, inputs: __, ...state } = link.seen
+      const { seen, ...flow } = air.detail()
+      return {
+        'obs/state': state,
+        air: { ...flow, dropped: watch.dropped(), launchedAt },
+        'air/seen': seen,
+        run: prepare.current(),
+      }
+    },
     /** 송출이 시작되거나 방송을 마쳤을 때 부른다 */
     onMoment: (f: typeof moment) => void (moment = f),
     async cutPerson(shot: number, box: unknown, model: unknown) {

@@ -9,6 +9,7 @@ import { CodeChallengeMethod, OAuth2Client } from 'google-auth-library'
 import type { YoutubeChannel, YoutubeView } from '../../../../../packages/shared/api.ts'
 import type { Metric } from '../../../../../packages/shared/module.ts'
 import { NO_LOG, type Log } from '../../log.ts'
+import type { Recorder } from '../../record.ts'
 import type { Settings } from '../../settings.ts'
 import { EXPIRED, NO_CHANNEL, rec, text, word, youtubeApi, YoutubeError } from './youtube-api.ts'
 
@@ -126,6 +127,7 @@ type Options = {
   openUrl?: (url: string) => Promise<unknown>
   endpoints?: Endpoints
   log?: Log
+  record?: Recorder
   now?: () => number
   /** 흐른 시간을 재는 시계. PC 시계를 맞춰도 튀지 않는 것 */
   steady?: () => number
@@ -186,6 +188,7 @@ export function createYoutube(o: Options) {
       base: endpoints.api,
       askMs,
       log: quiet ? NO_LOG : log,
+      record: o.record,
       date: (at) => void (offset = at - steady()),
       lost: () => {
         if (c === client) set('expired')
@@ -328,6 +331,16 @@ export function createYoutube(o: Options) {
       found: pending?.login.channel ?? null,
       problem,
     }),
+
+    /** 상세 기록에 적을 것. 채널 그림은 크기만. lag: 유튜브 시계가 PC 시계보다 빠른 시간(0.1초 단위) */
+    detail() {
+      const small = (c?: YoutubeChannel | null) => c && { ...c, picture: c.picture.length }
+      const lag = offset === undefined ? undefined : Math.round((steady() + offset - now()) / 100)
+      return {
+        ...{ keySet: !!key, state, waiting: !!session, problem, doing, lag },
+        ...{ channel: small(saved?.channel), found: small(pending?.login.channel) },
+      }
+    },
 
     metric(): Metric {
       const [value, todo] = SHOWN[state]

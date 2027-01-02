@@ -15,6 +15,7 @@ import {
 } from '../../../../packages/shared/module.ts'
 import { isFile, isRunning, launchExe } from '../launch.ts'
 import { NO_LOG, scrub, type Log } from '../log.ts'
+import { NO_RECORD, type Recorder } from '../record.ts'
 
 const EVERY_MS = 1000
 const ASK_MS = 2000
@@ -219,6 +220,7 @@ type Options = {
   /** 연결 카드가 있는 폴더 */
   folder: string
   log?: Log
+  record?: Recorder
   /** 아래는 시험용 */
   everyMs?: number
   askMs?: number
@@ -229,6 +231,7 @@ type Options = {
 
 export function createLinked(o: Options): Module {
   const { program: p, folder, log = NO_LOG, everyMs = EVERY_MS, askMs = ASK_MS } = o
+  const { record = NO_RECORD } = o
   const { exists = isFile, running = isRunning, launch = launchExe } = o
   /** 이름에 조사를 붙인다: 소리지기를, 빛길을 */
   const nameWith = (pair: '이가' | '을를' | '은는' | '과와') =>
@@ -280,8 +283,13 @@ export function createLinked(o: Options): Module {
     }
   }
   async function poll() {
+    const from = performance.now()
     await look()
     if (closed) return
+    // 카드의 열쇠와 화면 주소(접속 코드가 들어 있다)는 적지 않는다
+    const { version, url, exe } = card ?? {}
+    const ms = Math.round(performance.now() - from)
+    record.set({ [`linked/${p.id}`]: { state: said, misses, ms, version, url, exe } })
     const now = JSON.stringify([status(), info.ui])
     if (now !== shown) {
       shown = now
@@ -386,7 +394,9 @@ export function createLinked(o: Options): Module {
     run,
     async journal(from, to) {
       if (!seen || !card) return []
-      return readJournal(await askProgram(card, `journal?from=${from}&to=${to}`, askMs))
+      const facts = readJournal(await askProgram(card, `journal?from=${from}&to=${to}`, askMs))
+      record.add('linked.journal', { id: p.id, from, to, facts })
+      return facts
     },
     close() {
       closed = true

@@ -19,6 +19,7 @@ import {
   type NewJournal,
   type ObsInput,
   type OutsideView,
+  type RecordState,
   type ServerMessage,
 } from '../../../../packages/shared/api.ts'
 import { ROLES, type Module } from '../../../../packages/shared/module.ts'
@@ -26,6 +27,7 @@ import { createAutomation } from '../automation/automation.ts'
 import { isButton } from '../automation/buttons.ts'
 import { createBackup } from '../backup.ts'
 import type { Db } from '../db/db.ts'
+import { boardValues, callOf, keeper } from '../detail.ts'
 import { Hub } from '../hub/hub.ts'
 import { overall } from '../hub/overall.ts'
 import { NO_LOG, scrub, type Log } from '../log.ts'
@@ -33,6 +35,7 @@ import type { BroadcastModule } from '../modules/broadcast/broadcast.ts'
 import type { Done } from '../modules/broadcast/youtube.ts'
 import { createNotify } from '../notify/notify.ts'
 import { createTelegram } from '../notify/telegram.ts'
+import { NO_RECORD, writeSwitch, type Recorder } from '../record.ts'
 import { createReport } from '../report/report.ts'
 import type { Settings } from '../settings.ts'
 import type { Updater } from '../updater.ts'
@@ -57,6 +60,8 @@ const RUSH_MS = 10_000
 const RUSH_MAX = 200
 /** PIN 을 넣지 않은 화면 하나가 보낼 수 있는 글의 수. 사람이 PIN 을 넣는 데는 몇 번이면 된다 */
 const ASKED_MAX = 100
+/** 휴대폰이나 원격 지원이 부른 것 가운데 거절한 것을 RUSH_MS 마다 여기까지만 상세 기록에 적는다 */
+const REFUSED_MAX = 60
 /** 교회 밖에서 1분에 새로 들어올 수 있는 수. 되풀이해 들어와 기록을 덮거나 PC 를 바쁘게 하지 못하게 */
 const LOGINS_MS = 60_000
 const LOGINS_MAX = 30
@@ -142,6 +147,10 @@ type Peer = {
 export type Options = {
   db: Db
   log?: Log
+  /** 상세 기록(docs/RECORD.md) */
+  record?: Recorder
+  /** 로그 수집 스위치가 있는, 세 프로그램이 함께 쓰는 폴더. 없으면 바꿀 수 없다 */
+  shared?: string
   uiDir: string
   port: number
   version?: string
@@ -192,7 +201,7 @@ export function uiFile(uiDir: string, address: string, { join, sep } = nodePath)
 
 export async function startServer(o: Options) {
   const { db, log = NO_LOG, uiDir, version = '', devOrigin, settings, demo = false, updater } = o
-  const { now = Date.now, autoStart, access = createAccess(db) } = o
+  const { now = Date.now, autoStart, access = createAccess(db), record = NO_RECORD, shared } = o
   // 경고와 텔레그램은 흐른 시간만 잰다. PC 시계를 뒤로 맞춰도 멈추지 않게 따로 잰다
   const steady = o.now ?? (() => performance.now())
   const peers = new Set<Peer>()
@@ -227,6 +236,7 @@ export async function startServer(o: Options) {
   const journal = (item: NewJournal) => {
     try {
       const at = o.broadcast?.youtube.clock() ?? now()
+      record.add('journal', { ...item, at })
       broadcast({ t: 'journal', item: db.addJournal({ ...item, at }) })
     } catch (e) {
       log.add('journal-fail', { error: scrub((e as Error).message) })
@@ -319,12 +329,15 @@ export async function startServer(o: Options) {
   }
 
   let changed = false
+  /** 누른 것이 있어 설정과 회차를 다시 적어야 하는지 */
+  let touched = false
   const service = () => o.broadcast?.prepare.runKey() ?? ''
-  const hub = new Hub({ journal, onChange: () => void (changed = true), service })
+  const hub = new Hub({ journal, onChange: () => void (changed = true), service, record })
   for (const m of o.modules) hub.add(m)
   const telegram = createTelegram({
     settings,
     log,
+    record,
     now: steady,
     url: o.telegramUrl,
     failed: (problem) => addNote('이음길', `텔레그램: ${problem}`, service(), 'automation'),
@@ -397,7 +410,7 @@ export async function startServer(o: Options) {
   function tick() {
     const jobs = [
       ...[() => automation?.tick(), notify.tick, () => report?.tick()],
-      ...[() => void telegram.pump(), sweep],
+      ...[() => void telegram.pump(), sweep, keepRest],
     ]
     for (const job of jobs)
       try {
@@ -407,6 +420,77 @@ export async function startServer(o: Options) {
       }
   }
   const deaf = updater?.onChange(() => void (changed = true))
+
+  /** 이 창구에 적힌 것이 없으면 그 프로그램은 아직 상세 기록이 없는 버전이다 */
+  function recording(): RecordState[] {
+    const { on, error } = record.state()
+    const mine = !on ? '꺼짐' : error ? '쓰지 못함' : '기록 중'
+    const others = o.modules
+      .filter((m) => m.journal)
+      .map(({ info, status }) => {
+        const { level, metrics } = status()
+        const said = metrics.find((m) => m.id === 'record')?.value
+        const value = said ?? (level === 'off' ? '꺼져 있음' : '새 버전부터 적음')
+        return { id: info.id, name: info.name.split(' · ').at(-1)!, value }
+      })
+    const all = [{ id: 'ieumgil', name: '이음길', value: mine }, ...others]
+    return all.map((r) => ({ ...r, ok: r.value === '기록 중' }))
+  }
+
+  // ── 상세 기록 ── 무엇을 적는지는 docs/RECORD.md
+  const keep = keeper(record)
+  /** 바뀔 때마다, 1초에 10번까지 */
+  function keepBoard(b: Board) {
+    keep('board', boardValues(b))
+    record.set({ ...o.broadcast?.detail() })
+  }
+  /** 바뀌었다고 알려 주지 않는 것을 1초마다 */
+  function keepRest() {
+    const b = o.broadcast
+    const { url, ...away } = outside?.state() ?? { on: false, url: '', problem: '' }
+    record.set({
+      app: {
+        ...{ version, demo, newVersion: updater?.state()?.version ?? '' },
+        ...{ waiting: automation?.waiting() ?? false, prompts: automation?.prompts().length ?? 0 },
+      },
+      access: {
+        ...{ ...door.state(), pins: access.pins(), lock: access.lock(), pcRole: access.pcRole() },
+        devices: access
+          .sessions()
+          .map(({ id, name, role, ip, at }) => ({ id, name, role, ip, at })),
+        // 링크에는 열쇠가 있어 열렸는지만 적는다
+        outside: { ...away, open: !!url },
+      },
+      screens: [...peers].flatMap(({ me, phone }) => (me ? { ...me, ip: phone?.ip } : [])),
+      // 보기 역할에게는 링크를 주지 않는다
+      support: support.state({ name: '', role: 'viewer', local: false }),
+      ...{ notify: notify.detail(), telegram: telegramView(), update: updater?.state() ?? null },
+      ...(b && {
+        ...{ 'youtube/state': b.youtube.detail(), today: b.prepare.today() },
+        ...{ checks: b.air.checks(), shots: b.shots.list(), cutout: b.cutout.view() },
+        timetable: automation?.view(b.prepare.current().service),
+      }),
+    })
+  }
+  /** 사람이 바꿀 때만 달라지는 것. 켤 때와, 누른 것이 있을 때. 읽는 데 몇 ms 걸려 부를 때마다 하지 않는다 */
+  function keepSettings() {
+    const services = o.broadcast?.prepare.services()
+    record.set({
+      settings: { ...settings.view(), autoStart: autoStart?.get(), summary: report?.sends() },
+      services,
+      timetables:
+        services && Object.fromEntries(services.map((s) => [s.id, automation?.table(s.id)])),
+      runs: o.broadcast?.prepare.all(),
+    })
+  }
+  /** 기록을 못 남긴다고 다른 일이 멈추면 안 된다 */
+  function safely(job: () => void) {
+    try {
+      job()
+    } catch (e) {
+      log.add('record-fail', { error: scrub((e as Error).message) })
+    }
+  }
 
   const board = (): Board => {
     const modules = hub.views()
@@ -420,6 +504,7 @@ export async function startServer(o: Options) {
       modules,
       alerts: notify.alerts(),
       prompts: automation?.prompts() ?? [],
+      record: recording(),
     }
   }
 
@@ -618,6 +703,21 @@ export async function startServer(o: Options) {
         throw new Error('방송이 끝난 뒤에 내보내 주세요. 방송 중에는 원격 지원을 써 주세요.')
       const all = { app: 'ieumgil-export', ...facts(EXPORT_LINES, EXPORT_LINES) }
       return JSON.stringify(mask(all, names()), null, 1)
+    },
+    async setRecord(me, on) {
+      adminOnly(me)
+      // 연습하다가 진짜 소리지기와 빛길의 기록까지 끄지 않게
+      if (demo) throw new Error('연습 모드를 끝낸 뒤에 해 주세요.')
+      const next = on === true
+      try {
+        if (!shared) throw new Error('함께 쓰는 폴더가 없음')
+        await writeSwitch(shared, next, me.name)
+      } catch (e) {
+        log.add('record-switch-fail', { error: scrub((e as Error).message) })
+        throw new Error('로그 수집을 바꾸지 못했습니다. 잠시 뒤 다시 눌러 주세요.')
+      }
+      const text = `로그 수집(이음길·소리지기·빛길)을 ${next ? '켰습니다' : '껐습니다'}`
+      addNote(me.name, `설정: ${text}`, service(), 'record')
     },
     backup: (me) => backup(me).make(),
     restoreBackup(me, file, confirmed) {
@@ -980,10 +1080,29 @@ export async function startServer(o: Options) {
         return
       }
       if (typeof msg?.id !== 'number') return
+      const began = performance.now()
+      const note = (value?: unknown, error?: string) =>
+        safely(() => {
+          const call = callOf(String(msg.name), Array.isArray(msg.args) ? msg.args : [], value)
+          // PIN 이나 열쇠를 내기 전에 부를 수 있는 것은 들어오는 것뿐이다
+          const who = me ?? peer.me
+          if (!call || !(who ?? ['login', 'resume', 'enter'].includes(call.name))) return
+          // 링크나 주소만 아는 쪽이 마구 불러 기록을 채우지 못하게, 안 받아들인 것은 한도까지만
+          const refused = !who || error !== undefined
+          const from = phone?.ip ?? '원격 지원'
+          if (refused && (phone || peer.guest) && rushing(`거절 ${from}`, REFUSED_MAX)) return
+          const ms = Math.round(performance.now() - began)
+          const by = { ...who, ip: phone?.ip }
+          record.add('call', { by, ...call, ms, ...(error && { error: scrub(error) }) })
+          touched ||= !refused
+        })
       try {
-        send(peer, { t: 'reply', id: msg.id, value: await answer(peer, msg) })
+        const value = await answer(peer, msg)
+        note(value)
+        send(peer, { t: 'reply', id: msg.id, value })
       } catch (e) {
         const error = (e as Error).message
+        note(undefined, error)
         if (mayLog(peer))
           log.add('error', { name: String(msg.name).slice(0, 40), error: scrub(error) })
         send(peer, { t: 'reply', id: msg.id, error })
@@ -998,10 +1117,18 @@ export async function startServer(o: Options) {
 
   const flush = setInterval(() => {
     support.expire()
-    if (changed) for (const p of peers) p.old = true
-    changed = false
-    const at = performance.now()
     let msg: ServerMessage | undefined
+    if (changed) {
+      for (const p of peers) p.old = true
+      const made = board()
+      msg = { t: 'board', board: made }
+      safely(() => keepBoard(made))
+    }
+    changed = false
+    if (touched) safely(keepSettings)
+    if (touched) safely(keepRest)
+    touched = false
+    const at = performance.now()
     for (const p of peers) {
       const since = at - (p.sentAt ?? 0)
       const wait = p.phone && (since < PHONE_MS || p.ws.bufferedAmount > BACKLOG)
@@ -1013,6 +1140,8 @@ export async function startServer(o: Options) {
     }
   }, FLUSH_MS)
   const ticking = setInterval(tick, TICK_MS)
+  safely(keepSettings)
+  safely(keepRest)
   // 못 열면 설정의 「휴대폰·태블릿」 칸에 이유가 보인다. 이음길은 그대로 쓴다
   if (o.phone && access.door())
     void door.turn(true).catch((e: Error) => log.add('door-fail', { error: scrub(e.message) }))

@@ -6,8 +6,10 @@ import OBSWebSocket, {
   type OBSResponseTypes,
 } from 'obs-websocket-js/json'
 import { findRef, type ObsRef } from '../../../../../packages/shared/api.ts'
+import { bare, keeper, sign } from '../../detail.ts'
 import { NO_LOG, scrub, type Log } from '../../log.ts'
-import type { FrameKind } from './alerts.ts'
+import { NO_RECORD, type Recorder } from '../../record.ts'
+import { toDb, type FrameKind } from './alerts.ts'
 
 /** 보내도 되는 읽기 */
 export const READS = new Set<keyof OBSRequestTypes>([
@@ -17,6 +19,12 @@ export const READS = new Set<keyof OBSRequestTypes>([
   'GetStreamStatus',
   'GetStats',
   'GetSourceScreenshot',
+  // 아래 다섯은 상세 기록에만 쓴다
+  'GetSceneItemList',
+  'GetInputMute',
+  'GetInputVolume',
+  'GetVideoSettings',
+  'GetRecordStatus',
   // 답에 스트림 키가 들어 있다. 기록과 오류 글에 옮기지 않는다
   'GetStreamServiceSettings',
 ])
@@ -32,9 +40,20 @@ export const WRITES = new Set<keyof OBSRequestTypes>([
 const DOCKS = ['loudness-dock', 'obs-loudness-dock']
 /** 그 이름의 플러그인이 없음 */
 const NOT_FOUND = 600
+/** 소리가 없는 입력 */
+const NO_AUDIO = 604
 const LOUDNESS_MS = 1000
 // 소리 값(InputVolumeMeters)은 자주 와서 따로 구독해야 온다
-const SUBSCRIBE = EventSubscription.All | EventSubscription.InputVolumeMeters
+const SUBSCRIBE =
+  EventSubscription.All |
+  EventSubscription.InputVolumeMeters |
+  EventSubscription.InputActiveStateChanged |
+  EventSubscription.InputShowStateChanged
+/** 라이브러리가 스스로 알리는 것과, 따로 적는 소리 값 */
+const NOT_EVENTS = new Set([
+  ...['ConnectionOpened', 'ConnectionClosed', 'ConnectionError', 'Hello', 'Identified'],
+  'InputVolumeMeters',
+])
 const AUTH_FAILED = 4009
 // 라이브러리는 답을 끝없이 기다린다. 그대로 두면 다시 붙기와 읽기가 멈추므로 시간을 정해 둔다
 const CONNECT_MS = 10_000
@@ -42,6 +61,8 @@ const ASK_MS = 5000
 const STREAM_MS = 2000
 const STATS_MS = 5000
 const SHOT_MS = 5000
+/** 소스를 여럿 고치는 동안 장면을 자꾸 읽지 않게 이만큼 모은다 */
+const ITEMS_MS = 200
 const SHOT = { imageFormat: 'jpg', imageWidth: 320, imageCompressionQuality: 50 }
 
 /** 끊긴 뒤 n 번째(0부터) 다시 붙기 전에 기다릴 시간: 2, 4, 8, 10, 10 … 초. 붙으면 처음으로 */
@@ -133,9 +154,16 @@ function every(ms: number, job: () => Promise<void>, fail: (e: unknown) => void,
 export function linkObs(
   target: { url: string; password: string },
   hooks: Hooks,
-  o: { log?: Log; now?: () => number; retry?: (n: number) => number; askMs?: number } = {},
+  o: {
+    log?: Log
+    record?: Recorder
+    now?: () => number
+    retry?: (n: number) => number
+    askMs?: number
+  } = {},
 ) {
-  const { log = NO_LOG, now = Date.now, retry = retryMs, askMs = ASK_MS } = o
+  const { log = NO_LOG, now = Date.now, retry = retryMs, askMs = ASK_MS, record = NO_RECORD } = o
+  const keep = keeper(record)
   const seen: ObsState = {
     link: 'off',
     scenes: [],
@@ -163,14 +191,28 @@ export function linkObs(
   }
 
   /** OBS 로 가는 모든 요청이 여기를 지난다 */
-  function ask<T extends keyof OBSRequestTypes>(
+  async function ask<T extends keyof OBSRequestTypes>(
     type: T,
     data?: OBSRequestTypes[T],
   ): Promise<OBSResponseTypes[T]> {
     if (!READS.has(type) && !WRITES.has(type))
       throw new Error(`OBS에 보내지 않는 요청입니다: ${type}`)
     if (!obs) throw new Error('OBS와 연결되어 있지 않습니다.')
-    return limit(obs.call(type, data), askMs)
+    const write = WRITES.has(type)
+    // 방송 설정에는 스트림 키가 있어 무엇을 했는지만 적는다
+    const secret = type.endsWith('StreamServiceSettings')
+    const note = (more: object) =>
+      record.add('obs.ask', { type, ...(!secret && data && { data: bare(data) }), ...more })
+    try {
+      const answer = await limit(obs.call(type, data), askMs)
+      if (write) note({ ok: true })
+      else if (!secret && !data) record.set({ [`obs/${type}`]: bare(answer) })
+      return answer
+    } catch (e) {
+      const { code } = e as { code?: unknown }
+      if (code !== NO_AUDIO) note({ ok: false, code, error: why(e) })
+      throw e
+    }
   }
 
   /** 플러그인에 묻는다. 다른 플러그인에도 말할 수 있는 요청이라 ask() 로는 못 보내고, 여기 적은 둘만 보낸다 */
@@ -178,6 +220,8 @@ export function linkObs(
     if (!obs) throw new Error('OBS와 연결되어 있지 않습니다.')
     const data = { vendorName, requestType, requestData: { verbose: true } }
     const { responseData } = await limit(obs.call('CallVendorRequest', data), askMs)
+    if (requestType === 'reset') record.add('obs.ask', { type: 'loudness.reset', ok: true })
+    else record.set({ 'obs/loudness': bare(responseData) })
     return (responseData ?? {}) as Record<string, unknown>
   }
   /** 찾은 뒤에는 송출 중에만 묻는다. 플러그인은 OBS 의 화면 스레드를 기다려 답하므로,
@@ -214,6 +258,48 @@ export function linkObs(
       .filter((x) => x.name)
     hooks.change()
   }
+  const itemsOf = async (sceneName: string) => bare(await ask('GetSceneItemList', { sceneName }))
+  /** 상세 기록에만 쓰는 읽기: 장면에 든 소스, 소리마다 음소거와 음량. 안 되어도 방송에는 지장이 없다 */
+  async function details() {
+    const me = obs
+    const kept: Record<string, unknown> = {}
+    await ask('GetVideoSettings')
+    await ask('GetRecordStatus')
+    for (const { name } of seen.scenes) kept[`GetSceneItemList/${name}`] = await itemsOf(name)
+    for (const { name: inputName } of seen.inputs)
+      try {
+        kept[`GetInputMute/${inputName}`] = await ask('GetInputMute', { inputName })
+        kept[`GetInputVolume/${inputName}`] = await ask('GetInputVolume', { inputName })
+      } catch (e) {
+        if ((e as { code?: unknown }).code !== NO_AUDIO) throw e
+      }
+    if (obs === me) keep('obs', kept)
+  }
+  const detailsQuietly = () => void details().catch((e) => note('detail-fail', { error: why(e) }))
+  const reading = new Set<string>()
+  /** OBS 가 알린 일을 모두 적고, 그 일로 달라진 값도 맞춘다 */
+  function heard(type: string, data: unknown) {
+    if (NOT_EVENTS.has(type)) return
+    record.add('obs.event', { type, data: bare(data) })
+    const d = (data ?? {}) as Record<string, unknown>
+    const input = text(d.inputName)
+    if (type === 'InputMuteStateChanged')
+      record.set({ [`obs/GetInputMute/${input}`]: { inputMuted: d.inputMuted } })
+    if (type === 'InputVolumeChanged') {
+      const { inputVolumeDb, inputVolumeMul } = d
+      record.set({ [`obs/GetInputVolume/${input}`]: { inputVolumeDb, inputVolumeMul } })
+    }
+    if (type === 'RecordStateChanged') void ask('GetRecordStatus').catch(() => {})
+    const scene = text(d.sceneName)
+    if (!type.startsWith('SceneItem') || reading.has(scene)) return
+    reading.add(scene)
+    setTimeout(async () => {
+      reading.delete(scene)
+      const items = await itemsOf(scene).catch(() => undefined)
+      if (items) record.set({ [`obs/GetSceneItemList/${scene}`]: items })
+    }, ITEMS_MS)
+  }
+
   async function stream() {
     const s = await ask('GetStreamStatus')
     seen.streaming = s.outputActive === true
@@ -234,10 +320,18 @@ export function linkObs(
     if (!scene?.name) return
     const source = scene.uuid ? { sourceUuid: scene.uuid } : { sourceName: scene.name }
     const image = text((await ask('GetSourceScreenshot', { ...source, ...SHOT })).imageData, 2e6)
-    if (image.startsWith('data:image/')) hooks.shot(image, streaming)
+    if (!image.startsWith('data:image/')) return
+    record.set({ 'obs/shot': { ...sign(image), scene: scene.name, streaming } })
+    hooks.shot(image, streaming)
   }
 
   function listen(me: OBSWebSocket) {
+    // 라이브러리에는 모든 이벤트를 한꺼번에 듣는 길이 없어 내보내는 함수를 감싼다
+    const emit = me.emit.bind(me) as (type: string, data?: unknown) => boolean
+    me.emit = ((type: string, data?: unknown) => {
+      if (obs === me) heard(type, data)
+      return emit(type, data)
+    }) as typeof me.emit
     me.on('CurrentProgramSceneChanged', (d) => {
       seen.scene = ref(d.sceneName, d.sceneUuid)
       hooks.change()
@@ -258,15 +352,20 @@ export function linkObs(
       seen.reconnecting = reconnecting
       hooks.change()
     })
-    me.on('InputVolumeMeters', (d) =>
-      hooks.meters(
-        list(d.inputs, 100).map((i) => ({
-          ...ref(i.inputName, i.inputUuid),
-          levels: list(i.inputLevelsMul, 8).map((ch) => list(ch, 3).map(num)),
-        })),
-      ),
-    )
-    const reload = () => void lists().catch((e) => note('lists-fail', { error: why(e) }))
+    me.on('InputVolumeMeters', (d) => {
+      const inputs = list(d.inputs, 100).map((i) => ({
+        ...ref(i.inputName, i.inputUuid),
+        levels: list(i.inputLevelsMul, 8).map((ch) => list(ch, 3).map(num)),
+      }))
+      const tenth = (v: number) => Math.round(toDb(v) * 10) / 10
+      record.set({
+        'obs/meterNames': inputs.map((i) => i.name),
+        'obs/meters': inputs.map((i) => i.levels.map((ch) => ch.map(tenth))),
+      })
+      hooks.meters(inputs)
+    })
+    const reload = () =>
+      void lists().then(detailsQuietly, (e) => note('lists-fail', { error: why(e) }))
     for (const e of [
       'SceneListChanged',
       'SceneNameChanged',
@@ -290,6 +389,9 @@ export function linkObs(
     Object.assign(seen, { link, scene: undefined, scenes: [], inputs: [] })
     // startingAt 은 둔다. 연결만 끊긴 OBS 는 아직 시작하는 중이라, 다시 붙자마자 또 시작시키면 안 된다
     seen.reconnecting = false
+    // 끊긴 동안의 값은 모른다. 장면과 소스는 마지막으로 알던 것을 둔다
+    const gone = ['meters', 'meterNames', 'loudness', 'GetStats', 'GetStreamStatus']
+    record.set(Object.fromEntries(gone.map((k) => [`obs/${k}`, undefined])))
     hooks.change()
     if (!closed && link === 'off') wait = setTimeout(attempt, retry(tries++))
   }
@@ -326,6 +428,7 @@ export function linkObs(
         every(SHOT_MS, shot, (e) => note('shot-fail', { error: why(e) })),
         every(LOUDNESS_MS, loudness, (e) => note('loudness-fail', { error: why(e) })),
       ]
+      detailsQuietly()
     } catch (e) {
       if (obs !== me) return
       const code = (e as { code?: unknown }).code

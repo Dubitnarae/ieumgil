@@ -64,6 +64,11 @@ export function createNotify({ hub, journal, service, send, now }: Options) {
     })
 
   return {
+    /** 상세 기록에 적을 것: [괜찮음]을 누른 경고와, 텔레그램으로 알리고 아직 풀리지 않은 경고 */
+    detail: () => ({
+      hushed: [...hushed.keys()],
+      told: [...seen].flatMap(([key, s]) => (s.open ? key : [])),
+    }),
     alerts: () =>
       all()
         .filter((a) => !quiet(a))

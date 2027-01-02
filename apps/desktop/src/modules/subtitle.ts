@@ -1,6 +1,7 @@
 // 자막 모듈: ProPresenter 의 네트워크 API 를 읽기만 한다. 지금 자막이 떠 있는지를 상태판에 보이고, 설교 캡처에 표시한다.
 import type { Module, ModuleStatus } from '../../../../packages/shared/module.ts'
 import { NO_LOG, type Log } from '../log.ts'
+import { NO_RECORD, type Recorder } from '../record.ts'
 import type { Settings } from '../settings.ts'
 
 const EVERY_MS = 2000
@@ -20,6 +21,7 @@ const LAYERS: Record<string, string> = {
 type Options = {
   settings: Settings
   log?: Log
+  record?: Recorder
   /** 아래는 시험용 */
   everyMs?: number
   retryMs?: number
@@ -30,6 +32,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v =
 
 export function createSubtitle(o: Options) {
   const { settings, log = NO_LOG, everyMs = EVERY_MS, retryMs = RETRY_MS, askMs = ASK_MS } = o
+  const { record = NO_RECORD } = o
   /** 마지막으로 읽은 것. 이어져 있지 않으면 없다 */
   let seen: { version: string; layers: string[]; text: string } | undefined
   let tell = () => {}
@@ -47,6 +50,7 @@ export function createSubtitle(o: Options) {
     })
     const body: unknown = res.ok ? await res.json() : undefined
     if (!isRecord(body)) throw new Error(`ProPresenter의 답이 규격과 다릅니다(${res.status}).`)
+    record.set({ [`subtitle${path}`]: body })
     return body
   }
   async function layers() {

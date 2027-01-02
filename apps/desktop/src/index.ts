@@ -14,9 +14,12 @@ import electronUpdater from 'electron-updater'
 import type { Box } from '../../../packages/shared/api.ts'
 import { startApp } from './app.ts'
 import { openDb } from './db/db.ts'
+import { logTo } from './detail.ts'
 import { images, segmentWith } from './images.ts'
 import { openLog, scrub } from './log.ts'
 import { fakeGoogle } from './modules/broadcast/youtube.ts'
+import { readPrograms } from './modules/programs.ts'
+import { openRecord } from './record.ts'
 import { localTunnel, tunnelWith } from './server/support.ts'
 import { openSettings } from './settings.ts'
 import { createUpdater } from './updater.ts'
@@ -214,7 +217,21 @@ else {
     win?.focus()
   })
   app.on('window-all-closed', () => app.quit())
-  const log = openLog(join(app.getPath('userData'), 'logs'))
+  const logs = join(app.getPath('userData'), 'logs')
+  const plain = openLog(logs)
+  /** 세 프로그램이 함께 쓰는 폴더. 가상으로 시험할 때는 진짜 소리지기·빛길과 섞이지 않게 나눈다 */
+  const shared = fake ? app.getPath('userData') : join(app.getPath('appData'), 'ieum')
+  const record = openRecord({
+    folder: join(logs, 'detail'),
+    shared,
+    app: '이음길',
+    version: app.getVersion(),
+    fail: (e) => plain.add('record-fail', { error: scrub((e as Error)?.message ?? e) }),
+    switched: ({ on, by }) => plain.add('record', { on, by }),
+  })
+  // 다 닫은 뒤에 남은 것을 쓴다. 켜다가 실패해 꺼질 때도
+  app.on('quit', () => record.close())
+  const log = logTo(plain, record)
   const trouble = (kind: string, e: unknown) =>
     log.add(kind, { error: scrub((e as Error)?.stack ?? e) })
   // 적기만 하고, 죽을지 말지는 원래대로 둔다
@@ -248,6 +265,10 @@ else {
         {
           db,
           log,
+          record,
+          shared,
+          // Windows 에만 있는 도우미를 쓴다
+          programs: process.platform === 'win32' ? readPrograms : undefined,
           settings,
           updater,
           demoOnly,
@@ -263,9 +284,7 @@ else {
               ),
           folder: app.getPath('userData'),
           // 가상으로 시험할 때 진짜 소리지기에 붙지 않게 한다
-          links: fake
-            ? join(app.getPath('userData'), 'links')
-            : join(app.getPath('appData'), 'ieum', 'links'),
+          links: join(shared, 'links'),
           showProgram: program.show,
           // 가상으로 시험한 사진이 진짜 사진 폴더에 섞이지 않게 한다
           shotFolder: fake ? join(app.getPath('userData'), 'shots') : pictures(),

@@ -13,14 +13,17 @@ import { startFakeProgram } from '../../../tools/fake-program/program.ts'
 import { startFakeYoutube } from '../../../tools/fake-youtube/youtube.ts'
 import { RULES } from './automation/automation.ts'
 import { openDb, type Db } from './db/db.ts'
+import { scoped } from './detail.ts'
 import { NO_LOG, type Log } from './log.ts'
 import { createBroadcast } from './modules/broadcast/broadcast.ts'
 import { kst } from './modules/broadcast/runs.ts'
 import { fakeGoogle } from './modules/broadcast/youtube.ts'
 import { BITGIL, createLinked, SORIJIGI } from './modules/linked.ts'
 import { createPc } from './modules/pc.ts'
+import type { readPrograms } from './modules/programs.ts'
 import { fakeSegment, type Images, type Segment } from './modules/broadcast/cutout.ts'
 import { createSubtitle } from './modules/subtitle.ts'
+import { NO_RECORD, type Recorder } from './record.ts'
 import { createAccess } from './server/access.ts'
 import { startServer, type Options } from './server/server.ts'
 import { OBS_DEFAULT, openSettings, type Settings } from './settings.ts'
@@ -40,11 +43,16 @@ type BroadcastOptions = Parameters<typeof createBroadcast>[0]
 /** 서버를 닫으면 모듈도 닫히므로 서버를 열 때마다 새로 만든다 */
 function makeModules(
   folder: string,
-  { links, ...options }: Omit<BroadcastOptions, 'pc' | 'folder'> & { links: string },
+  {
+    links,
+    programs,
+    ...options
+  }: Omit<BroadcastOptions, 'pc' | 'folder'> & { links: string; programs?: typeof readPrograms },
 ) {
   // 사진의 폴더는 처음 저장할 때 생기므로 그 위 폴더를 본다
-  const pc = createPc({ folders: [folder, dirname(options.shotFolder)] })
-  const subtitle = createSubtitle({ settings: options.settings, log: options.log })
+  const { log, record } = options
+  const pc = createPc({ folders: [folder, dirname(options.shotFolder)], record, programs })
+  const subtitle = createSubtitle({ settings: options.settings, log, record })
   const broadcast = createBroadcast({
     ...options,
     folder: join(folder, 'thumbnails'),
@@ -52,7 +60,7 @@ function makeModules(
     pc: () => pc.status().alerts,
   })
   const linked = [SORIJIGI, BITGIL].map((program) =>
-    createLinked({ program, folder: links, log: options.log }),
+    createLinked({ program, folder: links, log, record }),
   )
   const modules = [broadcast, subtitle, ...linked, pc]
   return { broadcast, modules }
@@ -70,7 +78,12 @@ function sweep() {
 }
 
 /** 바로 연습할 수 있게 갖춘 가상 장비와 모듈: 연결, 로그인, 전용 키, 30분 뒤에 시작하는 오늘 예배 */
-async function makeDemo(log: Log, images: Images) {
+async function makeDemo(
+  log: Log,
+  images: Images,
+  record: Recorder,
+  programs?: typeof readPrograms,
+) {
   const closers: (() => unknown)[] = []
   const close = () => {
     // 하나가 안 닫혀도(그림 폴더를 백신이 잡고 있을 때) 나머지를 닫고 실제로 돌아간다
@@ -110,6 +123,8 @@ async function makeDemo(log: Log, images: Images) {
       db,
       settings,
       log,
+      record,
+      programs,
       images,
       segment: fakeSegment,
       links,
@@ -191,6 +206,8 @@ export async function startApp(
     | 'autoStart'
     | 'phone'
     | 'showProgram'
+    | 'record'
+    | 'shared'
   > & {
     db: Db
     settings: Settings
@@ -204,6 +221,8 @@ export async function startApp(
     images: Images
     segment: Segment
     youtube: BroadcastOptions['youtube']
+    /** 상세 기록에 프로그램마다 CPU 와 메모리도 적는다 */
+    programs?: typeof readPrograms
     /** 연습 모드로만 켠다(npm run demo) */
     demoOnly?: boolean
     /** PIN 과 문, 설정 잠금을 처음으로 되돌리고 켠다 */
@@ -213,13 +232,18 @@ export async function startApp(
   onFail: (e: unknown) => void = () => {},
 ) {
   const { db, settings, log = NO_LOG, folder, youtube, demoOnly = false, ...more } = options
-  const { shotFolder, images, segment, links, resetPin, ...rest } = more
+  const { shotFolder, images, segment, links, resetPin, programs, ...others } = more
+  const { record = NO_RECORD, ...rest } = others
   // 연습 모드로 바꿔도 들어온 휴대폰이 PIN 을 다시 넣지 않게 서버 밖에 둔다
   const access = createAccess(db)
   if (resetPin) access.reset()
   const modelFolder = join(folder, 'models')
   const demoLog: Log = { ...log, add: (kind, data) => log.add(kind, { ...data, demo: true }) }
-  let demo = demoOnly ? await makeDemo(demoLog, images) : undefined
+  // 연습에서 한 것이 실제 상태와 섞이지 않게 이름을 나눈다
+  const realRecord = scoped(record, '')
+  const demoRecord = scoped(record, 'demo/')
+  const newDemo = () => makeDemo(demoLog, images, demoRecord, programs)
+  let demo = demoOnly ? await newDemo() : undefined
   let closed = false
   let switching = false
 
@@ -231,6 +255,8 @@ export async function startApp(
         db,
         settings,
         log,
+        record: realRecord,
+        programs,
         youtube,
         shotFolder,
         images,
@@ -247,6 +273,7 @@ export async function startApp(
         db: set.db,
         settings: set.settings,
         log: demo ? demoLog : log,
+        record: demo ? demoRecord : realRecord,
         broadcast,
         modules,
         demo: !!demo,
@@ -285,13 +312,15 @@ export async function startApp(
   async function change(on: boolean) {
     switching = true
     try {
-      const next = on ? await makeDemo(demoLog, images) : undefined
+      const next = on ? await newDemo() : undefined
       await sleep(REPLY_MS)
       // 가상 장비를 갖추는 사이에 방송을 준비하거나 시작했거나 이음길을 껐으면 바꾸지 않는다
       if (closed || (on && (onAir() || server.doing()))) return next?.close()
       const port = Number(new URL(server.url).port)
       server.close()
       demo?.close()
+      // 닫은 쪽의 값은 이제 모른다
+      ;(demo ? demoRecord : realRecord).clear()
       demo = next
       server = await reopen(port)
       log.add('demo', { on })

@@ -1,9 +1,12 @@
 // 방송실 PC 상태. 한 대에서 OBS·소리지기·빛길이 함께 돌므로, 버거워지는 것을 먼저 알아챈다.
 import { statfs } from 'node:fs/promises'
-import { cpus, freemem, totalmem } from 'node:os'
+import { cpus, freemem, release, totalmem } from 'node:os'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { PC_NAME } from '../../../../packages/shared/api.ts'
 import type { Alert, Level, Module, ModuleStatus } from '../../../../packages/shared/module.ts'
+import { keeper } from '../detail.ts'
+import { NO_RECORD, type Recorder } from '../record.ts'
+import type { readPrograms } from './programs.ts'
 
 const EVERY_MS = 2000
 const BUSY = 0.9
@@ -15,7 +18,15 @@ const DISK_BAD = 2 * GB
 const MEM_WARN = 0.08
 const DISK_MS = 1000
 
-export type Sample = { idle: number; total: number; free: number; memory: number; disk: number }
+export type Sample = {
+  idle: number
+  total: number
+  free: number
+  memory: number
+  disk: number
+  /** 코어마다 [쉰 시간, 전체 시간] */
+  cores?: [idle: number, total: number][]
+}
 
 /** 답을 기다리는 중인 것. 네트워크 드라이브가 답하지 않을 때 자꾸 물으면 파일과 인터넷을 쓰는 다른 일까지 밀린다 */
 const asking = new Map<string, Promise<number>>()
@@ -42,10 +53,11 @@ async function freeDisk(folders: string[]) {
 
 async function readSample(folders: string[]): Promise<Sample> {
   const all = cpus().map((c) => c.times)
-  const sum = (f: (t: (typeof all)[number]) => number) => all.reduce((n, t) => n + f(t), 0)
+  const cores = all.map((t): [number, number] => [t.idle, t.user + t.nice + t.sys + t.idle + t.irq])
   return {
-    idle: sum((t) => t.idle),
-    total: sum((t) => t.user + t.nice + t.sys + t.idle + t.irq),
+    cores,
+    idle: cores.reduce((n, [idle]) => n + idle, 0),
+    total: cores.reduce((n, [, total]) => n + total, 0),
     free: freemem(),
     memory: totalmem(),
     disk: await freeDisk(folders),
@@ -55,14 +67,23 @@ async function readSample(folders: string[]): Promise<Sample> {
 type Options = {
   /** 이음길이 저장하는 폴더들(기록, 설교 사진). 드라이브가 다를 수 있다 */
   folders: string[]
+  record?: Recorder
+  /** 프로그램마다 CPU 와 메모리를 읽는 법. 기록하는 동안만 돈다 */
+  programs?: typeof readPrograms
   /** 시험용 */
   read?: () => Promise<Sample>
   now?: () => number
   everyMs?: number
 }
 
-export function createPc({ folders, read, now = Date.now, everyMs = EVERY_MS }: Options) {
+export function createPc(o: Options) {
+  const { folders, read, now = Date.now, everyMs = EVERY_MS, record = NO_RECORD } = o
   const sample = read ?? (() => readSample(folders))
+  const keep = keeper(record)
+  let stopPrograms: (() => unknown) | undefined
+  const [core] = cpus()
+  const info = { windows: release(), cpu: core?.model, cores: cpus().length, memory: totalmem() }
+  record.set({ 'pc/info': info })
   let last: Sample | undefined
   let busy = 0
   let busySince: number | undefined
@@ -74,10 +95,27 @@ export function createPc({ folders, read, now = Date.now, everyMs = EVERY_MS }: 
     const s = await sample().catch(() => undefined)
     if (!s || closed) return
     if (last && s.total > last.total) busy = 1 - (s.idle - last.idle) / (s.total - last.total)
+    const { free, disk } = s
+    const used = s.cores?.map(([idle, total], n) => {
+      const [wasIdle, wasTotal] = last?.cores?.[n] ?? [idle, total]
+      return total > wasTotal ? Math.round((1 - (idle - wasIdle) / (total - wasTotal)) * 100) : 0
+    })
+    const cpu = Math.round(busy * 1000) / 10
+    record.set({ 'pc/sample': { cpu, cores: used, free, disk } })
     last = s
+    watchPrograms()
     if (busy < BUSY) busySince = undefined
     else busySince ??= now()
     tell()
+  }
+  /** 기록을 끄면 도우미도 끈다 */
+  function watchPrograms() {
+    const { on } = record.state()
+    if (on && !stopPrograms) stopPrograms = o.programs?.((all) => keep('pc/program', all))
+    if (!on && stopPrograms) {
+      stopPrograms()
+      stopPrograms = undefined
+    }
   }
   const timer = setInterval(tick, everyMs)
   void tick()
@@ -153,6 +191,7 @@ export function createPc({ folders, read, now = Date.now, everyMs = EVERY_MS }: 
     close() {
       closed = true
       clearInterval(timer)
+      stopPrograms?.()
     },
   }
   return { ...module, tick }

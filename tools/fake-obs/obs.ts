@@ -76,6 +76,12 @@ export type FakeObs = {
   startStream: () => void
   stopStream: () => void
   setService: (type: string, settings: Record<string, unknown>) => void
+  setMute: (input: string, on: boolean) => void
+  setVolume: (input: string, db: number) => void
+  /** 장면에 든 소스를 보이거나 숨긴다 */
+  showItem: (scene: string, id: number, on: boolean) => void
+  /** 아무 이벤트나 그대로 내보낸다(다른 프로그램이나 플러그인이 보낸 것처럼) */
+  event: (type: string, data: object) => void
   /** 갑자기 꺼짐: 연결을 끊고 듣기를 멈춘다 */
   kill: () => Promise<void>
   /** 꺼진 뒤 같은 포트로 다시 켠다 */
@@ -91,13 +97,18 @@ const NOT_IDENTIFIED = 4007
 /** 이벤트가 속한 구독 비트(obs-websocket 5 의 EventSubscription) */
 const BITS: Record<string, number> = {
   ExitStarted: 1 << 0,
+  CustomEvent: 1 << 0,
   CurrentProgramSceneChanged: 1 << 2,
   SceneListChanged: 1 << 2,
   SceneNameChanged: 1 << 2,
   InputCreated: 1 << 3,
   InputRemoved: 1 << 3,
   InputNameChanged: 1 << 3,
+  InputMuteStateChanged: 1 << 3,
+  InputVolumeChanged: 1 << 3,
+  InputSettingsChanged: 1 << 3,
   StreamStateChanged: 1 << 6,
+  SceneItemEnableStateChanged: 1 << 7,
   InputVolumeMeters: 1 << 16,
 }
 /** Identify 에 구독을 적지 않으면 받는 것: 자주 오는 이벤트(소리 등)를 뺀 전부 */
@@ -136,7 +147,15 @@ export async function startFakeObs({ port = 0, password = '' } = {}): Promise<Fa
   const scenes = ['대기 화면', '본 화면', '수요 대기', '수요 예배'].map((name) => ({
     name,
     uuid: randomUUID(),
+    items: [
+      { sceneItemId: 1, sourceName: '캡처 카드', sceneItemEnabled: true, sceneItemLocked: false },
+      { sceneItemId: 2, sourceName: '자막', sceneItemEnabled: false, sceneItemLocked: true },
+    ],
   }))
+  const sounds = new Map([
+    ['송출 소리', { inputMuted: false, inputVolumeDb: 0, inputVolumeMul: 1 }],
+    ['데스크톱 소리', { inputMuted: true, inputVolumeDb: -6, inputVolumeMul: db(-6) }],
+  ])
   const inputs = [
     { name: '송출 소리', uuid: randomUUID(), kind: 'wasapi_input_capture', audio: true },
     { name: '데스크톱 소리', uuid: randomUUID(), kind: 'wasapi_output_capture', audio: true },
@@ -250,6 +269,20 @@ export async function startFakeObs({ port = 0, password = '' } = {}): Promise<Fa
     state('STOPPING')
     stopped()
   }
+  function setMute(inputName: string, inputMuted: boolean) {
+    sounds.get(inputName)!.inputMuted = inputMuted
+    emit('InputMuteStateChanged', { inputName, inputMuted })
+  }
+  function setVolume(inputName: string, inputVolumeDb: number) {
+    const volume = { inputVolumeDb, inputVolumeMul: db(inputVolumeDb) }
+    Object.assign(sounds.get(inputName)!, volume)
+    emit('InputVolumeChanged', { inputName, ...volume })
+  }
+  function showItem(sceneName: string, sceneItemId: number, sceneItemEnabled: boolean) {
+    const { items } = scenes.find((s) => s.name === sceneName)!
+    items.find((i) => i.sceneItemId === sceneItemId)!.sceneItemEnabled = sceneItemEnabled
+    emit('SceneItemEnableStateChanged', { sceneName, sceneItemId, sceneItemEnabled })
+  }
   const frames = (from: number) => Math.floor(((Date.now() - from) / 1000) * FPS)
 
   function answer(type: string, d: Record<string, unknown>): Reply {
@@ -299,6 +332,20 @@ export async function startFakeObs({ port = 0, password = '' } = {}): Promise<Fa
             unversionedInputKind: i.kind,
           })),
         })
+      case 'GetSceneItemList':
+        if (!source) return no(600, 'No source was found by the name or UUID provided.')
+        return ok({ sceneItems: source.items })
+      case 'GetInputMute':
+      case 'GetInputVolume': {
+        const sound = sounds.get(String(d.inputName))
+        if (!sound) return no(604, 'The specified input does not support audio.')
+        const { inputMuted, ...volume } = sound
+        return ok(type === 'GetInputMute' ? { inputMuted } : volume)
+      }
+      case 'GetVideoSettings':
+        return ok({ fpsNumerator: FPS, fpsDenominator: 1, baseWidth: 1920, baseHeight: 1080 })
+      case 'GetRecordStatus':
+        return ok({ outputActive: false, outputPaused: false, outputBytes: 0 })
       case 'GetStreamStatus': {
         const ms = streaming ? Date.now() - startedAt : 0
         const total = streaming ? frames(startedAt) : 0
@@ -518,6 +565,10 @@ export async function startFakeObs({ port = 0, password = '' } = {}): Promise<Fa
     startStream,
     stopStream,
     setService,
+    setMute,
+    setVolume,
+    showItem,
+    event: emit,
     kill,
     async restart() {
       if (!wss) await listen(fake.port)

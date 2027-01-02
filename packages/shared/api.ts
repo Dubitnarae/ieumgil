@@ -118,6 +118,9 @@ export type Prompt = {
 }
 export type BoardAlert = Alert & { module: string; name: string }
 
+/** 로그 수집을 하는 프로그램 하나. value 는 화면에 보일 글, ok 는 적고 있는지 */
+export type RecordState = { id: string; name: string; value: string; ok: boolean }
+
 export type Board = {
   at: number
   version: string
@@ -130,6 +133,8 @@ export type Board = {
   /** 지금 이어지는 경고 가운데 [괜찮음]을 누르지 않은 것 */
   alerts: BoardAlert[]
   prompts: Prompt[]
+  /** 이음길이 맨 앞 */
+  record: RecordState[]
 }
 
 /** 들어온 휴대폰·태블릿. online: 지금 화면이 붙어 있는지 */
@@ -478,6 +483,8 @@ export type Api = {
   setTodo: (run: string, id: TodoId, on: boolean) => ReportView
   /** 개발자에게 줄 기록(JSON). 사람·교회·채널 이름과 제목은 가린다. 관리자만 */
   exportJournal: () => string
+  /** 로그 수집(상세 기록)을 이음길·소리지기·빛길에서 함께 켜고 끈다. 몇 초 안에 바뀐다. 관리자만 */
+  setRecord: (on: boolean) => void
   /** 설정 백업 파일(JSON). 비밀값과 PIN 은 없다. 아래 것과 함께 방송실 PC 의 관리자만 */
   backup: () => string
   /** 백업 파일대로 바꾼다. 무엇이 달라지는지 먼저 묻는다 */

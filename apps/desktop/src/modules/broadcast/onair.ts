@@ -1110,6 +1110,8 @@ export function createOnAir(o: Options) {
       !!starting || ending || obs().streaming || connecting() || current().state === 'live',
     /** 시작하거나 끝내는 중인지. 먼저 답하고 이어서 하는 동안에도 참이다 */
     working: () => !!starting || ending,
+    /** 상세 기록에 적을 안쪽 값 */
+    detail: () => ({ ours, sentAt, starting: !!starting, ending, failed, seen }),
     /** OBS 상태가 바뀔 때 */
     match: () => void matchQuietly(),
     /** 음량을 읽었을 때 */
