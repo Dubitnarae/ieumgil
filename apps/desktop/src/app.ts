@@ -208,6 +208,7 @@ export async function startApp(
     | 'showProgram'
     | 'record'
     | 'shared'
+    | 'collect'
   > & {
     db: Db
     settings: Settings

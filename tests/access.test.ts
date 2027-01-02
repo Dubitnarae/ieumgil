@@ -222,7 +222,7 @@ test('봉사자는 버튼을 누르고, 확인도 한 번 더 묻고, 설정은 
     ['saveSubtitle', { host: '', port: 1 }],
     ['putStreamKey'],
     ['restoreStreamKey'],
-    ['exportJournal'],
+    ['collectLogs', 1, 2],
     ['checkUpdate'],
     ['downloadUpdate'],
     ['setDemo', true],
@@ -241,6 +241,7 @@ test('휴대폰의 관리자도 비밀값과 PIN, 문, 잠금은 바꿀 수 없�
     ['setLock', true],
     ['unlock', ADMIN],
     ['lockNow'],
+    ['collectLogs', 1, 2],
     ['saveObs', { ...OBS_DEFAULT, url: obs.url, password: 'x' }],
     ['saveTelegram', '', ''],
     ['testTelegram'],
@@ -281,7 +282,6 @@ test('비밀값은 휴대폰으로 나가지 않는다', async () => {
     ['checkUpdate'],
     ['downloadUpdate'],
     ['startSupport', '화면이 안 나와요', false],
-    ['exportJournal'],
     ['phoneScreen', 'a'],
   ]
   for (const [name, ...args] of allowed)

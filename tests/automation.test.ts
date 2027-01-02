@@ -8,7 +8,7 @@ import { openDb, type Db } from '../apps/desktop/src/db/db.ts'
 import { openLog } from '../apps/desktop/src/log.ts'
 import { createBroadcast } from '../apps/desktop/src/modules/broadcast/broadcast.ts'
 import { fakeGoogle } from '../apps/desktop/src/modules/broadcast/youtube.ts'
-import { startServer } from '../apps/desktop/src/server/server.ts'
+import { startServer, type Options } from '../apps/desktop/src/server/server.ts'
 import { OBS_DEFAULT, openSettings, type Settings } from '../apps/desktop/src/settings.ts'
 import type { Automation, ButtonId, Me, Rule, ServiceSettings } from '../packages/shared/api.ts'
 import type { Module } from '../packages/shared/module.ts'
@@ -45,6 +45,8 @@ let server: Awaited<ReturnType<typeof startServer>>
 let light: ReturnType<typeof fakeModule>
 /** 다른 프로그램에서 그동안 바꾼 것 */
 const facts = vi.fn<NonNullable<Module['journal']>>()
+/** 로그를 모으는 일. 무엇을 모으는지는 collect.test.ts 에서 본다 */
+const collect = vi.fn<NonNullable<Options['collect']>>()
 let launched: number
 /** OBS 가 켜지다가 묻는 창에서 멈춤 */
 let hangs = false
@@ -73,6 +75,7 @@ beforeEach(async () => {
   folder = join(mkdtempSync(join(tmpdir(), 'ieumgil-pictures-')), 'thumbnails')
   logs = mkdtempSync(join(tmpdir(), 'ieumgil-log-'))
   facts.mockReset().mockResolvedValue([])
+  collect.mockReset().mockResolvedValue('모음')
   light = fakeModule('light', { actions: [action('on'), action('off', { auto: false })] })
   light.module.journal = facts
   await open()
@@ -118,6 +121,7 @@ async function open() {
     port: 0,
     telegramUrl: tg.url,
     modules: [broadcast, light.module],
+    collect,
   })
 }
 /** 이음길을 껐다 켠다. DB 는 그대로다 */
@@ -363,16 +367,24 @@ test('1년이 지난 기록은 유튜브의 시각을 안 뒤에 지우고, 그 
   expect(journal().map((j) => j.text)).toContain('남길 것')
 })
 
-test('내보낸 기록에는 이름과 제목이 없고, 관리자만 받는다', async () => {
+test('로그 파일은 방송실 PC의 관리자가 방송이 끝난 뒤에 모으고, 비밀값은 넣지 않는다', async () => {
   await prepare()
-  expect(() => server.api.exportJournal(PHONE)).toThrow('관리자')
-  const file = await server.api.exportJournal({ ...PHONE, role: 'admin' })
-  expect(JSON.parse(file).journal.length).toBeGreaterThan(0)
-  for (const secret of ['가상 설교', FAKE_TOKEN, PW, KEY.match(/"client_secret":\s*"([^"]+)/)![1]])
-    expect(file).not.toContain(secret)
+  const ask = (me: Me, ...times: unknown[]) =>
+    Promise.resolve(server.api.collectLogs(me, ...(times as [number, number])))
+  await expect(ask(PHONE, 1, 2)).rejects.toThrow('관리자')
+  await expect(ask({ ...PHONE, role: 'admin' }, 1, 2)).rejects.toThrow('방송실 PC에서만')
+  for (const wrong of [[2, 1], [1], ['1', '2'], [NaN, 2], [1, Infinity]])
+    await expect(ask(PC, ...wrong)).rejects.toThrow('다시 골라')
+  expect(collect).not.toHaveBeenCalled()
+  expect(await ask(PC, 1, 2)).toBe('모음')
+  const [from, to, about] = collect.mock.calls[0]
+  expect([from, to]).toEqual([1, 2])
+  expect((about as { journal: unknown[] }).journal.length).toBeGreaterThan(0)
+  for (const secret of [FAKE_TOKEN, PW, KEY.match(/"client_secret":\s*"([^"]+)/)![1]])
+    expect(JSON.stringify(about)).not.toContain(secret)
   await goTo('11:20')
   await server.api.press(PC, 'start', {}, true)
-  expect(() => server.api.exportJournal(PC)).toThrow('방송이 끝난 뒤')
+  await expect(ask(PC, 1, 2)).rejects.toThrow('방송이 끝난 뒤')
 })
 
 test('두 화면에서 동시에 [실행]을 눌러도 한 번만 실행하고, 늦은 쪽에는 이미 답했다고 한다', async () => {

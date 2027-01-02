@@ -78,4 +78,4 @@
 
 ## 되살리기
 
-`stateAt(폴더, 시각)`이 그 시각의 상태를 돌려줍니다. `board/…`를 모으면 그때 화면에 보이던 상태판이 그대로 나옵니다. 시험 `tests/detail.test.ts`의 `revive`가 이 방법입니다. 이음길이 꺼져 있었거나 기록을 꺼 둔 때, 갑자기 꺼지기 직전 1분 안쪽은 되살릴 수 없습니다.
+`stateAt(폴더, 시각)`이 그 시각의 상태를 돌려줍니다. `board/…`를 모으면 그때 화면에 보이던 상태판이 그대로 나옵니다. 시험 `tests/detail.test.ts`의 `revive`가 이 방법입니다. [로그 파일 수집]으로 모은 zip은 풀어서 `ieumgil/logs/detail`, `sorijigi/logs/detail`, `bitgil/logs/detail`을 폴더로 넘깁니다. 고른 시간과 그때의 이음길 상태, 최근 기록은 `about.json`에 있습니다. 이음길이 꺼져 있었거나 기록을 꺼 둔 때, 갑자기 꺼지기 직전 1분 안쪽은 되살릴 수 없습니다.

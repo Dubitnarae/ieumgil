@@ -79,7 +79,7 @@ const ENTER_MS = 10_000
 /** 원격 지원에서 처음 훑을 때 보내는 기록과 문제 기록의 줄 수 */
 const REPORT_JOURNAL = 30
 const REPORT_LOG = 40
-/** 개발자에게 줄 파일에 넣는 줄 수 */
+/** [로그 파일 수집]의 파일에 넣는 줄 수 */
 const EXPORT_LINES = 5000
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -151,6 +151,8 @@ export type Options = {
   record?: Recorder
   /** 로그 수집 스위치가 있는, 세 프로그램이 함께 쓰는 폴더. 없으면 바꿀 수 없다 */
   shared?: string
+  /** 세 프로그램의 기록을 파일 하나로 모은다. 만든 파일의 이름이 든 글을 돌려준다 */
+  collect?: (from: number, to: number, about: object) => Promise<string>
   uiDir: string
   port: number
   version?: string
@@ -696,13 +698,17 @@ export async function startServer(o: Options) {
       if (me.role === 'viewer') throw new Error(VIEW_ONLY)
       return reports().setTodo(run, id, on === true)
     },
-    exportJournal(me) {
+    async collectLogs(me, from, to) {
       adminOnly(me)
-      // 이름을 가리는 동안 1초쯤 다른 일을 못 한다
+      if (!me.local) throw new Error('로그 파일은 방송실 PC에서만 모을 수 있습니다.')
+      // 연습의 기록이 실제 기록인 것처럼 들어가지 않게
+      if (demo) throw new Error('연습 모드를 끝낸 뒤에 해 주세요.')
       if (o.broadcast?.air.onAir())
-        throw new Error('방송이 끝난 뒤에 내보내 주세요. 방송 중에는 원격 지원을 써 주세요.')
-      const all = { app: 'ieumgil-export', ...facts(EXPORT_LINES, EXPORT_LINES) }
-      return JSON.stringify(mask(all, names()), null, 1)
+        throw new Error('방송이 끝난 뒤에 모아 주세요. 방송 중에는 원격 지원을 써 주세요.')
+      const times = [from, to].map((t) => new Date(typeof t === 'number' ? t : NaN).getTime())
+      if (!(times[0] < times[1])) throw new Error('시작과 끝 시각을 다시 골라 주세요.')
+      if (!o.collect) throw new Error('이 이음길에서는 로그 파일을 모을 수 없습니다.')
+      return o.collect(times[0], times[1], mask(facts(EXPORT_LINES, EXPORT_LINES)))
     },
     async setRecord(me, on) {
       adminOnly(me)

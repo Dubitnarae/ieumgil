@@ -13,6 +13,7 @@ import {
 import electronUpdater from 'electron-updater'
 import type { Box } from '../../../packages/shared/api.ts'
 import { startApp } from './app.ts'
+import { collectLogs } from './collect.ts'
 import { openDb } from './db/db.ts'
 import { logTo } from './detail.ts'
 import { images, segmentWith } from './images.ts'
@@ -256,6 +257,14 @@ else {
           return join(app.getPath('userData'), 'shots')
         }
       }
+      const downloads = () => {
+        try {
+          return app.getPath('downloads')
+        } catch (e) {
+          trouble('downloads-fail', e)
+          return app.getPath('userData')
+        }
+      }
       const { autoUpdater } = electronUpdater
       const updater = app.isPackaged
         ? createUpdater(autoUpdater, () => ieumgil?.busy() ?? '')
@@ -267,6 +276,13 @@ else {
           log,
           record,
           shared,
+          async collect(from, to, about) {
+            // 가상으로 시험할 때는 진짜 프로그램의 기록을 읽지 않는다
+            const base = fake ? app.getPath('userData') : app.getPath('appData')
+            const made = await collectLogs({ base, out: downloads(), from, to, about })
+            shell.showItemInFolder(made.file)
+            return made.text
+          },
           // Windows 에만 있는 도우미를 쓴다
           programs: process.platform === 'win32' ? readPrograms : undefined,
           settings,

@@ -111,7 +111,7 @@ const CALLS: Record<keyof Api, Call | null> = {
   ...{ hushAlert: all, telegram: READ, testTelegram: all, setSummary: all },
   saveTelegram: { args: ([token]) => [given(token)], answer: true },
   ...{ autoStart: READ, setAutoStart: all, journal: READ, runs: READ, report: READ, setTodo: all },
-  ...{ exportJournal: noAnswer, backup: noAnswer, setRecord: all },
+  ...{ collectLogs: all, backup: noAnswer, setRecord: all },
   restoreBackup: { args: ([file, yes]) => [size(file), yes], answer: true },
   // 기본 로그의 ui-error 로 적힌다
   logError: READ,

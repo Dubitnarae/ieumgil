@@ -481,8 +481,9 @@ export type Api = {
   /** 마친 회차의 요약. 없으면 null */
   report: (run: string) => ReportView | null
   setTodo: (run: string, id: TodoId, on: boolean) => ReportView
-  /** 개발자에게 줄 기록(JSON). 사람·교회·채널 이름과 제목은 가린다. 관리자만 */
-  exportJournal: () => string
+  /** 이음길·소리지기·빛길의 기록에서 from~to(ms)의 것을 압축 파일 하나로 이 PC 에 저장한다. 띄울 글을 돌려준다.
+   *  사람 이름과 제목이 그대로 들어 있다. 방송실 PC 의 관리자만, 방송 중에는 안 된다 */
+  collectLogs: (from: number, to: number) => string
   /** 로그 수집(상세 기록)을 이음길·소리지기·빛길에서 함께 켜고 끈다. 몇 초 안에 바뀐다. 관리자만 */
   setRecord: (on: boolean) => void
   /** 설정 백업 파일(JSON). 비밀값과 PIN 은 없다. 아래 것과 함께 방송실 PC 의 관리자만 */
