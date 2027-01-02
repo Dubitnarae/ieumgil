@@ -8,6 +8,7 @@ import { Broadcast } from './Broadcast.tsx'
 import { Flow } from './Flow.tsx'
 import { Guide } from './Guide.tsx'
 import { OutsideScreen } from './Outside.tsx'
+import { Recording } from './Notices.tsx'
 import { Actions, Alerts, Bar, clock, Metrics, Modal } from './parts.tsx'
 import { Band, Popups, useCalm } from './Popups.tsx'
 import { Program } from './Program.tsx'
@@ -248,6 +249,7 @@ export function App() {
       <header>
         <strong>이음길</strong>
         <span className="dim">방송실 통합 관제</span>
+        <Recording />
         <Clock />
       </header>
       {!online && (
@@ -327,6 +329,7 @@ export function App() {
                     new Map([
                       ['support', SUPPORT_NAME],
                       ['access', '접속'],
+                      ['record', '로그 수집'],
                       // v0.10.0까지 남긴 기록
                       ['sorigil', '점검 · 소리길'],
                       ...modules.map(({ info }) => [info.id, info.name] as const),

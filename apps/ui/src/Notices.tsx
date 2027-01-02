@@ -1,4 +1,4 @@
-// 설정의 「알림」(텔레그램)과 「PC를 켤 때」 칸. 토큰은 화면으로 오지 않고, 바꿀 때만 새로 적는다.
+// 설정의 「알림」(텔레그램), 「로그 수집」, 「PC를 켤 때」 칸. 토큰은 화면으로 오지 않고, 바꿀 때만 새로 적는다.
 import { useEffect, useState } from 'react'
 import type { TelegramView } from '../../../packages/shared/api.ts'
 import { useUnsaved } from './parts.tsx'
@@ -120,6 +120,68 @@ export function Telegram() {
           )}
         </form>
       )}
+    </section>
+  )
+}
+
+/** 머리말에 늘 보이는 것: 프로그램마다 상세 기록을 적고 있는지 */
+export function Recording() {
+  const list = useStore((s) => s.board?.record)
+  if (!list) return null
+  return (
+    <span className="rec">
+      로그 수집{' '}
+      {list.map((r) => (
+        <span key={r.id} className={r.ok ? 'on' : ''}>
+          {r.name} {r.value}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+export function Collect() {
+  const demo = useStore((s) => s.board?.demo)
+  const on = useStore((s) => s.board?.record[0]?.value !== '꺼짐')
+  /** 누른 것이 반영되기까지 몇 초 걸린다. 그동안 체크가 되돌아가 보이지 않게 */
+  const [want, setWant] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (want === null) return
+    if (want === on) return setWant(null)
+    const timer = setTimeout(() => setWant(null), 10_000)
+    return () => clearTimeout(timer)
+  }, [want, on])
+  const change = (next: boolean) => {
+    setWant(next)
+    api.setRecord(next).catch((e: Error) => {
+      setWant(null)
+      fail(e)
+    })
+  }
+  return (
+    <section className="card">
+      <h2>로그 수집</h2>
+      <p>
+        예배 때의 상태를 나중에 그대로 되살려 볼 수 있게, 화면의 값과 장비의 값, 누른 버튼을 이 PC에
+        모두 적습니다. 비밀번호, PIN, 스트림 키는 적지 않습니다. 90일이 지나면 지웁니다.
+      </p>
+      {demo ? (
+        <p className="empty">연습 모드에서는 바꿀 수 없습니다.</p>
+      ) : (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={want ?? on}
+            disabled={want !== null}
+            onChange={(e) => change(e.target.checked)}
+          />
+          <span>{want === null ? '로그 수집 켜기' : '바꾸는 중입니다.'}</span>
+        </label>
+      )}
+      <p className="dim">
+        이음길, 소리지기, 빛길이 함께 바뀌고 몇 초 걸립니다. 방송 중에 바꿔도 되고, 꺼도 이미 모은
+        기록은 남습니다.
+      </p>
     </section>
   )
 }

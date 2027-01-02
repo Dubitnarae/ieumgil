@@ -89,6 +89,21 @@ header strong {
 .dim {
   color: var(--text2);
 }
+.rec {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  color: var(--text2);
+  font-size: 13px;
+}
+.rec span::before {
+  content: '●';
+  margin-right: 4px;
+  font-size: 9px;
+}
+.rec .on::before {
+  color: var(--good);
+}
 .clock {
   margin-left: auto;
   color: var(--text2);
@@ -987,6 +1002,11 @@ footer {
   }
   header .dim {
     display: none;
+  }
+  .rec {
+    order: 1;
+    flex-basis: 100%;
+    font-size: 12px;
   }
   .more[aria-expanded='true'] {
     display: block;

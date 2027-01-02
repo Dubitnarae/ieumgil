@@ -5,7 +5,7 @@ import { type ObsInput, type ObsSettings, type SettingsView } from '../../../pac
 import { Demo, Update } from './About.tsx'
 import { Lock, Phones, Unlock } from './Access.tsx'
 import { Backup } from './Backup.tsx'
-import { AutoStart, Telegram } from './Notices.tsx'
+import { AutoStart, Collect, Telegram } from './Notices.tsx'
 import { Pick, useObsChoices, useUnsaved } from './parts.tsx'
 import { Services } from './Services.tsx'
 import { OutsideDoor } from './Outside.tsx'
@@ -39,6 +39,7 @@ export function Settings({ again }: { again: () => void }) {
         <Telegram />
       </Fragment>
       <AutoStart />
+      <Collect />
       <Phones />
       <OutsideDoor />
       <Lock />
